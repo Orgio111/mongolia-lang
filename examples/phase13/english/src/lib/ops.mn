@@ -1,0 +1,4 @@
+module lib::ops;
+trait Twice { fn twice(value:Self)->Self; }
+impl Twice for i64 { fn twice(value:i64)->i64 { return value+value; } }
+pub fn apply<T:Twice>(x:T)->T { return Twice::twice(x); }

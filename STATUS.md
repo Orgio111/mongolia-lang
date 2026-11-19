@@ -1,5 +1,9 @@
 # Current development status
 
+Phase 13 targets 0.2.0-dev.3. PHASE_13_REPORT.md and V0.2.0_RELEASE_READINESS.md govern this checkout. The sections below record previous project states.
+
+# Current development status
+
 The recovered Phase 12 branch includes verified typed MIR and MNBC 1 execution. See PHASE_12_REPORT.md. Earlier snapshots follow.
 
 # Project status — v0.1 foundation candidate

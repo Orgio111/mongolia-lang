@@ -1,0 +1,4 @@
+module std::tensor;
+pub fn identity2()->Tensor<f64,[2,2]> { return [[1.0,0.0],[0.0,1.0]]; }
+pub fn zeros2()->Tensor<f64,[2,2]> { return [[0.0,0.0],[0.0,0.0]]; }
+pub fn ones2()->Tensor<f64,[2,2]> { return [[1.0,1.0],[1.0,1.0]]; }

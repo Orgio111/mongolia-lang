@@ -1,0 +1,2 @@
+import lib::ops;
+fn main(){print(ops::apply(21));}

@@ -1,3 +1,7 @@
+# Phase 13 delta to the 50-area register
+
+Areas 02 and 03 now include scalar specialization, unary traits, nominal products/sums, exhaustive binary matches and bounded iteration. Area 05 includes integer Option/Result and propagation bindings. Areas 06 and 11 include cross-version image tests and mandatory MNBC 2 verification. Area 29 includes rank-2 transpose and reduction. Area 43 includes local multi-file build/test. Area 34 gains primal operation/effect metadata. Each area remains partial; no area gains native, GPU or AD execution. Tests and phase scope are in PHASE_13_REPORT.md. The complete historical 50-area and 620-item registers follow.
+
 # Expansion requirements and traceability
 
 The integration covers v1.0 prompt sections 0–30 and its 25 deliverables, the separately supplied engineering-quality checklist, v3.0 sections I–XII, and the complete Phase 8 source/evidence package. No input is outstanding. SPEC.md governs execution. The expansion plan's execution rules govern how a proposal advances to implementation. Its universal performance objective is subject to capability-specific evidence.

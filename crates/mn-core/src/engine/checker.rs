@@ -65,8 +65,22 @@ fn lower(program: &Program) -> Result<(Signatures<'_>, Module<'_>), Error> {
             }
             let mut ops = Vec::new();
             let end = match statement {
-                Stmt::Let(name, annotation, expr) => {
+                Stmt::TryLet(name, annotation, expr) | Stmt::Let(name, annotation, expr) => {
                     let ty = infer(expr, &env, &signatures, &mut ops, 0)?;
+                    let propagate = matches!(statement, Stmt::TryLet(..));
+                    let ty = if propagate {
+                        if ty != function.result || !matches!(ty, Type::ResultI64 | Type::OptionI64)
+                        {
+                            return Err(error(
+                                &expr.span,
+                                "E_TYPE",
+                                "propagation requires a matching Option or Result return type",
+                            ));
+                        }
+                        Type::I64
+                    } else {
+                        ty
+                    };
                     if let Some(expected) = annotation {
                         validate_type(expected, &expr.span)?;
                         require_type(&ty, expected, &expr.span)?;
@@ -79,7 +93,25 @@ fn lower(program: &Program) -> Result<(Signatures<'_>, Module<'_>), Error> {
                             format!("duplicate binding {name}"),
                         ));
                     }
-                    End::Bind(slot, annotation.clone())
+                    if propagate {
+                        End::TryBind(slot, annotation.clone())
+                    } else {
+                        End::Bind(slot, annotation.clone())
+                    }
+                }
+                Stmt::Each(seq, handler) => {
+                    let input = infer(seq, &env, &signatures, &mut ops, 0)?;
+                    let &(id, callee) = signatures
+                        .get(handler.as_str())
+                        .ok_or_else(|| error(&seq.span, "E_NAME", "unknown iteration handler"))?;
+                    if !matches!(input, Type::Array(_) | Type::VectorI64)
+                        || callee.params.len() != 1
+                        || callee.params[0].1 != Type::I64
+                        || callee.result != Type::Unit
+                    {
+                        return Err(error(&seq.span, "E_TYPE", "invalid iteration types"));
+                    }
+                    End::Each(id)
                 }
                 Stmt::Return(expr) => {
                     let ty = if let Some(expr) = expr {
@@ -120,6 +152,12 @@ fn lower(program: &Program) -> Result<(Signatures<'_>, Module<'_>), Error> {
     Ok((signatures, Module { entry, functions }))
 }
 pub(super) fn validate_type(ty: &Type, span: &Span) -> Result<(), Error> {
+    if matches!(ty, Type::Named(..)) {
+        return Err(error(span, "E_TYPE", "unresolved nominal type"));
+    }
+    if matches!(ty,Type::Array(n) if *n>crate::frontend::COLLECTION_LIMIT) {
+        return Err(error(span, "E_LIMIT", "invalid array length"));
+    }
     if let Type::Tensor(r, c) = ty {
         area(*r, *c, span)?;
     }
@@ -136,7 +174,7 @@ fn require_type(actual: &Type, expected: &Type, span: &Span) -> Result<(), Error
         ))
     }
 }
-pub(super) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<Type, Error> {
+pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<Type, Error> {
     if op == '@' {
         return match (a, b) {
             (Type::Tensor(m, k), Type::Tensor(j, n)) => {
@@ -233,6 +271,37 @@ fn infer<'a>(
                 require_type(&nested(a)?, expected, &a.span)?;
             }
             (Op::Call(id), f.result.clone())
+        }
+        ExprKind::Match(x, arms) => {
+            let Type::Data(layout) = nested(x)? else {
+                return Err(error(&expr.span, "E_TYPE", "match requires an enum"));
+            };
+            let get = |n: &str| {
+                signatures
+                    .get(n)
+                    .copied()
+                    .ok_or_else(|| error(&expr.span, "E_NAME", "unknown match handler"))
+            };
+            let (a, left) = get(&arms[0].1)?;
+            let (b, right) = get(&arms[1].1)?;
+            if !layout.sum
+                || left.result != right.result
+                || ![left, right]
+                    .iter()
+                    .all(|f| f.params.len() == 1 && f.params[0].1 == layout.scalar.ty())
+            {
+                return Err(error(
+                    &expr.span,
+                    "E_TYPE",
+                    "invalid match handler signature",
+                ));
+            }
+            (Op::Case(a, b), left.result.clone())
+        }
+        ExprKind::Data(op, t, x) => (Op::Data(*op, *t), op.result(*t, &nested(x)?, expr.span)?),
+        ExprKind::Builtin(op, args) => {
+            let types = args.iter().map(nested).collect::<Result<Vec<_>, _>>()?;
+            (Op::Builtin(*op, args.len()), op.result(&types, expr.span)?)
         }
         ExprKind::Tensor(rows) => {
             let cols = rows.first().map_or(0, Vec::len);

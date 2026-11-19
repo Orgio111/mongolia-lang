@@ -138,6 +138,14 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
     }
     // Preserve technical context for catalog entries that have not yet been translated.
     let category = match error.code {
+        "E_MODULE" => "Модулийг ачаалах боломжгүй",
+        "E_MODULE_CYCLE" => "Модулийн импорт тойрог хамааралтай",
+        "E_PRIVATE" => "Хувийн нэрд энэ модулиас хандах боломжгүй",
+        "E_TRAIT" => "Шинжийн тодорхойлолт эсвэл хэрэгжүүлэлт буруу",
+        "E_COHERENCE" => "Шинжийн хэрэгжүүлэлт давхардсан",
+        "E_EXHAUSTIVE" => "Тоочилтын бүх хувилбарыг тус бүр нэг удаа шалгана уу",
+        "E_GENERIC" => "Төрлийн аргументыг тодорхой заана уу",
+        "E_ASSERT" => "Шалгах нөхцөл биелсэнгүй",
         "E_LIMIT" => "Нөөцийн хязгаар хэтэрлээ",
         "E_ALLOCATION" => "Санах ой хуваарилах алдаа",
         "E_SHAPE" => "Тензорын хэмжээсийн алдаа",

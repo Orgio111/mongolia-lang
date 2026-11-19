@@ -3,6 +3,7 @@ use super::{
     error, lex, Error, Expr, ExprKind, Function, Program, Span, Stmt, Token, TokenKind, Type,
 };
 struct Parser {
+    substitution: Option<(String, Type)>,
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
@@ -14,9 +15,13 @@ impl Parser {
     }
     fn bump(&mut self) -> Token {
         let token = &mut self.tokens[self.pos];
-        let t = Token {
-            kind: std::mem::replace(&mut token.kind, TokenKind::Eof),
-            span: token.span,
+        let t = if self.substitution.is_some() {
+            token.clone()
+        } else {
+            Token {
+                kind: std::mem::replace(&mut token.kind, TokenKind::Eof),
+                span: token.span,
+            }
         };
         if t.kind != TokenKind::Eof {
             self.pos += 1;
@@ -60,12 +65,55 @@ impl Parser {
     }
     fn ty(&mut self) -> Result<Type, Error> {
         let token = self.bump();
+        if let (TokenKind::Word(name), Some((parameter, ty))) = (&token.kind, &self.substitution) {
+            if name == parameter {
+                return Ok(ty.clone());
+            }
+        }
         match token.kind {
             TokenKind::Word(s) => match s.as_str() {
                 "i64" => Ok(Type::I64),
                 "f64" => Ok(Type::F64),
                 "bool" => Ok(Type::Bool),
                 "string" => Ok(Type::String),
+                "Array" | "Vec" | "Map" | "Set" | "Option" | "Result" => {
+                    self.expect('<')?;
+                    if !self.word("i64") {
+                        return Err(self.fail("expected i64 element type"));
+                    }
+                    let ty = match s.as_str() {
+                        "Array" => {
+                            self.expect(',')?;
+                            let n = self.bump();
+                            if let TokenKind::Number(n) = n.kind {
+                                Type::Array(
+                                    n.parse()
+                                        .ok()
+                                        .filter(|n| *n <= super::COLLECTION_LIMIT)
+                                        .ok_or_else(|| self.fail("invalid array length"))?,
+                                )
+                            } else {
+                                return Err(self.fail("expected array length"));
+                            }
+                        }
+                        "Vec" => Type::VectorI64,
+                        "Set" => Type::SetI64,
+                        "Option" => Type::OptionI64,
+                        _ => {
+                            self.expect(',')?;
+                            if !self.word("i64") {
+                                return Err(self.fail("expected i64 element type"));
+                            }
+                            if s == "Map" {
+                                Type::MapI64
+                            } else {
+                                Type::ResultI64
+                            }
+                        }
+                    };
+                    self.expect('>')?;
+                    Ok(ty)
+                }
                 "Tensor" => {
                     self.expect('<')?;
                     if !self.word("f64") {
@@ -79,6 +127,35 @@ impl Parser {
                     self.expect(']')?;
                     self.expect('>')?;
                     Ok(Type::Tensor(m, n))
+                }
+                _ if self.current().kind == TokenKind::Symbol('<')
+                    || self.current().kind == TokenKind::Symbol(':') =>
+                {
+                    let mut name = s;
+                    while self.symbol(':') {
+                        self.expect(':')?;
+                        name.push_str("::");
+                        name.push_str(&self.ident()?);
+                    }
+                    self.expect('<')?;
+                    let t = self.bump();
+                    let scalar = match &t.kind {
+                        TokenKind::Word(n) => match n.as_str() {
+                            "i64" => Some(super::Scalar::Int),
+                            "f64" => Some(super::Scalar::Float),
+                            "bool" => Some(super::Scalar::Bool),
+                            "string" => Some(super::Scalar::Text),
+                            _ => self
+                                .substitution
+                                .as_ref()
+                                .filter(|(s, _)| s == n)
+                                .and_then(|(_, v)| super::Scalar::for_type(v)),
+                        },
+                        _ => None,
+                    }
+                    .ok_or_else(|| error(t.span, "E_TYPE", "nominal payload must be a scalar"))?;
+                    self.expect('>')?;
+                    Ok(Type::Named(name, scalar))
                 }
                 _ => Err(error(token.span, "E_TYPE", "unsupported type")),
             },
@@ -110,6 +187,9 @@ impl Parser {
             return Err(self.fail("expected fn or функц"));
         }
         let name = self.ident()?;
+        self.body(start, name)
+    }
+    fn body(&mut self, start: usize, name: String) -> Result<Function, Error> {
         self.expect('(')?;
         let mut params = Vec::new();
         if !self.symbol(')') {
@@ -149,6 +229,28 @@ impl Parser {
     }
     fn stmt(&mut self) -> Result<Stmt, Error> {
         self.nodes = 0;
+        if self.word("for") {
+            let binder = self.ident()?;
+            if !self.word("in") {
+                return Err(self.fail("expected in"));
+            }
+            let seq = self.expr(0)?;
+            self.expect('{')?;
+            let mut callback = self.ident()?;
+            while self.symbol(':') {
+                self.expect(':')?;
+                callback.push_str("::");
+                callback.push_str(&self.ident()?);
+            }
+            self.expect('(')?;
+            if self.ident()? != binder {
+                return Err(self.fail("pass the iteration binding to the callback"));
+            }
+            self.expect(')')?;
+            self.expect(';')?;
+            self.expect('}')?;
+            return Ok(Stmt::Each(seq, callback));
+        }
         let stmt = if self.word("let") {
             let name = self.ident()?;
             let ty = if self.symbol(':') {
@@ -157,7 +259,12 @@ impl Parser {
                 None
             };
             self.expect('=')?;
-            Stmt::Let(name, ty, self.expr(0)?)
+            let x = self.expr(0)?;
+            if self.symbol('?') {
+                Stmt::TryLet(name, ty, x)
+            } else {
+                Stmt::Let(name, ty, x)
+            }
         } else if self.word("return") {
             Stmt::Return(if self.current().kind == TokenKind::Symbol(';') {
                 None
@@ -217,7 +324,67 @@ impl Parser {
                 self.expect(')')?;
                 ExprKind::Cast(if s == "i64" { Type::I64 } else { Type::F64 }, Box::new(x))
             }
-            TokenKind::Word(s) if !reserved(&s) => {
+            TokenKind::Word(s)
+                if matches!(s.as_str(), "match" | "тохируулах")
+                    && matches!(self.current().kind, TokenKind::Word(_)) =>
+            {
+                let origin = self.current().span;
+                let source = self.ident()?;
+                self.expect('{')?;
+                let mut arm = |comma: bool| -> Result<(String, String), Error> {
+                    let member = self.ident()?;
+                    self.expect('(')?;
+                    let binding = self.ident()?;
+                    self.expect(')')?;
+                    self.expect('=')?;
+                    self.expect('>')?;
+                    let mut handler = self.ident()?;
+                    while self.symbol(':') {
+                        self.expect(':')?;
+                        handler.push_str("::");
+                        handler.push_str(&self.ident()?);
+                    }
+                    self.expect('(')?;
+                    let arg = self.ident()?;
+                    self.expect(')')?;
+                    if arg != binding {
+                        return Err(self.fail("arm must pass its pattern binding"));
+                    }
+                    if comma {
+                        self.expect(',')?;
+                    } else {
+                        self.symbol(',');
+                    }
+                    Ok((member, handler))
+                };
+                let arms = [arm(true)?, arm(false)?];
+                self.expect('}')?;
+                ExprKind::Match(
+                    Box::new(Expr {
+                        kind: ExprKind::Var(source),
+                        span: origin,
+                    }),
+                    arms,
+                )
+            }
+            TokenKind::Word(mut s)
+                if !reserved(&s)
+                    || (s == "string" && self.current().kind == TokenKind::Symbol(':')) =>
+            {
+                while self.symbol(':') {
+                    self.expect(':')?;
+                    s.push_str("::");
+                    s.push_str(&self.ident()?);
+                }
+                if self.symbol('<') {
+                    let ty = self.ty()?;
+                    s.push('#');
+                    s.push_str(
+                        super::project::scalar(&ty)
+                            .ok_or_else(|| self.fail("expected scalar type argument"))?,
+                    );
+                    self.expect('>')?;
+                }
                 if self.symbol('(') {
                     let mut args = Vec::new();
                     if !self.symbol(')') {
@@ -247,6 +414,19 @@ impl Parser {
                 let e = self.expr(0)?;
                 self.expect(')')?;
                 e.kind
+            }
+            TokenKind::Symbol('[') if self.current().kind != TokenKind::Symbol('[') => {
+                let mut values = Vec::new();
+                if !self.symbol(']') {
+                    loop {
+                        values.push(self.expr(0)?);
+                        if self.symbol(']') {
+                            break;
+                        }
+                        self.expect(',')?;
+                    }
+                }
+                ExprKind::Builtin(super::Builtin::ArrayLiteral, values)
             }
             TokenKind::Symbol('[') => {
                 let mut rows = Vec::new();
@@ -286,6 +466,20 @@ impl Parser {
                 end: self.tokens[self.pos.saturating_sub(1)].span.end,
             },
         };
+        while self.symbol('.') {
+            self.nodes += 1;
+            if self.nodes > 128 {
+                return Err(self.fail("field access depth exceeded"));
+            }
+            let field = self.ident()?;
+            left = Expr {
+                span: Span {
+                    start: left.span.start,
+                    end: self.tokens[self.pos - 1].span.end,
+                },
+                kind: ExprKind::Call(format!(".{field}"), vec![left]),
+            };
+        }
         loop {
             let (op, prec) = match self.current().kind {
                 TokenKind::Symbol(c @ ('+' | '-')) => (c, 10),
@@ -310,12 +504,17 @@ impl Parser {
     }
 }
 pub fn parse(source: &str) -> Result<Program, Error> {
-    parse_tokens(lex(source)?)
+    let tokens = lex(source)?;
+    if extended(&tokens) {
+        return super::project::single(tokens);
+    }
+    parse_tokens(tokens)
 }
 
 // Only the lexer constructs this stream, including its final EOF token.
-fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
+pub(super) fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
     let mut parser = Parser {
+        substitution: None,
         tokens,
         pos: 0,
         depth: 0,
@@ -331,3 +530,14 @@ fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
 #[cfg(test)]
 #[path = "bench_tests.rs"]
 mod bench_tests;
+
+// Keep the original single-file path for monomorphic Phase 12 programs.
+pub(super) fn extended(tokens: &[Token]) -> bool {
+    tokens.windows(2).any(|p| matches!(&p[0].kind, TokenKind::Word(n) if matches!(n.as_str(),"pub"|"import"|"impl"|"trait"|"struct"|"enum"|"for"))
+       || (matches!(&p[0].kind,TokenKind::Word(n) if n=="module" || n=="модуль") && matches!(p[1].kind,TokenKind::Word(_)))
+       || (matches!(&p[0].kind,TokenKind::Word(n) if n!="Tensor") && p[1].kind==TokenKind::Symbol('<'))
+       || (p[0].kind==TokenKind::Symbol(':') && p[1].kind==TokenKind::Symbol(':')))
+}
+#[path = "items.rs"]
+mod items;
+pub(super) use items::parse_unit;

@@ -1,0 +1,84 @@
+    Finished `release` profile [optimized] target(s) in 0.00s
+     Running unittests src/lib.rs (target/release/build/mn-core/7f124a6f51bf4b30/out/mn_core-7f124a6f51bf4b30)
+
+running 1 test
+PH13 0 48130 54511 18093 47068
+PH13 1 6412 6382 3737 27431
+PH13 2 5340 5410 2514 23934
+PH13 3 4869 26910 3156 25086
+PH13 4 5430 4909 2384 25226
+PH13 5 4979 4929 2494 22452
+PH13 6 4839 5200 2575 20899
+PH13 7 5050 4980 2294 20799
+PH13 8 5019 5029 2274 20558
+PH13 9 5540 4839 2214 20849
+PH13 10 5601 5209 2235 22522
+PH13 11 5290 5681 2394 22212
+PH13 12 5049 5059 2385 20307
+PH13 13 4869 5009 2194 20569
+PH13 14 5500 6231 2966 21470
+PH13 15 4849 4979 2275 20608
+PH13 16 4879 4989 2204 20268
+PH13 17 4779 4989 2255 22752
+PH13 18 5220 4959 2295 22421
+PH13 19 4849 4819 2204 20368
+PH13 20 4909 4878 2184 20388
+PH13 21 4719 4838 2053 20268
+PH13 22 4889 4769 2175 19696
+PH13 23 4729 4618 2155 20278
+PH13 24 4829 4849 2335 21099
+PH13 25 4648 4919 2314 20088
+PH13 26 4809 4779 2214 19887
+PH13 27 4899 4789 2174 20639
+PH13 28 5059 4889 2154 24445
+PH13 29 4979 4949 2264 19517
+PH13 30 4839 4789 2134 19747
+PH13 31 4858 4729 2174 20308
+PH13 32 5050 4899 2134 19737
+PH13 33 4758 4989 2175 19356
+PH13 34 4899 5109 2234 19356
+test frontend::project::timings::phase13_stage_samples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+
+     Running tests/checked_program.rs (target/release/build/mn-core/5314edb1ff1ee973/out/checked_program-5314edb1ff1ee973)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/phase11.rs (target/release/build/mn-core/f388b76a78192167/out/phase11-f388b76a78192167)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/phase12.rs (target/release/build/mn-core/7b4085ec719fad1e/out/phase12-7b4085ec719fad1e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/phase13.rs (target/release/build/mn-core/263f44edc10ccbfb/out/phase13-263f44edc10ccbfb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/phase2.rs (target/release/build/mn-core/42c813b288275b2c/out/phase2-42c813b288275b2c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/stabilization.rs (target/release/build/mn-core/1ec722ff9747a4bc/out/stabilization-1ec722ff9747a4bc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/stress.rs (target/release/build/mn-core/7352f03760247486/out/stress-7352f03760247486)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s

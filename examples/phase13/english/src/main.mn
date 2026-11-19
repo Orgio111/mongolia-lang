@@ -1,0 +1,9 @@
+import lib::ops;
+import std::collections as c;
+import std::error as e;
+import std::tensor as t;
+fn main(){
+    let v:Vec<i64> = c::push(c::vector([2,4]), 6);
+    print(ops::apply<i64>(e::unwrap_or(c::get(v,2),0)));
+    print(t::transpose([[1.0,2.0]]));
+}

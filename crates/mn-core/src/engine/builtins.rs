@@ -1,0 +1,141 @@
+//! Pure runtime primitives shared by the AST evaluator and bytecode dispatcher.
+use super::{
+    error, tensor,
+    values::{Fuel, Value},
+};
+use crate::frontend::{Builtin, Error, Span, COLLECTION_LIMIT};
+use std::rc::Rc;
+type V<'a> = Value<'a>;
+fn buffer<T>(len: usize, span: &Span) -> Result<Vec<T>, Error> {
+    if len > COLLECTION_LIMIT {
+        return Err(error(span, "E_LIMIT", "collection exceeds 4096 entries"));
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| error(span, "E_ALLOCATION", "collection allocation failed"))?;
+    Ok(out)
+}
+pub(super) fn apply<'a>(
+    op: Builtin,
+    args: &[V<'a>],
+    fuel: &mut Fuel,
+    span: &Span,
+) -> Result<V<'a>, Error> {
+    use Builtin::*;
+    Ok(match (op, args) {
+        (Assert, [V::Bool(true)]) => V::Unit,
+        (Assert, [V::Bool(false)]) => return Err(error(span, "E_ASSERT", "assertion failed")),
+        (ArrayLiteral, items) => {
+            fuel.tick(items.len(), span)?;
+            let mut data = buffer(items.len(), span)?;
+            for x in items {
+                if let V::Int(n) = x {
+                    data.push(*n)
+                } else {
+                    return Err(error(span, "E_TYPE", "expected i64 array"));
+                }
+            }
+            V::Seq(Rc::new(data))
+        }
+        (Vector, [V::Seq(v)]) => V::Seq(v.clone()),
+        (Push, [V::Seq(v), V::Int(n)]) => {
+            fuel.tick(v.len() + 1, span)?;
+            let mut data = buffer(v.len() + 1, span)?;
+            data.extend_from_slice(v);
+            data.push(*n);
+            V::Seq(Rc::new(data))
+        }
+        (Get, [V::Seq(v), V::Int(n)]) => {
+            V::Maybe(usize::try_from(*n).ok().and_then(|i| v.get(i)).copied())
+        }
+        (Length, [V::Seq(v) | V::Set(v)]) => V::Int(v.len() as i64),
+        (Length, [V::Map(v)]) => V::Int(v.len() as i64),
+        (Range, [V::Int(n)]) => {
+            let len =
+                usize::try_from(*n).map_err(|_| error(span, "E_LIMIT", "invalid range length"))?;
+            let mut v = buffer(len, span)?;
+            fuel.tick(len, span)?;
+            v.extend(0..*n);
+            V::Seq(Rc::new(v))
+        }
+        (Fold, [V::Seq(v)]) => {
+            fuel.tick(v.len(), span)?;
+            V::Int(
+                v.iter()
+                    .try_fold(0i64, |a, b| a.checked_add(*b))
+                    .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))?,
+            )
+        }
+        (MapNew, []) => V::Map(Rc::default()),
+        (Put, [V::Map(v), V::Int(k), V::Int(value)]) => {
+            let idx = v.binary_search_by_key(k, |p| p.0);
+            fuel.tick(v.len() + 1, span)?;
+            let mut out = buffer(v.len() + usize::from(idx.is_err()), span)?;
+            out.extend_from_slice(v);
+            match idx {
+                Ok(i) => out[i].1 = *value,
+                Err(i) => out.insert(i, (*k, *value)),
+            };
+            V::Map(Rc::new(out))
+        }
+        (Lookup, [V::Map(v), V::Int(k)]) => {
+            V::Maybe(v.binary_search_by_key(k, |p| p.0).ok().map(|i| v[i].1))
+        }
+        (SetNew, []) => V::Set(Rc::default()),
+        (Insert, [V::Set(v), V::Int(k)]) => match v.binary_search(k) {
+            Ok(_) => V::Set(v.clone()),
+            Err(i) => {
+                fuel.tick(v.len() + 1, span)?;
+                let mut out = buffer(v.len() + 1, span)?;
+                out.extend_from_slice(v);
+                out.insert(i, *k);
+                V::Set(Rc::new(out))
+            }
+        },
+        (Contains, [V::Set(v), V::Int(k)]) => V::Bool(v.binary_search(k).is_ok()),
+        (SomeInt, [V::Int(x)]) => V::Maybe(Some(*x)),
+        (NoneInt, []) => V::Maybe(None),
+        (Unwrap, [V::Maybe(x), V::Int(b)]) => V::Int(x.unwrap_or(*b)),
+        (IsSome, [V::Maybe(x)]) => V::Bool(x.is_some()),
+        (ErrorCode, [V::Outcome(x)]) => V::Maybe(x.err()),
+        (CheckedDiv, [V::Int(a), V::Int(b)]) => V::Outcome(if *b == 0 {
+            Err(1)
+        } else {
+            a.checked_div(*b).ok_or(2)
+        }),
+        (OkInt, [V::Int(x)]) => V::Outcome(Ok(*x)),
+        (ErrInt, [V::Int(x)]) => V::Outcome(Err(*x)),
+        (Recover, [V::Outcome(x), V::Int(b)]) => V::Int(x.unwrap_or(*b)),
+        (IsOk, [V::Outcome(x)]) => V::Bool(x.is_ok()),
+        (Bytes, [V::Str(s)]) => V::Int(s.len() as i64),
+        (Chars, [V::Str(s)]) => {
+            fuel.tick(s.len(), span)?;
+            V::Int(s.chars().count() as i64)
+        }
+        (Rows, [V::Tensor { rows, .. }]) => V::Int(*rows as i64),
+        (Cols, [V::Tensor { cols, .. }]) => V::Int(*cols as i64),
+        (Sum, [V::Tensor { data, .. }]) => {
+            fuel.tick(data.len(), span)?;
+            V::Float(data.iter().fold(0.0, |a, b| a + b))
+        }
+        (Transpose, [V::Tensor { rows, cols, data }]) => {
+            fuel.tick(data.len(), span)?;
+            let mut out = tensor::allocate(data.len(), span)?;
+            for (i, x) in data.iter().enumerate() {
+                out[(i % cols) * rows + i / cols] = *x;
+            }
+            V::Tensor {
+                rows: *cols,
+                cols: *rows,
+                data: out,
+            }
+        }
+        _ => {
+            return Err(error(
+                span,
+                "E_TYPE",
+                "invalid standard operation arguments",
+            ))
+        }
+    })
+}

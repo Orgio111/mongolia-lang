@@ -7,6 +7,12 @@ pub(super) enum Value<'ast> {
     Float(f64),
     Bool(bool),
     Str(Cow<'ast, str>),
+    Seq(std::rc::Rc<Vec<i64>>),
+    Set(std::rc::Rc<Vec<i64>>),
+    Map(std::rc::Rc<Vec<(i64, i64)>>),
+    Maybe(Option<i64>),
+    Outcome(Result<i64, i64>),
+    Nominal(u8, std::rc::Rc<Value<'ast>>),
     Unit,
     Tensor {
         rows: usize,
@@ -28,12 +34,58 @@ fn append_output(out: &mut String, text: &str, span: &Span) -> Result<(), Error>
 
 impl Value<'_> {
     pub(super) fn print_line(&self, out: &mut String, span: &Span) -> Result<(), Error> {
+        self.write_value(out, span)?;
+        append_output(out, "\n", span)
+    }
+    fn write_value(&self, out: &mut String, span: &Span) -> Result<(), Error> {
         let mut append = |s: &str| append_output(out, s, span);
         match self {
             Self::Int(v) => append(&v.to_string())?,
             Self::Float(v) => append(&format!("{v:?}"))?,
             Self::Bool(v) => append(if *v { "true" } else { "false" })?,
             Self::Str(v) => append(v)?,
+            Self::Maybe(x) => match x {
+                Some(v) => append(&format!("Some({v})"))?,
+                None => append("None")?,
+            },
+            Self::Outcome(x) => append(&format!("{x:?}"))?,
+            Self::Seq(v) | Self::Set(v) => {
+                append(if matches!(self, Self::Set(_)) {
+                    "{"
+                } else {
+                    "["
+                })?;
+                for (i, x) in v.iter().enumerate() {
+                    if i > 0 {
+                        append(", ")?;
+                    }
+                    append(&x.to_string())?;
+                }
+                append(if matches!(self, Self::Set(_)) {
+                    "}"
+                } else {
+                    "]"
+                })?;
+            }
+            Self::Map(v) => {
+                append("{")?;
+                for (i, (k, x)) in v.iter().enumerate() {
+                    if i > 0 {
+                        append(", ")?;
+                    }
+                    append(&format!("{k}: {x}"))?;
+                }
+                append("}")?;
+            }
+            Self::Nominal(tag, value) => {
+                append(match tag {
+                    0 => "Record(",
+                    1 => "First(",
+                    _ => "Second(",
+                })?;
+                value.write_value(out, span)?;
+                append_output(out, ")", span)?;
+            }
             Self::Unit => append("()")?,
             Self::Tensor { cols, data, .. } => {
                 append("[")?;
@@ -53,7 +105,7 @@ impl Value<'_> {
                 append("]")?;
             }
         }
-        append("\n")
+        Ok(())
     }
 }
 
@@ -208,5 +260,44 @@ fn float_op(op: char, x: f64, y: f64) -> f64 {
         '*' => x * y,
         '/' => x / y,
         _ => f64::NAN,
+    }
+}
+pub(super) fn data<'a>(
+    op: crate::frontend::DataOp,
+    value: Value<'a>,
+    fuel: &mut Fuel,
+    span: &Span,
+) -> Result<Value<'a>, Error> {
+    use crate::frontend::DataOp::*;
+    match (op, value) {
+        (Record | First | Second, v) => Ok(Value::Nominal(op as u8, std::rc::Rc::new(v))),
+        (Payload, Value::Nominal(_, v)) => read(&v, fuel, span),
+        (Tag, Value::Nominal(n, _)) if n == 1 || n == 2 => Ok(Value::Int(i64::from(n - 1))),
+        _ => Err(error(span, "E_TYPE", "invalid nominal value")),
+    }
+}
+
+pub(super) fn select<'a>(
+    value: Value<'a>,
+    fuel: &mut Fuel,
+    span: &Span,
+) -> Result<(usize, Value<'a>), Error> {
+    if let Value::Nominal(tag @ (1 | 2), v) = value {
+        return Ok((usize::from(tag - 1), read(&v, fuel, span)?));
+    }
+    Err(error(span, "E_TYPE", "match requires an enum"))
+}
+pub(super) fn propagate(
+    value: Value<'_>,
+) -> Result<std::ops::ControlFlow<Value<'_>, Value<'_>>, Error> {
+    use std::ops::ControlFlow;
+    match value {
+        Value::Maybe(Some(x)) | Value::Outcome(Ok(x)) => Ok(ControlFlow::Continue(Value::Int(x))),
+        v @ (Value::Maybe(None) | Value::Outcome(Err(_))) => Ok(ControlFlow::Break(v)),
+        _ => Err(error(
+            &Span::default(),
+            "E_TYPE",
+            "invalid propagation operand",
+        )),
     }
 }

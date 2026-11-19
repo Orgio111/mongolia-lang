@@ -1,27 +1,9 @@
-# Phase 12 recovery limits
+# Known limits · 0.2.0-dev.3
 
-MNBC 1 runs the Phase 11 grammar. Source-level branches, dynamic tensor shapes, JIT and native compilation are deferred. Only Linux x86-64 was verified for this recovery. Traces and VM dispatch quotas vary with literal-load fusion. Archived performance data, source ZIP and exact Git tree of the historical 9861455 commit were unavailable.
-
-## Historical limitations
-
-# Mongolia v0.1.1 release limits
-
-## Development branch
-
-HIR represents one source module and straight-line statements. External hand-built ASTs must carry ordered expression spans within their enclosing function. The interpreter still executes the verified AST. Symbolic and dynamic axes have a Rust constraint interface only. Compound user types, aliases, generic instantiation, pattern matching, mutable places, VM, AD and native lowering require later implementations. Phase 10 platform, signing and public release gates remain open. The measurements in PERFORMANCE_COMPARISON.md cover one Linux host and one compiler-input fixture.
-
-The language and resource limits below also apply to compiler 0.1.2. [Platform support](PLATFORM_SUPPORT_MATRIX.md) and [release readiness](RELEASE_READINESS.md) supersede the Phase 9 distribution status.
-
-| Boundary | Observed behavior and consequence |
-|---|---|
-| Language surface | The executable core supports immutable bindings, typed functions, scalar values and positive, static rank-2 f64 tensors on the host. Dynamic shapes, branches, loops, HIR/VM, AD, native lowering, GPUs, FFI, package resolution and the LSP remain proposals. SPEC.md defines what programs can run. |
-| Compatibility | The patch can reject an identifier that combines extended Latin and Cyrillic. Use a single script per name. File-wide confusable collisions can flag independent names in different scopes. Other scripts, Script_Extensions and the full UTS #39 repertoire need a separately reviewed policy. |
-| Locations and languages | Columns count original Unicode scalars. Terminal cell width, grapheme clusters, multiple labels and LSP coordinates require additional work. Some declaration spans cover a whole function. The Mongolian catalog still admits English fallback. Native-speaker acceptance is pending. |
-| Resource accounting | Source, token, expression, tensor element, evaluation and output budgets are separate. A statement can exhaust its 256 expression entries before a tensor reaches the element cap. Multiple live values and compiler data structures have no shared heap quota. Parsing and OS allocation can terminate the process under severe pressure. Direct AST callers supply trusted in-memory structures and their own host limits. |
-| Filesystem | Scaffold rollback handles ordinary write/create failures inside a trusted directory. Power loss or another process replacing an entry during rollback can leave an incomplete project or change which object occupies that path. There is no two-file crash transaction. |
-| Platforms and dependencies | Host CLI, reproducibility and profiles were tested on Linux x86_64. Two additional Linux musl core suites ran under QEMU. Hosted Windows/macOS, real 32-bit/ARM devices and cross-host identical builds have no Phase 9 execution record. Fresh installs need a Rust toolchain, linker and registry crates or a prepared local cache. |
-| Security evidence | Fuzz limits were 50,000 iterations per target and 4,096 bytes per input. LeakSanitizer could not complete locally. Advisory results refer to the recorded database revision. Process isolation and limits for running untrusted programs remain the host's responsibility. |
-| Performance | One host, one CPU affinity and warm fixtures. Lexer/CLI timings vary between batches. RSS and executable size increased. Other workloads, devices, backends and long-running memory behavior require independent measurement. |
-| Distribution | Source archive with checksums. Maintainer identity, signature, disclosure channel verification, name/namespace review and native vocabulary approval remain public release gates. |
-
-See [regression evidence](REGRESSION_TEST_REPORT.md), [security evidence](SECURITY_HARDENING_REPORT.md), [measurements](PERFORMANCE_COMPARISON.md) and the [future capability matrix](EXPANSION_REQUIREMENTS_MATRIX.md).
+- **Generics and traits.** One scalar type parameter ranges over i64, f64, bool and string. Bounds identify a locally owned unary trait. Eager specialization checks and emits admitted variants, including unused ones. Multiple independent parameters, nested generic storage, generic tensor dtypes, source-level shape/const generics, blanket implementations, defaults, associated types and trait objects remain future work.
+- **Composite data.** A record has one scalar payload. A binary enum has two variants with the same scalar payload type. Match arms invoke unary named handlers. General multi-field structs, arbitrary algebraic layouts, tuples, receiver-method syntax, recursive types and general match expressions remain open.
+- **Collections and control flow.** Arrays, vectors, maps and sets currently store signed 64-bit integers. Option and Result expose fixed integer payloads. Propagation is supported in a let binding. For-loops accept one unary callback on an integer sequence. General loop bodies, arbitrary closure captures, map/filter combinators and user-defined iterator protocols are deferred.
+- **Modules and packages.** Local identifier paths, lookups and re-exports work within a source tree. The compiler uses mn.toml as a project marker. Manifest dependency tables, library bundles, registries, version solving and external installation are deferred. Imported paths are checked in a trusted, stable filesystem tree.
+- **Tensors and AD.** Rank-two, positive, statically known CPU f64 dimensions remain required. Zeros/ones constructors are fixed 2×2. General reshape, broadcasting, dynamic shape guards, device memory and differentiation are future work.
+- **Diagnostics and budgets.** Module filenames are available for source commands. Standalone bytecode carries combined byte offsets and frame IDs. Type/member errors sometimes span the declaration or full call. Mongolian diagnostics have English fallback details pending native review. Per-operation limits do not bound whole-process memory. See SECURITY_VERIFICATION_REPORT.md.
+- **Release.** Hosted native cross-platform execution, signatures and release approval remain open. Phase 13 performance on this host includes measurable regressions. See PERFORMANCE_COMPARISON.md.

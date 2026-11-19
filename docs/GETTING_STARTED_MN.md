@@ -1,3 +1,7 @@
+## Phase 13 хөгжүүлэлтийн хувилбар
+
+Эх кодын үндсэн хавтсанд `cargo build --release --workspace --locked` ажиллуулна. `target/release/mn run examples/phase13/mongolian --backend vm` команд 12 болон босоо матриц хэвлэнэ. `target/release/mn test examples/phase13/mongolian` төслийн тестийг ажиллуулна. Одоогийн хувилбарын дугаар 0.2.0-dev.3. Доорх заавар v0.1-ийн суурь синтаксыг тайлбарлана.
+
 # Mongolia v0.1.2-ийг ажиллуулах
 
 Нэгдсэн архитектурын v3.0 багцад ажилладаг хэлний хувилбар нь v0.1.2. [Нэгдсэн спецификаци](../UNIFIED_MASTER_SPECIFICATION.md) болон [Phase 10 шалгалтын тайлан](../BUILD_VERIFICATION_REPORT.md)-г үзнэ үү.

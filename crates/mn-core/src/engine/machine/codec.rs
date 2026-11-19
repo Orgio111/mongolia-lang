@@ -16,7 +16,21 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         Type::Bool => 3,
         Type::String => 4,
         Type::Tensor(..) => 5,
+        Type::Array(_) => 6,
+        Type::VectorI64 => 7,
+        Type::MapI64 => 8,
+        Type::SetI64 => 9,
+        Type::OptionI64 => 10,
+        Type::ResultI64 => 11,
+        Type::Data(_) => 12,
+        Type::Named(..) => return Err(invalid("unresolved nominal type")),
     });
+    if let Type::Data(layout) = t {
+        word(out, layout.word())?;
+    }
+    if let Type::Array(n) = t {
+        word(out, *n)?;
+    }
     if let Type::Tensor(r, c) = t {
         word(out, *r)?;
         word(out, *c)?;
@@ -63,6 +77,16 @@ impl<'a> Reader<'a> {
             3 => Type::Bool,
             4 => Type::String,
             5 => Type::Tensor(self.word()?, self.word()?),
+            6 => Type::Array(self.word()?),
+            7 => Type::VectorI64,
+            8 => Type::MapI64,
+            9 => Type::SetI64,
+            10 => Type::OptionI64,
+            11 => Type::ResultI64,
+            12 => Type::Data(
+                crate::frontend::DataType::decode(self.word()?)
+                    .ok_or_else(|| invalid("invalid nominal type"))?,
+            ),
             _ => return Err(invalid("unknown type")),
         })
     }
@@ -74,12 +98,36 @@ macro_rules! opcodes{
     }
 }
 opcodes! {
-0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),
+0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),27=>Data(operation,layout),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),
+}
+pub(super) fn extended(m: &Module<Inst>) -> bool {
+    m.functions.iter().any(|f| {
+        f.params.iter().chain([&f.result]).any(|t| {
+            matches!(
+                t,
+                Type::Data(_)
+                    | Type::Array(_)
+                    | Type::VectorI64
+                    | Type::MapI64
+                    | Type::SetI64
+                    | Type::OptionI64
+                    | Type::ResultI64
+            )
+        }) || f.blocks.iter().flatten().any(|i| {
+            matches!(
+                i.op,
+                Op::Builtin(..) | Op::Data(..) | Op::Case(..) | Op::TryBind | Op::Each(_)
+            )
+        })
+    })
 }
 impl Executable {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let m = &self.0;
         let mut out = MAGIC.to_vec();
+        if extended(m) {
+            out[4] = 2;
+        }
         word(&mut out, m.entry)?;
         word(&mut out, m.constants.len())?;
         let mut items = m.constants.len() + m.functions.len();
@@ -133,7 +181,9 @@ impl Executable {
             bytes,
             items: MAX_ITEMS,
         };
-        if r.take(6)? != MAGIC {
+        let header = r.take(6)?;
+        let v2 = header == b"MNBC\x02\x00";
+        if !v2 && header != MAGIC {
             return Err(invalid("unknown bytecode magic or version"));
         }
         let entry = r.word()?;
@@ -197,10 +247,14 @@ impl Executable {
         if !r.bytes.is_empty() {
             return Err(invalid("trailing bytecode"));
         }
-        Self::new(Module {
+        let module = Module {
             entry,
             constants,
             functions,
-        })
+        };
+        if !v2 && extended(&module) {
+            return Err(invalid("extended instruction or type in MNBC 1"));
+        }
+        Self::new(module)
     }
 }

@@ -26,6 +26,10 @@ jobs:
       - run: python -X utf8 scripts/verify.py
       - if: runner.os == 'Linux'
         run: python scripts/release/verify_docs.py target/release/mn
+      - run: python -X utf8 scripts/phase13_project_conformance.py target/release/mn
+        if: runner.os != 'Windows'
+      - run: python -X utf8 scripts/phase13_project_conformance.py target/release/mn.exe
+        if: runner.os == 'Windows'
       - run: cargo test --release --workspace --locked
       - run: python -X utf8 scripts/verify_install.py
       - if: runner.os == 'Linux'
@@ -48,7 +52,7 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
           ASAN_OPTIONS: detect_leaks=1
         run: |
-          for t in lexer parser runtime bytecode; do
+          for t in lexer parser runtime bytecode project; do
             mkdir -p "fuzz/corpus/$t"
             cargo +nightly-2026-11-12 fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -runs=50000 -seed=20261118 -max_len=4096 -timeout=10
           done

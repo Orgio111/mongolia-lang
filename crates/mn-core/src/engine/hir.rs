@@ -19,7 +19,9 @@ pub(super) struct Statement<'a> {
 }
 #[derive(Debug)]
 pub(super) enum End {
+    Each(usize),
     Bind(usize, Option<Type>),
+    TryBind(usize, Option<Type>),
     Print,
     Return(bool),
     Discard,
@@ -40,6 +42,9 @@ pub(super) enum Op<'a> {
     Cast(Type),
     Neg,
     Binary(char),
+    Case(usize, usize),
+    Data(crate::frontend::DataOp, crate::frontend::DataType),
+    Builtin(crate::frontend::Builtin, usize),
     Tensor(usize, usize),
 }
 
@@ -81,6 +86,20 @@ impl Module<'_> {
                     node.verify(self, &slots, &mut stack)?;
                 }
                 match (&stmt.end, stack.as_slice()) {
+                    (End::Each(id), [Type::Array(_) | Type::VectorI64])
+                        if self
+                            .functions
+                            .get(*id)
+                            .is_some_and(|f| f.params == [Type::I64] && f.result == Type::Unit) => {
+                    }
+                    (End::TryBind(id, ann), [ty])
+                        if *id == slots.len()
+                            && ty == &f.result
+                            && matches!(ty, Type::ResultI64 | Type::OptionI64)
+                            && ann.as_ref().is_none_or(|a| *a == Type::I64) =>
+                    {
+                        slots.push(Type::I64)
+                    }
                     (End::Bind(id, ann), [ty])
                         if *id == slots.len() && ann.as_ref().is_none_or(|t| t == ty) =>
                     {
@@ -161,6 +180,30 @@ impl Node<'_> {
                 let right = stack.pop().ok_or_else(bad)?;
                 let left = stack.pop().ok_or_else(bad)?;
                 checker::binary_type(*op, &left, &right, &self.span).map_err(|_| bad())?
+            }
+            Op::Case(a, b) => {
+                let Some(Type::Data(layout)) = stack.pop() else {
+                    return Err(bad());
+                };
+                let l = module.functions.get(*a).ok_or_else(bad)?;
+                let r = module.functions.get(*b).ok_or_else(bad)?;
+                if !layout.sum
+                    || l.params != [layout.scalar.ty()]
+                    || r.params != l.params
+                    || r.result != l.result
+                {
+                    return Err(bad());
+                }
+                l.result.clone()
+            }
+            Op::Data(op, t) => op
+                .result(*t, &stack.pop().ok_or_else(bad)?, self.span)
+                .map_err(|_| bad())?,
+            Op::Builtin(op, n) => {
+                let i = stack.len().checked_sub(*n).ok_or_else(bad)?;
+                let ty = op.result(&stack[i..], self.span).map_err(|_| bad())?;
+                stack.truncate(i);
+                ty
             }
             Op::Tensor(r, c) => {
                 let count = area(*r, *c, &self.span).map_err(|_| bad())?;

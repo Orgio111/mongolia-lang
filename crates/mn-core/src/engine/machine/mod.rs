@@ -33,6 +33,8 @@ enum Op {
     Const(usize),
     Local(usize),
     Bind,
+    TryBind,
+    Each(usize),
     Drop,
     Print,
     Neg,
@@ -54,6 +56,9 @@ enum Op {
     Return,
     UnitReturn,
     EnterConst(usize, usize),
+    Case(usize, usize, usize),
+    Data(usize, usize),
+    Builtin(usize, usize),
 }
 impl Op {
     fn terminal(self) -> bool {
@@ -171,7 +176,8 @@ impl Executable {
         Ok(Self(m))
     }
     pub fn disassemble(&self) -> String {
-        let mut out = format!("MNBC 1 entry f{}\n", self.0.entry);
+        let version = if codec::extended(&self.0) { 2 } else { 1 };
+        let mut out = format!("MNBC {version} entry f{}\n", self.0.entry);
         for (id, k) in self.0.constants.iter().enumerate() {
             writeln!(out, "k{id} {k:?}").expect("String writer");
         }
@@ -237,8 +243,12 @@ fn verify<T: Instruction>(
                 }
                 use Op::*;
                 let count = match i.op {
-                    Print | Drop | Bind | Neg | I64 | F64 | Return | Branch(..) | Not => 1,
+                    Print | Drop | Bind | TryBind | Neg | I64 | F64 | Return | Branch(..) | Not => {
+                        1
+                    }
                     Eq | Lt | And | Add | Sub | Div | Mul | Matmul => 2,
+                    Each(_) | Case(..) | Data(..) => 1,
+                    Builtin(_, n) => n,
                     Tensor(r, c) => area(r, c, &i.span)?,
                     Call(id, d) if d <= MAX_DEPTH => {
                         m.functions.get(id).ok_or_else(fail)?.params.len()
@@ -260,6 +270,54 @@ fn verify<T: Instruction>(
                         }
                         .clone(),
                     ),
+                    Case(a, b, d) if d <= MAX_DEPTH => {
+                        let Type::Data(layout) = args[0] else {
+                            return Err(fail());
+                        };
+                        let l = m.functions.get(a).ok_or_else(fail)?;
+                        let r = m.functions.get(b).ok_or_else(fail)?;
+                        if !layout.sum
+                            || l.params != [layout.scalar.ty()]
+                            || r.params != l.params
+                            || r.result != l.result
+                        {
+                            return Err(fail());
+                        }
+                        Some(l.result.clone())
+                    }
+                    Data(id, t) => Some(
+                        crate::frontend::DataOp::decode(id)
+                            .ok_or_else(fail)?
+                            .result(
+                                crate::frontend::DataType::decode(t).ok_or_else(fail)?,
+                                &args[0],
+                                i.span,
+                            )
+                            .map_err(|_| fail())?,
+                    ),
+                    Builtin(id, _) => Some(
+                        crate::frontend::Builtin::from_id(id)
+                            .ok_or_else(fail)?
+                            .result(args, i.span)
+                            .map_err(|_| fail())?,
+                    ),
+                    Each(id)
+                        if start == 0
+                            && matches!(args[0], Type::Array(_) | Type::VectorI64)
+                            && m.functions.get(id).is_some_and(|f| {
+                                f.params == [Type::I64] && f.result == Type::Unit
+                            }) =>
+                    {
+                        None
+                    }
+                    TryBind
+                        if start == 0
+                            && args[0] == f.result
+                            && matches!(f.result, Type::OptionI64 | Type::ResultI64) =>
+                    {
+                        locals.push(Type::I64);
+                        None
+                    }
                     Bind => {
                         locals.push(args[0].clone());
                         None

@@ -78,9 +78,13 @@ fn diagnostic(source: &str, error: &frontend::Error, lang: &str) -> String {
         "^".repeat(width)
     )
 }
+mod project;
 mod scaffold;
 
 fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
+    execute_with_root(args, None)
+}
+fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8, String)> {
     let mut args = args;
     let mut lang = "en".to_owned();
     if let Some(i) = args.iter().position(|a| a == "--lang") {
@@ -108,13 +112,13 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
         }
     }
     let mut optimize = true;
-    if vm || args.first().is_some_and(|a| a == "compile") {
+    if vm || args.first().is_some_and(|a| a == "compile" || a == "build") {
         if let Some(i) = args.iter().position(|a| a == "--no-opt") {
             args.remove(i);
             optimize = false;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm] [--lang en|mn] (VM accepts --no-opt)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
     let command = args
         .first()
         .map_or(Some("--help"), |arg| arg.to_str())
@@ -160,6 +164,30 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
                 .map_err(|e| (2, e.to_string()))?;
             Ok(())
         }
+        "test" if args.len() == 2 => {
+            let directory = Path::new(&args[1]);
+            let tests = project::tests(directory)?;
+            let src = directory.join("src");
+            let root = if src.is_dir() {
+                src.as_path()
+            } else {
+                directory
+            };
+            for case in tests {
+                execute_with_root(
+                    vec![
+                        "run".into(),
+                        case.into_os_string(),
+                        "--backend".into(),
+                        "vm".into(),
+                        "--lang".into(),
+                        lang.clone().into(),
+                    ],
+                    Some(root),
+                )?;
+            }
+            Ok(())
+        }
         "exec" | "verify" | "disasm" if args.len() == 2 => {
             use engine::machine::{Executable, Limits, MAX_BYTES};
             let mut bytes = Vec::new();
@@ -190,9 +218,11 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
                 .write_all(out.as_bytes())
                 .map_err(|e| (2, e.to_string()))
         }
-        "run" | "compile" | "check" if args.len() == 2 => {
+        "run" | "compile" | "build" | "check" if args.len() == 2 => {
+            let requested = Path::new(&args[1]);
+            let entry = project::entry(requested, command)?;
             let mut bytes = Vec::new();
-            fs::File::open(&args[1])
+            fs::File::open(&entry)
                 .map_err(|e| (2, e.to_string()))?
                 .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
                 .read_to_end(&mut bytes)
@@ -214,17 +244,46 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
                 };
                 (1, message)
             })?;
-            let p = frontend::parse(&source).map_err(|e| (1, diagnostic(&source, &e, &lang)))?;
-            let checked = engine::validate(&p).map_err(|e| (1, diagnostic(&source, &e, &lang)))?;
-            let diag = |e: frontend::Error| (1, diagnostic(&source, &e, &lang));
-            if command == "compile" || vm {
+
+            let directory = root.or_else(|| entry.parent()).unwrap_or(Path::new("."));
+            let mut sources = frontend::project::Sources::default();
+            let program = sources.parse(source, |module| project::read(directory, module));
+            let diag = |e: frontend::Error| {
+                let message = if let Some((module, src, local)) = sources.locate(&e) {
+                    let detail = diagnostic(src, &local, &lang);
+                    if module.is_empty() {
+                        detail
+                    } else {
+                        format!("{}: {detail}", module.replace("::", "/") + ".mn")
+                    }
+                } else {
+                    diagnostic("", &e, &lang)
+                };
+                (1, message)
+            };
+            let mut p = program.map_err(diag)?;
+            if command == "check"
+                && requested.is_dir()
+                && entry.ends_with("src/lib.mn")
+                && !p.iter().any(|f| f.name == "main")
+            {
+                p.push(frontend::Function {
+                    name: "main".into(),
+                    params: Vec::new(),
+                    body: Vec::new(),
+                    result: frontend::Type::Unit,
+                    span: frontend::Span::default(),
+                });
+            }
+            let checked = engine::validate(&p).map_err(diag)?;
+            if matches!(command, "compile" | "build") || vm {
                 let image = checked
                     .mir()
                     .and_then(|mir| mir.compile(optimize))
                     .map_err(diag)?;
-                if command == "compile" {
+                if matches!(command, "compile" | "build") {
                     let bytes = image.encode().map_err(diag)?;
-                    let path = Path::new(&args[1]).with_extension("mnbc");
+                    let path = entry.with_extension("mnbc");
                     let mut file = fs::File::create_new(&path).map_err(|e| (2, e.to_string()))?;
                     if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
                         drop(file);

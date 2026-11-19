@@ -27,7 +27,8 @@ impl CheckedProgram<'_> {
                 use hir::Op as H;
                 for (j, node) in stmt.ops.iter().enumerate() {
                     let arity = match node.op {
-                        H::Neg | H::Cast(_) => 1,
+                        H::Builtin(_, n) => n,
+                        H::Case(..) | H::Data(..) | H::Neg | H::Cast(_) => 1,
                         H::Binary(_) => 2,
                         H::Call(id) => self.hir.functions[id].params.len(),
                         H::Tensor(r, c) => area(r, c, &node.span)?,
@@ -54,6 +55,9 @@ impl CheckedProgram<'_> {
                         emit(Op::Enter(depths[k]), stmt.ops[k].span);
                     }
                     let op = match &node.op {
+                        H::Case(a, b) => Op::Case(*a, *b, depths[j]),
+                        H::Data(op, t) => Op::Data(*op as usize, t.word()),
+                        H::Builtin(op, n) => Op::Builtin(*op as usize, *n),
                         H::Int(x) => literal(Literal::Int(*x)),
                         H::Float(x) => literal(Literal::Float(*x)),
                         H::Bool(x) => literal(Literal::Bool(*x)),
@@ -75,6 +79,8 @@ impl CheckedProgram<'_> {
                 }
                 emit(
                     match stmt.end {
+                        hir::End::Each(id) => Op::Each(id),
+                        hir::End::TryBind(..) => Op::TryBind,
                         hir::End::Bind(..) => Op::Bind,
                         hir::End::Discard => Op::Drop,
                         hir::End::Print => Op::Print,

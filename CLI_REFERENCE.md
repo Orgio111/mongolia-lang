@@ -1,15 +1,14 @@
-# CLI in 0.2.0-dev.2
+# CLI · 0.2.0-dev.3
 
 | Command | Behavior |
 |---|---|
-|mn check FILE|Whole-module static validation.|
-|mn run FILE [--backend interpreter]|Validated AST execution.|
-|mn run FILE --backend vm [--no-opt]|Compile to verified instructions and execute.|
-|mn compile FILE [--no-opt]|Create sibling .mnbc. Refuses overwrite.|
-|mn verify FILE.mnbc|Silent success after validation.|
-|mn disasm FILE.mnbc|Validated constants, functions, blocks, opcodes and byte spans.|
-|mn exec FILE.mnbc|Execute a verified file without source.|
-|mn init [DIRECTORY]|Create legacy project scaffold.|
-|mn --help, mn --version|Usage and version.|
+| mn check FILE_OR_DIRECTORY | Resolve the whole project and validate types, shapes and bodies. Accepts a library-only project directory. |
+| mn run FILE_OR_DIRECTORY | Execute on the reference interpreter. Select --backend vm for MNVM; VM accepts --no-opt. |
+| mn compile FILE_OR_DIRECTORY, mn build FILE_OR_DIRECTORY | Exclusively create entry.mnbc next to the source entry, with the actual file stem. Both accept --no-opt. Output is verified bytecode. |
+| mn verify FILE.mnbc | Validate a complete MNBC 1 or 2 image. Silent success. |
+| mn exec FILE.mnbc, mn disasm FILE.mnbc | Execute or inspect a verified standalone file. |
+| mn test DIRECTORY | Run each tests/*.mn program on MNVM in lexical filename order. |
+| mn init [DIRECTORY] | Create mn.toml and main.mn with no overwrite. |
+| mn --help, mn --version | Print usage or Cargo package version. |
 
---lang en or --lang mn selects diagnostics. Exit 0 means success, 1 a source/artifact/runtime error and 2 argument or file I/O failure.
+Pass --lang en or --lang mn for the diagnostic catalog. An imported-source error identifies the module file and its local location. Exit 0 means success, 1 indicates source, resolver, bytecode, assertion or runtime failure, and 2 indicates usage or host I/O failure. A missing imported module is a resolver diagnostic. Each successful run flushes buffered output. A test suite can have earlier successful test output before a later test fails.

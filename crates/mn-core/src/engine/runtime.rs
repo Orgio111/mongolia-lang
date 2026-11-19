@@ -56,12 +56,28 @@ impl<'ast> Machine<'_, 'ast> {
         for statement in &function.body {
             self.fuel.tick(1, &function.span)?;
             match statement {
-                Stmt::Let(name, _, expr) => {
+                Stmt::TryLet(name, _, expr) | Stmt::Let(name, _, expr) => {
                     let value = self.eval(expr, &env, depth + 1)?;
+                    let value = if matches!(statement, Stmt::TryLet(..)) {
+                        match values::propagate(value)? {
+                            std::ops::ControlFlow::Continue(v) => v,
+                            std::ops::ControlFlow::Break(v) => return Ok(v),
+                        }
+                    } else {
+                        value
+                    };
                     env.try_reserve(1).map_err(|_| {
                         error(&expr.span, "E_ALLOCATION", "frame allocation failed")
                     })?;
                     env.insert(name.as_str(), value);
+                }
+                Stmt::Each(seq, handler) => {
+                    let Value::Seq(data) = self.eval(seq, &env, depth + 1)? else {
+                        return Err(error(&seq.span, "E_TYPE", "invalid iteration value"));
+                    };
+                    for &v in data.iter() {
+                        self.call(handler, vec![Value::Int(v)], depth + 1, &seq.span)?;
+                    }
                 }
                 Stmt::Return(expr) => {
                     return if let Some(expr) = expr {
@@ -113,6 +129,24 @@ impl<'ast> Machine<'_, 'ast> {
                     values.push(self.eval(arg, env, depth + 1)?);
                 }
                 self.call(name, values, depth + 1, &expr.span)
+            }
+            ExprKind::Match(x, arms) => {
+                let v = self.eval(x, env, depth + 1)?;
+                let (arm, payload) = values::select(v, &mut self.fuel, &expr.span)?;
+                self.call(&arms[arm].1, vec![payload], depth + 1, &expr.span)
+            }
+            ExprKind::Data(op, _, x) => values::data(
+                *op,
+                self.eval(x, env, depth + 1)?,
+                &mut self.fuel,
+                &expr.span,
+            ),
+            ExprKind::Builtin(op, args) => {
+                let values = args
+                    .iter()
+                    .map(|a| self.eval(a, env, depth + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                super::builtins::apply(*op, &values, &mut self.fuel, &expr.span)
             }
             ExprKind::Tensor(rows) => {
                 let cols = rows.first().map_or(0, Vec::len);

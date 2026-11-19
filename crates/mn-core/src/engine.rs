@@ -2,7 +2,9 @@
 use crate::frontend::{Error, Function, Span};
 use std::collections::HashMap;
 
-mod checker;
+mod builtins;
+pub(crate) mod checker;
+pub mod effects;
 mod hir;
 pub mod machine;
 mod runtime;

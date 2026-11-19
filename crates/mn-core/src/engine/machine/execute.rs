@@ -38,6 +38,7 @@ struct Frame<'a> {
     pc: usize,
     depth: usize,
     suspended: usize,
+    iteration: Option<(std::rc::Rc<Vec<i64>>, usize)>,
     locals: Vec<Value<'a>>,
     stack: Vec<Value<'a>>,
 }
@@ -49,6 +50,7 @@ impl<'a> Frame<'a> {
             pc: 0,
             depth,
             suspended,
+            iteration: None,
             locals,
             stack: Vec::new(),
         }
@@ -105,9 +107,14 @@ impl Executable {
                 let i = &func.blocks[f.block][f.pc];
                 let span = &i.span;
                 f.pc += 1;
-                let live = f.suspended + f.locals.len() + f.stack.len();
+                let live = f.suspended
+                    + f.locals.len()
+                    + f.stack.len()
+                    + usize::from(f.iteration.is_some());
                 let needed = match i.op {
-                    Op::Const(_) | Op::EnterConst(..) | Op::Local(_) => live + 1,
+                    Op::Builtin(_, 0) | Op::Const(_) | Op::EnterConst(..) | Op::Local(_) => {
+                        live + 1
+                    }
                     Op::UnitReturn if f.depth != 0 => f.suspended + 1,
                     _ => live,
                 };
@@ -138,6 +145,37 @@ impl Executable {
                         }
                         f.stack.push(values::read(v, &mut fuel, span)?);
                     }
+                    Each(id) => {
+                        let v = f.pop()?;
+                        let (data, index) = match (f.iteration.take(), v) {
+                            (None, Value::Seq(data)) => (data, 0),
+                            (Some(state), Value::Unit) => state,
+                            _ => return Err(invalid("invalid iteration continuation")),
+                        };
+                        if let Some(&x) = data.get(index) {
+                            let depth = f.depth + 1;
+                            if depth >= MAX_DEPTH {
+                                return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                            }
+                            fuel.tick(1, span)?;
+                            let suspended = f.suspended + f.locals.len() + 1;
+                            if suspended + 1 > limits.live_values {
+                                return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
+                            }
+                            f.iteration = Some((data, index + 1));
+                            f.pc -= 1;
+                            frames.push(Frame::new(id, depth, suspended, vec![Value::Int(x)]));
+                        }
+                    }
+                    TryBind => match values::propagate(f.pop()?)? {
+                        std::ops::ControlFlow::Continue(v) => f.locals.push(v),
+                        std::ops::ControlFlow::Break(v) => {
+                            frames.pop();
+                            if let Some(p) = frames.last_mut() {
+                                p.stack.push(v);
+                            }
+                        }
+                    },
                     Bind => {
                         let v = f.pop()?;
                         f.locals.push(v);
@@ -176,6 +214,30 @@ impl Executable {
                             span,
                         )?);
                     }
+                    Data(id, _) => {
+                        let op = crate::frontend::DataOp::decode(id)
+                            .ok_or_else(|| invalid("unknown data operation"))?;
+                        let v = f.pop()?;
+                        f.stack.push(values::data(op, v, &mut fuel, span)?);
+                    }
+                    Builtin(id, n) => {
+                        let start = f
+                            .stack
+                            .len()
+                            .checked_sub(n)
+                            .ok_or_else(|| invalid("invalid builtin arity"))?;
+                        let args = &f.stack[start..];
+                        let op = crate::frontend::Builtin::from_id(id)
+                            .ok_or_else(|| invalid("unknown builtin"))?;
+                        if let (crate::frontend::Builtin::Transpose, [Value::Tensor { data, .. }]) =
+                            (op, args)
+                        {
+                            charge_tensor(&mut stats, data.len(), limits, span)?;
+                        }
+                        let value = crate::engine::builtins::apply(op, args, &mut fuel, span)?;
+                        f.stack.truncate(start);
+                        f.stack.push(value);
+                    }
                     Tensor(rows, cols) => {
                         let n = area(rows, cols, span)?;
                         charge_tensor(&mut stats, n, limits, span)?;
@@ -189,7 +251,19 @@ impl Executable {
                         }
                         f.stack.push(Value::Tensor { rows, cols, data });
                     }
-                    Call(id, d) => {
+                    Call(id, d) | Case(id, _, d) => {
+                        let id = if let Case(_, second, _) = i.op {
+                            let v = f.pop()?;
+                            let (arm, payload) = values::select(v, &mut fuel, span)?;
+                            f.stack.push(payload);
+                            if arm == 0 {
+                                id
+                            } else {
+                                second
+                            }
+                        } else {
+                            id
+                        };
                         let depth = f.depth + 2 + d;
                         if depth >= MAX_DEPTH {
                             return Err(error(span, "E_LIMIT", "call depth exceeded"));

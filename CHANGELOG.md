@@ -1,3 +1,9 @@
+# Development update
+
+## 0.2.0-dev.3 · Phase 13
+
+Adds local module graphs and re-exports, bounded generic functions and data, static unary traits, exhaustive binary-enum handlers, integer collections and propagation, sequence iteration, tensor transpose/reduction, Unicode string inspection, project build/test commands and effect summaries. MNBC 2 carries extension instructions. The writer retains MNBC 1 for the legacy subset. See PHASE_13_REPORT.md and V0.2.0_RELEASE_READINESS.md.
+
 # Changelog
 
 ## 0.2.0-dev.2 · recovered Phase 12

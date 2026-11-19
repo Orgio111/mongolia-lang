@@ -15,6 +15,7 @@ def build(directory):
     for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
         shutil.copy2(ROOT / name, directory / name)
     shutil.copytree(ROOT / "crates", directory / "crates")
+    shutil.copytree(ROOT / "std", directory / "std")
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
     flags = [f"--remap-path-prefix={directory}=/mn", f"--remap-path-prefix={cargo_home}=/cargo"]
     env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="0",

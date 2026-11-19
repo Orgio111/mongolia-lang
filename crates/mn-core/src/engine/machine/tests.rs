@@ -126,3 +126,21 @@ fn corrupt_mir_destination_is_rejected() {
     m.0.functions[0].blocks[0][0].output = Some((0, Type::Bool));
     assert!(m.compile(true).is_err());
 }
+
+#[test]
+fn extension_verifier_checks_shapes_layouts_and_propagation() {
+    use Op::*;
+    let invalid = [
+        vec![Builtin(usize::MAX, 0), Drop, UnitReturn],
+        vec![Builtin(1, 0), Drop, UnitReturn],
+        vec![Const(0), Builtin(0, 2), Drop, UnitReturn],
+        vec![Const(0), Data(99, 0), Drop, UnitReturn],
+        vec![Const(0), Data(0, usize::MAX), Drop, UnitReturn],
+        vec![Const(0), Data(0, 1), Drop, UnitReturn],
+        vec![Const(0), Data(1, 1), Case(8, 9, 0), Drop, UnitReturn],
+        vec![Const(0), TryBind, UnitReturn],
+    ];
+    for body in invalid {
+        assert!(Mir::from_ops(image(vec![body])).is_err());
+    }
+}

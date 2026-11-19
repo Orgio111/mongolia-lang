@@ -18,3 +18,6 @@
 |25|EnterConst depth index|Fused expression-entry check and literal push at the same span.|
 
 Comparison and control-flow instructions are available to bytecode producers. The Phase 11 source grammar is unchanged.
+
+## MNBC 2
+26 Builtin(id, arity) consumes arity operands checked against the standard operation table. 27 Data(operation, layout) consumes one checked scalar or nominal value. 28 Case(left, right, depth) calls the handler selected by the enum discriminant. 29 TryBind propagates absence/error to the caller or appends an i64 local. 30 Each(callback) visits a verified unary unit-returning function. All five require format 2. Array and collection limits apply during verification and execution.

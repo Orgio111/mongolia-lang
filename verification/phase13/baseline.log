@@ -1,0 +1,245 @@
+   Compiling tinyvec v1.13.3
+   Compiling unicode-script v0.5.8
+   Compiling unicode-ident v1.0.22
+   Compiling unicode-normalization v0.1.24
+   Compiling mn-core v0.2.0-dev.2 (/workspace/scratch/b590b31c351d/mn-recovered/crates/mn-core)
+   Compiling mn-cli v0.2.0-dev.2 (/workspace/scratch/b590b31c351d/mn-recovered/crates/mn-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.21s
+     Running unittests src/main.rs (../p13-base-target/debug/build/mn-cli/c002d50dd0395a91/out/mn-c002d50dd0395a91)
+
+running 1 test
+test scaffold::tests::init_rolls_back_only_files_it_created_and_allows_retry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (../p13-base-target/debug/build/mn-cli/845199df5fa5a8ff/out/cli-845199df5fa5a8ff)
+
+running 15 tests
+test diagnostic_unicode_line_separator_is_inert ... ok
+test init_rejects_unknown_options_without_creating_a_directory ... ok
+test init_refuses_dangling_source_without_creating_manifest ... ok
+test init_preserves_existing_files ... ok
+test invalid_utf8 ... ok
+test input_errors_report_the_byte_offset_and_limit_in_mongolian ... ok
+test diagnostic_excerpt_keeps_control_characters_inert ... ok
+test long_unicode_diagnostics_keep_real_column_and_bound_the_excerpt ... ok
+test unsupported_command ... ok
+test utf8_program_loads_from_a_non_utf8_path ... ok
+test acceptance_a_b_c_e ... ok
+test validation_is_not_execution ... ok
+test shape_error_prevents_output ... ok
+test negative_programs ... ok
+test partial_utf8_sequences_preserve_offset_and_exit_status ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/phase12.rs (../p13-base-target/debug/build/mn-cli/01790305dd2fccf7/out/phase12-01790305dd2fccf7)
+
+running 1 test
+test artifact_lifecycle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (../p13-base-target/debug/build/mn-core/99c56d69ad3b1fe8/out/mn_core-99c56d69ad3b1fe8)
+
+running 35 tests
+test engine::checker::hir_tests::phase11_stage_times ... ignored, release timing probe
+test diagnostics::tests::shape_catalog_keeps_evidence ... ok
+test engine::checker::hir_tests::original_spans_survive_nfc_and_lowering ... ok
+test engine::checker::hir_tests::verifier_rejects_invalid_hir ... ok
+test engine::machine::tests::corrupt_mir_destination_is_rejected ... ok
+test engine::machine::tests::back_edge_spends_fuel ... ok
+test engine::machine::tests::cfg_and_boolean_ops ... ok
+test engine::tensor::tests::buffer_allocator_defends_the_final_reservation_boundary ... ok
+test engine::tests::allocation_size_overflow_is_rejected ... ok
+test engine::machine::tests::verifier_requires_valid_types_locals_and_edges ... ok
+test engine::tests::arithmetic ... ok
+test engine::tests::checked_integers ... ok
+test engine::tests::bilingual ... ok
+test engine::tests::float_division_is_ieee ... ok
+test engine::tests::invalid_shapes ... ok
+test engine::tests::errors ... ok
+test engine::tests::matmul ... ok
+test engine::tests::functions ... ok
+test engine::machine::tests::truncated_and_mutated_wire ... ok
+test frontend::parser::bench_tests::stage_measurements ... ignored, measurement, run via scripts/phase8_benchmark.py
+test engine::tests::validate_unused_functions ... ok
+test engine::tests::mixed ... ok
+test frontend::tests::confusable_collision ... ok
+test frontend::tests::bilingual ... ok
+test engine::tests::recursion_is_bounded ... ok
+test frontend::tests::malformed ... ok
+test frontend::tests::nfc ... ok
+test frontend::tests::mixed_identifier_rejected ... ok
+test engine::tests::tensor_identity_and_shape_properties ... ok
+test frontend::tests::depth_limit ... ok
+test frontend::tests::precedence ... ok
+test frontend::tests::type_and_call ... ok
+test frontend::tests::unicode_spans ... ok
+test engine::tests::differential_small_matrices ... ok
+test engine::tests::integer_arithmetic_matches_checked_reference ... ok
+
+test result: ok. 33 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/checked_program.rs (../p13-base-target/debug/build/mn-core/31600a2961c26945/out/checked_program-31600a2961c26945)
+
+running 3 tests
+test checker_rejects_invalid_annotation_in_an_externally_assembled_ast ... ok
+test checked_handle_reuses_code_and_resets_execution_state ... ok
+test tensor_print_budget_includes_delimiters_and_final_newline ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/phase11.rs (../p13-base-target/debug/build/mn-core/c182eac70e7f8fcd/out/phase11-c182eac70e7f8fcd)
+
+running 5 tests
+test symbolic_and_dynamic_axes_require_identity ... ok
+test frame_initialization_and_separate_namespaces ... ok
+test explicit_cast_boundaries_and_errors ... ok
+test canonical_function_ids_slots_and_nfc ... ok
+test generated_bilingual_casts_and_tensor_types ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/phase12.rs (../p13-base-target/debug/build/mn-core/ee171fd27389d42a/out/phase12-ee171fd27389d42a)
+
+running 4 tests
+test dispatch_reduction_and_cleanup ... ok
+test errors_depth_nan_zero_and_outputs ... ok
+test transaction_output_and_local_copy_limits ... ok
+test generated_bilingual_calls_and_matrices ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/phase2.rs (../p13-base-target/debug/build/mn-core/c603cc16052e71bc/out/phase2-c603cc16052e71bc)
+
+running 10 tests
+test all_proposed_keyword_aliases_share_canonical_tokens ... ok
+test forward_calls_and_argument_effect_order ... ok
+test large_tensor_annotation_fails_in_semantic_validation ... ok
+test minimum_integer_and_left_associativity ... ok
+test lexical_rules_and_normalized_scope ... ok
+test negation_and_subtraction_have_distinct_domains ... ok
+test strings_returned_from_a_call_keep_their_values ... ok
+test tensor_dimensions_and_result_capacity ... ok
+test exact_source_and_token_caps ... ok
+test exact_work_and_output_caps ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/stabilization.rs (../p13-base-target/debug/build/mn-core/3ef824871076dfef/out/stabilization-3ef824871076dfef)
+
+running 6 tests
+test externally_supplied_nonfinite_literals_are_rejected ... ok
+test padded_minimum_has_the_same_integer_value ... ok
+test mongolian_limits_and_confusable_messages_identify_the_problem ... ok
+test rectangular_matmul_preserves_contraction_order ... ok
+test return_mismatch_labels_the_returned_expression ... ok
+test script_checks_use_normalized_unicode_scripts ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stress.rs (../p13-base-target/debug/build/mn-core/4fb204437cb88a99/out/stress-4fb204437cb88a99)
+
+running 3 tests
+test bilingual_diagnostic_catalog_matches_golden_files ... ok
+test arbitrary_unicode_does_not_panic_and_spans_are_boundaries ... ok
+test mutate_valid_programs_without_panics_or_invalid_spans ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+   Doc-tests mn_core
+
+running 1 test
+test crates/mn-core/src/engine.rs - engine::CheckedProgram (line 35) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Compiling tinyvec v1.13.3
+   Compiling unicode-script v0.5.8
+   Compiling unicode-ident v1.0.22
+   Compiling unicode-normalization v0.1.24
+   Compiling mn-core v0.2.0-dev.2 (/workspace/scratch/b590b31c351d/mn-recovered/crates/mn-core)
+   Compiling mn-cli v0.2.0-dev.2 (/workspace/scratch/b590b31c351d/mn-recovered/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 2.95s
+case,batch,bytes,raw_dispatch,opt_dispatch,ast_ns,raw_ns,opt_ns,mir_ns,emit_ns,load_ns
+integer,5,10415,1029,836,7933,9449,9715,42455,20655,20213
+integer,6,10415,1029,836,7848,9382,8615,46124,22015,16730
+integer,7,10415,1029,836,7838,9453,9171,53386,25130,18128
+integer,8,10415,1029,836,8583,9879,8623,42444,24759,16633
+integer,9,10415,1029,836,7852,10131,9087,52687,23952,17817
+integer,10,10415,1029,836,7844,9465,9221,41878,22423,17693
+integer,11,10415,1029,836,7819,9468,8663,42085,20132,17938
+integer,12,10415,1029,836,8400,9440,9202,52781,21005,16621
+integer,13,10415,1029,836,7877,10026,8647,42776,23842,18794
+integer,14,10415,1029,836,7831,10106,13435,55048,21073,16661
+integer,15,10415,1029,836,7831,9452,11766,52535,21509,17290
+integer,16,10415,1029,836,8581,9399,17967,44684,20178,17894
+integer,17,10415,1029,836,13896,12756,9572,43198,20262,17298
+integer,18,10415,1029,836,7867,9919,10974,44002,26544,20072
+integer,19,10415,1029,836,7821,12861,10251,45753,23294,21219
+integer,20,10415,1029,836,7849,9934,10606,46521,20943,17238
+integer,21,10415,1029,836,7824,10089,8590,41923,23129,17310
+integer,22,10415,1029,836,9167,9356,8619,43167,20663,19694
+integer,23,10415,1029,836,7815,12040,8596,42359,20858,16696
+integer,24,10415,1029,836,8462,10155,8609,44395,21516,17219
+float,5,10415,1029,836,8022,10681,10714,50252,25959,22867
+float,6,10415,1029,836,9442,9547,8715,43101,22778,67678
+float,7,10415,1029,836,8237,9416,9999,137696,20525,17997
+float,8,10415,1029,836,9237,9375,8709,42331,20966,57892
+float,9,10415,1029,836,8075,11795,9818,66496,25385,22101
+float,10,10415,1029,836,8056,9368,9341,43947,22181,17513
+float,11,10415,1029,836,8008,10213,9429,41270,20937,18084
+float,12,10415,1029,836,7962,9424,8697,42582,20296,17364
+float,13,10415,1029,836,8070,9466,9349,41367,21536,16559
+float,14,10415,1029,836,7954,9975,9397,41421,20842,17190
+float,15,10415,1029,836,8504,9334,9281,41334,20932,17179
+float,16,10415,1029,836,7979,10708,9830,48435,25499,22919
+float,17,10415,1029,836,7975,9456,11775,43492,25754,17415
+float,18,10415,1029,836,8718,10786,8643,43885,23654,21038
+float,19,10415,1029,836,9942,9450,9398,44715,20304,19780
+float,20,10415,1029,836,8022,10001,9869,42347,20898,16691
+float,21,10415,1029,836,8584,9425,8680,41505,21789,16560
+float,22,10415,1029,836,8564,9392,9228,41823,20881,16579
+float,23,10415,1029,836,7992,10675,8690,45687,20389,18376
+float,24,10415,1029,836,8005,9992,8753,41595,21009,17908
+call,5,4315,897,769,12874,11234,13712,21813,8358,7557
+call,6,4315,897,769,12703,13134,11395,19311,8322,7490
+call,7,4315,897,769,14038,11108,9781,22680,8312,6758
+call,8,4315,897,769,11404,11018,11084,15840,8956,6763
+call,9,4315,897,769,10422,10411,10357,18014,8349,8238
+call,10,4315,897,769,10981,10425,10303,16420,8274,6690
+call,11,4315,897,769,10358,11014,9722,15653,8871,6710
+call,12,4315,897,769,10476,10376,10156,16395,8286,7416
+call,13,4315,897,769,11143,10418,9711,16352,8254,6699
+call,14,4315,897,769,11027,11486,9684,16400,8262,6748
+call,15,4315,897,769,10548,10425,10293,15755,8869,6687
+call,16,4315,897,769,10928,13511,12677,17224,8291,6703
+call,17,4315,897,769,11361,10457,9684,16694,8343,6834
+call,18,4315,897,769,10403,11062,13264,19284,8308,6732
+call,19,4315,897,769,11603,11226,14507,17087,8315,8965
+call,20,4315,897,769,10456,11932,9677,18982,12626,6729
+call,21,4315,897,769,10481,11062,9667,15910,8980,6750
+call,22,4315,897,769,11178,10407,9708,16848,8274,8095
+call,23,4315,897,769,10409,11140,9703,16337,8288,6721
+call,24,4315,897,769,10990,11059,12012,17348,8327,6730
+matmul8,5,2657,261,197,7025,8042,7211,13869,6047,4586
+matmul8,6,2657,261,197,10998,7477,7848,15792,8983,4535
+matmul8,7,2657,261,197,7112,8528,7399,13968,8486,5550
+matmul8,8,2657,261,197,7725,7516,7357,14626,6044,4543
+matmul8,9,2657,261,197,7053,8134,7206,14668,6085,4547
+matmul8,10,2657,261,197,11868,7518,7194,15786,6036,4540
+matmul8,11,2657,261,197,6996,8131,7873,14177,8572,4567
+matmul8,12,2657,261,197,8347,7616,7156,14260,6802,4605
+matmul8,13,2657,261,197,8324,7875,9450,23461,5997,4504
+matmul8,14,2657,261,197,6975,17073,7368,13905,6752,4543
+matmul8,15,2657,261,197,8649,7436,7826,16487,6061,4529
+matmul8,16,2657,261,197,7028,7487,9487,15375,6013,5155
+matmul8,17,2657,261,197,6993,7433,7966,13749,6025,4547
+matmul8,18,2657,261,197,7552,7416,7167,15330,6053,4505
+matmul8,19,2657,261,197,6962,7495,7199,14566,6038,4526
+matmul8,20,2657,261,197,7576,7466,7831,13868,6024,4514
+matmul8,21,2657,261,197,6985,16408,8429,14393,6659,4503
+matmul8,22,2657,261,197,6968,8169,9605,13987,6119,4552
+matmul8,23,2657,261,197,8145,9805,7822,15222,6095,4558
+matmul8,24,2657,261,197,7014,7482,7769,13814,6061,4541

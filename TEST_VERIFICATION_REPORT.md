@@ -1,17 +1,19 @@
-# Phase 12 recovery verification
+# Phase 13 verification
+Host Rust 1.100.0, Cargo on x86_64-unknown-linux-gnu, Debian GNU/Linux 13. All six mandatory commands ran. The exact command ledger and raw output are under verification/phase13/.
 
-Pinned Rust 1.100.0, Linux x86_64. verification/recovery/commands.json gives arguments, exit codes and log files. Verification used the genuine Phase 11 release CLI as the previous version. The full suite was freshly executed.
+| Command | Exit | Result |
+|---|---:|---|
+| cargo build --workspace --locked | 0 | Debug binary and core library built |
+| cargo build --release --workspace --locked | 0 | Optimized host artifacts built |
+| cargo test --workspace --locked | 0 | 97 passed, three timing probes ignored in ordinary test mode |
+| cargo fmt --all -- --check | 0 | Workspace formatting passed |
+| cargo clippy --workspace --all-targets --locked -- -D warnings | 0 | Both crates and their test targets passed |
+| cargo audit | 0 | Scanned the locked production graph |
+| cargo audit --file fuzz/Cargo.lock | 0 | Scanned the separate fuzz workspace |
+| cargo test --release --workspace --locked | 0 | 97 passed, three timing probes ignored in ordinary test mode |
 
-| Check | Result |
-|---|---|
-| Locked debug and release builds | Both exit 0 |
-| Locked debug and release Cargo tests | 82 passed per profile; two timing probes ignored |
-| cargo fmt --all -- --check | Exit 0 |
-| cargo clippy --workspace --all-targets --locked -- -D warnings | Exit 0 |
-| Input and artifact comparisons | 168 Phase 11 pairs, 96 VM pairs and 76 standalone files |
-| Exact matrix oracle | 192 debug and release VM invocations |
-| Toolchain boundary | Installed CLI examples, inline documented examples and locked dependency inventory verified |
-| Reproducibility | Two separate remapped offline release builds matched byte for byte |
-| Fuzz | Four ASan campaigns, 50,000 inputs per target, seed 20261119, 4 KiB maximum, detect_leaks=0 |
+The ignored probes are measurements. Stage samples and the legacy benchmark use explicit release workloads. Five ASan fuzz campaigns completed 50,000 runs each. Both packaged example projects were run, checked and tested. Single-file examples and documented source snippets were verified with the CLI. The installed host binary was tested after archive extraction, including checksum rejection and refusal to overwrite. Two independent remapped offline release builds produced identical bytes.
 
-The previous results remain historical. This branch carries its own source tree and evidence.
+The compiler tests exercise cross-module generic specialization, bound failures, duplicate impls, nominal identity, match exhaustiveness, callbacks, propagation, re-exports, private types, Unicode HIR equivalence, source locations, malformed bytecode, immutable collection updates, resource failure and independent numerical references. Phase 12 evidence remains in verification/recovery. Four additional Rust targets passed compile-only checks; no hosted CI execution was observed.
+
+The host's lscpu command exited 1 because the virtual CPU sysfs topology is absent. CPU model was recovered from /proc/cpuinfo, independently recorded in phase8-benchmark.json. cargo-audit was initially absent; the pinned tool was installed and both actual audit scans succeeded.

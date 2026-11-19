@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and test the workspace, then check each example through the CLI."""
+from project_examples import verify_projects
 import json
 from pathlib import Path
 import subprocess
@@ -19,7 +20,9 @@ def main():
 
     cases = json.loads((ROOT / "verification/examples.json").read_text(encoding="utf-8"))
     sources = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "examples").rglob("*.mn"))
-    if sorted(case["file"] for case in cases) != sources:
+    target=Path(json.loads(subprocess.check_output(["cargo","metadata","--no-deps","--format-version","1"],cwd=ROOT))["target_directory"])
+    projects=verify_projects(ROOT,target/"debug"/("mn.exe" if __import__("os").name=="nt" else "mn"))
+    if sorted([case["file"] for case in cases]+list(projects)) != sources:
         raise SystemExit("Update verification/examples.json to cover every .mn example exactly once")
 
     for case in cases:

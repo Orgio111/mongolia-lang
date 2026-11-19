@@ -76,5 +76,11 @@
     "exit_code": 0,
     "stdout": "[[6.0]]\n",
     "stderr": ""
+  },
+  {
+    "file": "examples/phase13/nominal.mn",
+    "exit_code": 0,
+    "stdout": "42\n",
+    "stderr": ""
   }
 ]

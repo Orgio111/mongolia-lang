@@ -1,3 +1,5 @@
+For 0.2.0-dev.3 use LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
+
 # Contributor and AI assistant instructions
 
 Compiler version follows Cargo.toml. Check VERSIONING.md, SPEC.md and release/ before changing package, language or distribution claims.
