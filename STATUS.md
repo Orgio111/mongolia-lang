@@ -1,3 +1,7 @@
+# Current development status
+
+The recovered Phase 12 branch includes verified typed MIR and MNBC 1 execution. See PHASE_12_REPORT.md. Earlier snapshots follow.
+
 # Project status — v0.1 foundation candidate
 
 Current branch: Phase 11 development, 0.2.0-dev.1. See PHASE_11_REPORT.md and TEST_VERIFICATION_REPORT.md. The earlier entries describe their named snapshots.

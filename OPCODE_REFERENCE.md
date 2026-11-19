@@ -1,0 +1,20 @@
+# MNBC 1 opcode reference
+
+| ID | Name and immediates | Effect |
+|---|---|---|
+|0|Statement|Charge one statement.|
+|1|Enter depth|Check expression nesting and charge expression fuel.|
+|2, 3|Const index, Local slot|Push a constant or initialized binding. Local tensor/string copies spend work.|
+|4, 5, 6|Bind, Drop, Print|Consume top value and bind, discard, or buffer one output line.|
+|7, 8, 9|Neg, I64, F64|Checked negation or explicit numeric conversion.|
+|10–14|Add, Sub, Mul, Div, Matmul|Consume two operands. Verify type, shape and scalar numeric rules.|
+|15|Tensor rows cols|Pop rectangle cells, build row-major f64 tensor.|
+|16|Call function depth|Move typed arguments to new frame. Return one result.|
+|17, 18|Eq, Lt|Compare two same-type numbers, produce bool.|
+|19, 20|Not, And|Consume one or two Boolean values.|
+|21|Jump target|Empty stack edge, same-function block ID.|
+|22|Branch yes no|Consume sole bool and select target block.|
+|23, 24|Return, UnitReturn|Return a value or unit, terminating at entry return.|
+|25|EnterConst depth index|Fused expression-entry check and literal push at the same span.|
+
+Comparison and control-flow instructions are available to bytecode producers. The Phase 11 source grammar is unchanged.

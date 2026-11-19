@@ -4,8 +4,10 @@ use std::collections::HashMap;
 
 mod checker;
 mod hir;
+pub mod machine;
 mod runtime;
 mod tensor;
+mod values;
 pub use checker::{check, validate};
 pub use runtime::run;
 use tensor::area;

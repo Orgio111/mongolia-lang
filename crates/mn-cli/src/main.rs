@@ -96,7 +96,25 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
             return Err((2, "--lang requires en or mn".into()));
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--lang en|mn]\nmn check FILE [--lang en|mn]\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
+    let mut vm = false;
+    if args.first().is_some_and(|a| a == "run") {
+        if let Some(i) = args.iter().position(|a| a == "--backend") {
+            vm = match args.get(i + 1).and_then(|v| v.to_str()) {
+                Some("vm") => true,
+                Some("interpreter") => false,
+                _ => return Err((2, "--backend requires vm or interpreter".into())),
+            };
+            args.drain(i..=i + 1);
+        }
+    }
+    let mut optimize = true;
+    if vm || args.first().is_some_and(|a| a == "compile") {
+        if let Some(i) = args.iter().position(|a| a == "--no-opt") {
+            args.remove(i);
+            optimize = false;
+        }
+    }
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm] [--lang en|mn] (VM accepts --no-opt)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
     let command = args
         .first()
         .map_or(Some("--help"), |arg| arg.to_str())
@@ -142,7 +160,37 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
                 .map_err(|e| (2, e.to_string()))?;
             Ok(())
         }
-        "run" | "check" if args.len() == 2 => {
+        "exec" | "verify" | "disasm" if args.len() == 2 => {
+            use engine::machine::{Executable, Limits, MAX_BYTES};
+            let mut bytes = Vec::new();
+            fs::File::open(&args[1])
+                .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+                .map_err(|e| (2, e.to_string()))?;
+            let msg = |e: &frontend::Error| {
+                format!(
+                    "{} @{}..{}: {}",
+                    e.code,
+                    e.span.start,
+                    e.span.end,
+                    mn_core::diagnostics::render_detail(e, &lang)
+                )
+            };
+            let image = Executable::decode(&bytes).map_err(|e| (1, msg(&e)))?;
+            let out = match command {
+                "verify" => return Ok(()),
+                "disasm" => image.disassemble(),
+                _ => {
+                    image
+                        .execute(Limits::default())
+                        .map_err(|t| (1, format!("{}\n{:?}", msg(&t.error), t.frames)))?
+                        .0
+                }
+            };
+            std::io::stdout()
+                .write_all(out.as_bytes())
+                .map_err(|e| (2, e.to_string()))
+        }
+        "run" | "compile" | "check" if args.len() == 2 => {
             let mut bytes = Vec::new();
             fs::File::open(&args[1])
                 .map_err(|e| (2, e.to_string()))?
@@ -168,10 +216,28 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
             })?;
             let p = frontend::parse(&source).map_err(|e| (1, diagnostic(&source, &e, &lang)))?;
             let checked = engine::validate(&p).map_err(|e| (1, diagnostic(&source, &e, &lang)))?;
-            if command == "run" {
-                let out = checked
-                    .run()
-                    .map_err(|e| (1, diagnostic(&source, &e, &lang)))?;
+            let diag = |e: frontend::Error| (1, diagnostic(&source, &e, &lang));
+            if command == "compile" || vm {
+                let image = checked
+                    .mir()
+                    .and_then(|mir| mir.compile(optimize))
+                    .map_err(diag)?;
+                if command == "compile" {
+                    let bytes = image.encode().map_err(diag)?;
+                    let path = Path::new(&args[1]).with_extension("mnbc");
+                    let mut file = fs::File::create_new(&path).map_err(|e| (2, e.to_string()))?;
+                    if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+                        drop(file);
+                        fs::remove_file(path).map_err(|cleanup| (2, format!("{e}; {cleanup}")))?;
+                        return Err((2, e.to_string()));
+                    }
+                } else {
+                    std::io::stdout()
+                        .write_all(image.run().map_err(diag)?.as_bytes())
+                        .map_err(|e| (2, e.to_string()))?;
+                }
+            } else if command == "run" {
+                let out = checked.run().map_err(diag)?;
                 std::io::stdout()
                     .write_all(out.as_bytes())
                     .map_err(|e| (2, e.to_string()))?;

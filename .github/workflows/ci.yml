@@ -48,7 +48,7 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
           ASAN_OPTIONS: detect_leaks=1
         run: |
-          for t in lexer parser runtime; do
+          for t in lexer parser runtime bytecode; do
             mkdir -p "fuzz/corpus/$t"
             cargo +nightly-2026-11-12 fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -runs=50000 -seed=20261118 -max_len=4096 -timeout=10
           done

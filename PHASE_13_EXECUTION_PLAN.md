@@ -1,0 +1,3 @@
+# Phase 13 development handoff
+
+Use the recovered commit and preserve its default AST and MNBC 1 verifier. Introduce module visibility, bounded generic specialization and statically selected trait implementations above typed HIR. User-facing source diagnostics require module-aware origin mapping. Each added runtime operation requires an explicit type rule, bounded resource accounting, AST/VM equivalence and a versioned bytecode compatibility decision. Phase 13 targets generics and local standard libraries as directed in the subsequent project mandate; native and JIT compilation remain future decisions.

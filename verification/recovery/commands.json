@@ -1,0 +1,72 @@
+[
+  {
+    "command": "rustc -vV",
+    "exit": 0,
+    "log": "cmd-00.log"
+  },
+  {
+    "command": "cargo build --workspace --locked",
+    "exit": 0,
+    "log": "cmd-01.log"
+  },
+  {
+    "command": "cargo build --release --workspace --locked",
+    "exit": 0,
+    "log": "cmd-02.log"
+  },
+  {
+    "command": "cargo test --workspace --locked",
+    "exit": 0,
+    "log": "cmd-03.log"
+  },
+  {
+    "command": "cargo fmt --all -- --check",
+    "exit": 0,
+    "log": "cmd-04.log"
+  },
+  {
+    "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "exit": 0,
+    "log": "cmd-05.log"
+  },
+  {
+    "command": "cargo test --release --workspace --locked",
+    "exit": 0,
+    "log": "cmd-06.log"
+  },
+  {
+    "command": "python3 scripts/phase12_diff.py ../recovery-target/release/mn",
+    "exit": 0,
+    "log": "cmd-07.log"
+  },
+  {
+    "command": "python3 scripts/phase11_compat.py ../basecheck/release/mn ../recovery-target/release/mn",
+    "exit": 0,
+    "log": "cmd-08.log"
+  },
+  {
+    "command": "python3 scripts/check_matmul.py ../recovery-target/debug/mn ../recovery-target/release/mn --backend vm",
+    "exit": 0,
+    "log": "cmd-09.log"
+  },
+  {
+    "command": "python3 scripts/verify_install.py",
+    "exit": 0,
+    "log": "cmd-10.log"
+  },
+  {
+    "command": "python3 scripts/release/verify_docs.py ../recovery-target/release/mn",
+    "exit": 0,
+    "log": "cmd-11.log"
+  },
+  {
+    "command": "python3 scripts/release/inventory.py",
+    "exit": 0,
+    "log": "cmd-12.log"
+  },
+  {
+    "command": "python3 scripts/verify_reproducible.py",
+    "exit": 0,
+    "log": "cmd-13.log"
+  }
+]

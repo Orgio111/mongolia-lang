@@ -5,6 +5,9 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
     if lang != "mn" {
         return error.detail.clone();
     }
+    if error.code == "E_BYTECODE" {
+        return "Байткодын бүтэц, төрөл эсвэл хувилбар буруу байна".into();
+    }
     let detail = error.detail.as_str();
     if let Some(types) = detail
         .strip_prefix("cannot convert ")
@@ -18,6 +21,11 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
         "value outside i64 conversion range" => {
             Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
         }
+        "VM instruction budget exceeded" => Some("Виртуал машины зааврын хязгаар хэтэрлээ"),
+        "VM tensor allocation budget exceeded" => {
+            Some("Тензорт санах ой хуваарилах хязгаар хэтэрлээ")
+        }
+        "VM live value limit exceeded" => Some("Виртуал машины утгын тоо хязгаараас хэтэрлээ"),
         "invalid typed HIR" => Some("Төрөлжсөн HIR-ийн бүтэц буруу байна"),
         "numeric operand required for conversion" => {
             Some("Хөрвүүлэхдээ бүхэл64 эсвэл бодит64 төрлийн утга хэрэглэнэ үү")

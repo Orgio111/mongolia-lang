@@ -1,3 +1,9 @@
+# Phase 12 recovery limits
+
+MNBC 1 runs the Phase 11 grammar. Source-level branches, dynamic tensor shapes, JIT and native compilation are deferred. Only Linux x86-64 was verified for this recovery. Traces and VM dispatch quotas vary with literal-load fusion. Archived performance data, source ZIP and exact Git tree of the historical 9861455 commit were unavailable.
+
+## Historical limitations
+
 # Mongolia v0.1.1 release limits
 
 ## Development branch

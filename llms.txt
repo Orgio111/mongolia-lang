@@ -1,4 +1,4 @@
-# Mongolia (.mn), 0.2.0-dev.1 development compiler
+# Mongolia (.mn), 0.2.0-dev.2 development compiler
 
 Compiler: mn. Native AI. Native Performance. This tagline is a mission, not a benchmark.
 Read SPEC.md, grammar.ebnf, ARCHITECTURE.md, STATUS.md and BUILD_REPORT.md before generating code.
@@ -27,7 +27,7 @@ Valid tensor source:
 fn main() { let A = [[1.0, 2.0]]; let B = [[3.0], [4.0]]; print(A @ B); }
 
 Tensor + - * / are elementwise for identical shapes only; unary minus accepts only i64 and f64.
-Commands: mn run FILE; mn check FILE; mn init [DIRECTORY]; mn --help; mn --version.
+Commands: mn run FILE [--backend interpreter|vm]; mn compile FILE; mn verify FILE.mnbc; mn disasm FILE.mnbc; mn exec FILE.mnbc; mn check FILE; mn init [DIRECTORY]; mn --help; mn --version.
 Diagnostics: --lang en or --lang mn. Unsupported commands return errors.
 Common errors: undefined names, duplicate bindings, ragged tensors, wrong argument count,
 wrong parameter/return type, incompatible inner tensor dimensions, missing semicolons/braces.

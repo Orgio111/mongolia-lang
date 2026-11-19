@@ -1,0 +1,3 @@
+# Recovery differential suite
+
+scripts/phase11_compat.py compares the parent and candidate CLI for 42 inputs × two modes × two diagnostic languages. scripts/phase12_diff.py compares optimized and raw VM against AST on 24 valid, invalid and malformed sources and tests files through fresh verify/exec processes. scripts/check_matmul.py uses exact rational matrix products and expected invalid shapes for two VM builds. The corresponding recovery logs record actual counts. Rust tests additionally compare both keyword spellings, cast boundaries, signed zero, NaN/inf, depth/work/output limits and repeated execution after traps.

@@ -34,3 +34,10 @@ path = "fuzz_targets/runtime.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "bytecode"
+path = "fuzz_targets/bytecode.rs"
+test = false
+doc = false
+bench = false
