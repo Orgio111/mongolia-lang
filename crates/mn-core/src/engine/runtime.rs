@@ -9,6 +9,7 @@ use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt};
 use std::{borrow::Cow, collections::HashMap};
 struct Machine<'table, 'ast> {
     signatures: &'table Signatures<'ast>,
+    derivatives: &'ast HashMap<String, crate::frontend::Function>,
     fuel: Fuel,
     output: String,
 }
@@ -23,6 +24,7 @@ impl CheckedProgram<'_> {
     pub fn run(&self) -> Result<String, Error> {
         let mut machine = Machine {
             signatures: &self.signatures,
+            derivatives: &self.derivatives,
             fuel: Fuel(MAX_STEPS),
             output: String::new(),
         };
@@ -43,9 +45,11 @@ impl<'ast> Machine<'_, 'ast> {
             return Err(error(span, "E_LIMIT", "call depth exceeded"));
         }
         self.fuel.tick(1, span)?;
-        let &(_, function) = self
+        let function = self
             .signatures
             .get(name)
+            .map(|&(_, f)| f)
+            .or_else(|| self.derivatives.get(name))
             .ok_or_else(|| error(span, "E_NAME", "function unavailable"))?;
         let mut env = HashMap::new();
         env.try_reserve(args.len())

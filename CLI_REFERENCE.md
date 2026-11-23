@@ -5,7 +5,7 @@
 | mn check FILE_OR_DIRECTORY | Resolve the whole project and validate types, shapes and bodies. Accepts a library-only project directory. |
 | mn run FILE_OR_DIRECTORY | Execute on the reference interpreter. Select --backend vm for MNVM; VM accepts --no-opt. |
 | mn compile FILE_OR_DIRECTORY, mn build FILE_OR_DIRECTORY | Exclusively create entry.mnbc next to the source entry, with the actual file stem. Both accept --no-opt. Output is verified bytecode. |
-| mn verify FILE.mnbc | Validate a complete MNBC 1 or 2 image. Silent success. |
+| mn verify FILE.mnbc | Validate a complete MNBC 1, 2 or 3 image. Silent success. |
 | mn exec FILE.mnbc, mn disasm FILE.mnbc | Execute or inspect a verified standalone file. |
 | mn test DIRECTORY | Run each tests/*.mn program on MNVM in lexical filename order. |
 | mn init [DIRECTORY] | Create mn.toml and main.mn with no overwrite. |

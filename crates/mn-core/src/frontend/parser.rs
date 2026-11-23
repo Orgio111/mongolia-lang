@@ -295,6 +295,20 @@ impl Parser {
         self.depth -= 1;
         result
     }
+    // The opening parenthesis has already been consumed.
+    fn arguments(&mut self) -> Result<Vec<Expr>, Error> {
+        let mut args = Vec::new();
+        if !self.symbol(')') {
+            loop {
+                args.push(self.expr(0)?);
+                if self.symbol(')') {
+                    break;
+                }
+                self.expect(',')?;
+            }
+        }
+        Ok(args)
+    }
     fn expression(&mut self, min: u8) -> Result<Expr, Error> {
         let t = self.bump();
         let start = t.span.start;
@@ -369,6 +383,7 @@ impl Parser {
             }
             TokenKind::Word(mut s)
                 if !reserved(&s)
+                    || s == "grad"
                     || (s == "string" && self.current().kind == TokenKind::Symbol(':')) =>
             {
                 while self.symbol(':') {
@@ -386,17 +401,23 @@ impl Parser {
                     self.expect('>')?;
                 }
                 if self.symbol('(') {
-                    let mut args = Vec::new();
-                    if !self.symbol(')') {
-                        loop {
-                            args.push(self.expr(0)?);
-                            if self.symbol(')') {
-                                break;
-                            }
-                            self.expect(',')?;
-                        }
+                    let args = self.arguments()?;
+                    if let Some(mode) = super::AdMode::keyword(&s).filter(|_| self.symbol('(')) {
+                        let [Expr {
+                            kind: ExprKind::Var(target),
+                            ..
+                        }] = args.as_slice()
+                        else {
+                            return Err(error(t.span, "E_AD", "AD requires one named function"));
+                        };
+                        ExprKind::Call(mode.marker(target), self.arguments()?)
+                    } else if s == "grad" {
+                        return Err(error(t.span, "E_AD", "expected grad(function)(input)"));
+                    } else {
+                        ExprKind::Call(s, args)
                     }
-                    ExprKind::Call(s, args)
+                } else if s == "grad" {
+                    return Err(error(t.span, "E_AD", "expected grad(function)(input)"));
                 } else {
                     ExprKind::Var(s)
                 }

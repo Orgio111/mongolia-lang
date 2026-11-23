@@ -19,7 +19,7 @@ for doc in sorted(ROOT.rglob("*.md")):
 llms = (ROOT/"llms.txt").read_text()
 for i,source in enumerate(re.findall(r"^Valid (?:tensor )?source:\n(.*?)\n\n",llms,re.MULTILINE|re.DOTALL)):
     examples.append(("llms.txt",i,source))
-expected = {("README.md",0):"[[19.0, 22.0], [43.0, 50.0]]\n",
+expected = {("AD_API_REFERENCE.md",0):"6.0\n12.0\n3.0\n", ("README.md",0):"[[19.0, 22.0], [43.0, 50.0]]\n",
             ("llms.txt",0):"42\n", ("llms.txt",1):"[[11.0]]\n"}
 if {(doc,i) for doc,i,_ in examples} != set(expected):
     raise SystemExit("Update expected output for changed documentation examples")

@@ -100,9 +100,10 @@ macro_rules! opcodes{
 opcodes! {
 0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),27=>Data(operation,layout),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),
 }
-pub(super) fn extended(m: &Module<Inst>) -> bool {
-    m.functions.iter().any(|f| {
-        f.params.iter().chain([&f.result]).any(|t| {
+pub(super) fn format_version(m: &Module<Inst>) -> u8 {
+    let mut version = 1;
+    for f in &m.functions {
+        if f.params.iter().chain([&f.result]).any(|t| {
             matches!(
                 t,
                 Type::Data(_)
@@ -113,21 +114,33 @@ pub(super) fn extended(m: &Module<Inst>) -> bool {
                     | Type::OptionI64
                     | Type::ResultI64
             )
-        }) || f.blocks.iter().flatten().any(|i| {
-            matches!(
-                i.op,
-                Op::Builtin(..) | Op::Data(..) | Op::Case(..) | Op::TryBind | Op::Each(_)
-            )
-        })
-    })
+        }) {
+            version = 2;
+        }
+        for inst in f.blocks.iter().flatten() {
+            match inst.op {
+                Op::Builtin(id, _)
+                    if matches!(
+                        crate::frontend::Builtin::from_id(id),
+                        Some(crate::frontend::Builtin::AdFill | crate::frontend::Builtin::AdCell)
+                    ) =>
+                {
+                    return 3
+                }
+                Op::Builtin(..) | Op::Data(..) | Op::Case(..) | Op::TryBind | Op::Each(_) => {
+                    version = 2
+                }
+                _ => {}
+            }
+        }
+    }
+    version
 }
 impl Executable {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let m = &self.0;
         let mut out = MAGIC.to_vec();
-        if extended(m) {
-            out[4] = 2;
-        }
+        out[4] = format_version(m);
         word(&mut out, m.entry)?;
         word(&mut out, m.constants.len())?;
         let mut items = m.constants.len() + m.functions.len();
@@ -182,10 +195,12 @@ impl Executable {
             items: MAX_ITEMS,
         };
         let header = r.take(6)?;
-        let v2 = header == b"MNBC\x02\x00";
-        if !v2 && header != MAGIC {
-            return Err(invalid("unknown bytecode magic or version"));
-        }
+        let version = match header {
+            b"MNBC\x01\x00" => 1,
+            b"MNBC\x02\x00" => 2,
+            b"MNBC\x03\x00" => 3,
+            _ => return Err(invalid("unknown bytecode magic or version")),
+        };
         let entry = r.word()?;
         let mut constants = Vec::new();
         for _ in 0..r.count()? {
@@ -252,8 +267,12 @@ impl Executable {
             constants,
             functions,
         };
-        if !v2 && extended(&module) {
-            return Err(invalid("extended instruction or type in MNBC 1"));
+        let required = format_version(&module);
+        if version == 3 && required < 3 {
+            return Err(invalid("MNBC 3 requires a derivative primitive"));
+        }
+        if required > version {
+            return Err(invalid("instruction or type requires newer MNBC format"));
         }
         Self::new(module)
     }

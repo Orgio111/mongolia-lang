@@ -389,13 +389,15 @@ fn resolve(
                 *name = sig.id.clone();
                 return Ok(sig.result.clone());
             }
-            let (base, explicit) = name
+            let ad = super::AdMode::split(name);
+            let target_name = ad.map_or(name.as_str(), |(_, target)| target);
+            let (base, explicit) = target_name
                 .split_once('#')
-                .map_or((name.as_str(), None), |(n, t)| (n, Some(t)));
+                .map_or((target_name, None), |(n, t)| (n, Some(t)));
             let (owner, key) = names.route(module, base, e.span)?;
             let scope = &scopes[owner];
             let foreign = owner != module;
-            if foreign && explicit.is_none() {
+            if ad.is_none() && foreign && explicit.is_none() {
                 if let Some(op) = super::Builtin::named(&format!("{owner}::{key}")) {
                     let types = args.iter_mut().map(nested).collect::<Result<Vec<_>, _>>()?;
                     let ty = op.result(&types, e.span)?;
@@ -415,8 +417,38 @@ fn resolve(
                 ));
             }
             let types = args.iter_mut().map(nested).collect::<Result<Vec<_>, _>>()?;
+            let primal_types = if let Some((mode, _)) = ad {
+                let expected = if mode == super::AdMode::Grad { 1 } else { 2 };
+                if types.len() != expected {
+                    return Err(error(
+                        e.span,
+                        "E_ARGUMENTS",
+                        format!(
+                            "derivative expects {expected} arguments, found {}",
+                            types.len()
+                        ),
+                    ));
+                }
+                if candidates.iter().all(|c| c.params.len() != 1) {
+                    return Err(error(e.span, "E_AD", "AD requires a unary function"));
+                }
+                if let [candidate] = candidates.as_slice() {
+                    if let [input] = candidate.params.as_slice() {
+                        if input != &types[0] {
+                            return Err(error(
+                                args[0].span,
+                                "E_TYPE",
+                                format!("expected {input:?}, found {:?}", types[0]),
+                            ));
+                        }
+                    }
+                }
+                &types[..1]
+            } else {
+                &types[..]
+            };
             let mut suitable = candidates.iter().filter(|c| {
-                c.params == types
+                c.params == primal_types
                     && explicit.is_none_or(|t| c.argument.as_ref().and_then(scalar) == Some(t))
             });
             let c = suitable.next().ok_or_else(|| {
@@ -433,8 +465,21 @@ fn resolve(
                     "ambiguous call; supply an explicit type argument",
                 ));
             }
-            *name = c.id.clone();
-            c.result.clone()
+            if let Some((mode, _)) = ad {
+                let (expected, result) = mode.signature(&c.params[0], &c.result, e.span)?;
+                if let Some(index) = expected.iter().zip(&types).position(|(a, b)| a != b) {
+                    return Err(error(
+                        args[index].span,
+                        "E_TYPE",
+                        format!("expected {:?}, found {:?}", expected[index], types[index]),
+                    ));
+                }
+                *name = mode.marker(&c.id);
+                result
+            } else {
+                *name = c.id.clone();
+                c.result.clone()
+            }
         }
     })
 }
@@ -476,6 +521,82 @@ mod timings {
             black_box(src.parse(root.into(), |_| Ok(lib.clone())).unwrap());
             let total = t.elapsed().as_nanos();
             println!("PH13 {i} {specialize} {resolve} {check} {total}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod derivative_resolution {
+    use super::*;
+
+    fn calls(source: &str, lib: &str) -> Result<Vec<String>, Error> {
+        let mut sources = Sources::default();
+        let program = sources.parse(source.into(), |_| Ok(lib.into()))?;
+        let main = program.iter().find(|f| f.name == "main").unwrap();
+        Ok(main
+            .body
+            .iter()
+            .map(|s| match s {
+                Stmt::Print(Expr {
+                    kind: ExprKind::Call(name, _),
+                    ..
+                }) => name.clone(),
+                _ => panic!("expected a call inside print"),
+            })
+            .collect())
+    }
+
+    #[test]
+    fn bilingual_ad_uses_one_resolved_target_and_the_complete_span() {
+        let src = "функц main(){хэвлэх(уламжлал(алдагдал)(3.0)); хэвлэх(jvp(алдагдал)(3.0,2.0)); хэвлэх(хосшүргэгч(алдагдал)(3.0,2.0));}";
+        let names = calls(src, "").unwrap();
+        assert_eq!(
+            names,
+            ["$ad:grad:алдагдал", "$ad:jvp:алдагдал", "$ad:vjp:алдагдал"]
+        );
+        let p = parser::parse(src).unwrap();
+        let Stmt::Print(expr) = &p[0].body[0] else {
+            unreachable!()
+        };
+        assert_eq!(
+            src.get(expr.span.start..expr.span.end),
+            Some("уламжлал(алдагдал)(3.0)")
+        );
+    }
+
+    #[test]
+    fn ordinary_jvp_identifiers_keep_their_meanings() {
+        let src = "fn jvp(x:i64)->i64{return x;} fn шүргэгч(x:i64)->i64{return x;} fn main(){print(jvp(1));print(шүргэгч(2));}";
+        assert_eq!(calls(src, "").unwrap(), ["jvp", "шүргэгч"]);
+    }
+
+    #[test]
+    fn module_alias_resolves_same_generic_specialization() {
+        let src = "import algebra as a;fn main(){print(grad(a::id)(2.0));print(уламжлал(a::id<f64>)(2.0));}";
+        let names = calls(src, "module algebra; pub fn id<T>(x:T)->T{return x;}").unwrap();
+        assert_eq!(names[0], names[1]);
+        assert!(names[0].starts_with("$ad:grad:$f"));
+    }
+
+    #[test]
+    fn private_named_target_and_seed_disagreement_are_checked() {
+        let src = "import lib; fn main(){print(vjp(lib::loss)(1.0, [[2.0]]));}";
+        let lib = "module lib; fn loss(x:f64)->f64{return x;}";
+        assert_eq!(calls(src, lib).unwrap_err().code, "E_PRIVATE");
+        let e = calls(src, &lib.replace("fn", "pub fn")).unwrap_err();
+        assert_eq!(e.code, "E_TYPE");
+        assert_eq!(src.get(e.span.start..e.span.end), Some("[[2.0]]"));
+    }
+
+    #[test]
+    fn malformed_derivative_targets_are_diagnosed() {
+        for expr in ["grad(f)", "grad(f+f)(3.0)", "vjp(f,f)(1.0,2.0)", "grad"] {
+            assert_eq!(
+                parser::parse(&format!("fn main(){{print({expr});}}"))
+                    .unwrap_err()
+                    .code,
+                "E_AD"
+            );
         }
     }
 }

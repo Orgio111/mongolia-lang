@@ -229,8 +229,9 @@ impl Executable {
                         let args = &f.stack[start..];
                         let op = crate::frontend::Builtin::from_id(id)
                             .ok_or_else(|| invalid("unknown builtin"))?;
-                        if let (crate::frontend::Builtin::Transpose, [Value::Tensor { data, .. }]) =
-                            (op, args)
+                        use crate::frontend::Builtin::{AdFill, Transpose};
+                        if let (Transpose, [Value::Tensor { data, .. }])
+                        | (AdFill, [Value::Tensor { data, .. }, Value::Float(_)]) = (op, args)
                         {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }

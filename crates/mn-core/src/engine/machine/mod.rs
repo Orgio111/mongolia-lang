@@ -176,7 +176,7 @@ impl Executable {
         Ok(Self(m))
     }
     pub fn disassemble(&self) -> String {
-        let version = if codec::extended(&self.0) { 2 } else { 1 };
+        let version = codec::format_version(&self.0);
         let mut out = format!("MNBC {version} entry f{}\n", self.0.entry);
         for (id, k) in self.0.constants.iter().enumerate() {
             writeln!(out, "k{id} {k:?}").expect("String writer");

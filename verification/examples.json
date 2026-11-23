@@ -82,5 +82,17 @@
     "exit_code": 0,
     "stdout": "42\n",
     "stderr": ""
+  },
+  {
+    "file": "examples/phase14/energy.mn",
+    "exit_code": 0,
+    "stdout": "25.0\n[[6.0, 8.0]]\n20.0\n[[3.0, 4.0]]\n",
+    "stderr": ""
+  },
+  {
+    "file": "examples/phase14/energy_mn.mn",
+    "exit_code": 0,
+    "stdout": "25.0\n[[6.0, 8.0]]\n20.0\n[[3.0, 4.0]]\n",
+    "stderr": ""
   }
 ]

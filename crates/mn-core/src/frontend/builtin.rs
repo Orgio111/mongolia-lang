@@ -3,13 +3,13 @@ use super::{error, Error, Span, Type};
 use Type::*;
 pub const COLLECTION_LIMIT: usize = 4096;
 macro_rules! operations {
-    ($( $id:literal $op:ident $name:literal ($n:literal) ),+ $(,)?)=>{
+    ($( $id:literal $op:ident $($name:literal)? ($n:literal) ),+ $(,)?)=>{
         #[derive(Clone,Copy,Debug,PartialEq,Eq)]
         #[repr(u8)]
         pub enum Builtin { $($op=$id),+ }
         impl Builtin {
             pub fn from_id(id:usize)->Option<Self>{Some(match id{$($id=>Self::$op,)+ _=>return None})}
-            pub fn named(name:&str)->Option<Self>{Some(match name{$($name=>Self::$op,)+ _=>return None})}
+            pub fn named(name:&str)->Option<Self>{Some(match name{$($($name=>Self::$op,)?)+ _=>return None})}
             pub fn arity(self)->usize{match self{$(Self::$op=>$n,)+}}
         }
     }
@@ -44,7 +44,9 @@ operations! {
 26 IsSome "std::error::is_some" (1),
 27 CheckedDiv "std::error::checked_div" (2),
 28 ErrorCode "std::error::code" (1),
-29 Assert "std::core::assert" (1)
+29 Assert "std::core::assert" (1),
+30 AdFill (2),
+31 AdCell (2)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -71,7 +73,8 @@ impl Builtin {
             (CheckedDiv, [I64, I64]) | (OkInt | ErrInt, [I64]) => ResultI64,
             (ErrorCode, [ResultI64]) => OptionI64,
             (Transpose, [Tensor(r, c)]) => Tensor(*c, *r),
-            (Sum, [Tensor(..)]) => F64,
+            (Sum, [Tensor(..)]) | (AdCell, [Tensor(..), I64]) => F64,
+            (AdFill, [Tensor(r, c), F64]) => Tensor(*r, *c),
             _ => {
                 return Err(error(
                     span,

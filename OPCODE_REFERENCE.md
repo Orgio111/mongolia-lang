@@ -21,3 +21,12 @@ Comparison and control-flow instructions are available to bytecode producers. Th
 
 ## MNBC 2
 26 Builtin(id, arity) consumes arity operands checked against the standard operation table. 27 Data(operation, layout) consumes one checked scalar or nominal value. 28 Case(left, right, depth) calls the handler selected by the enum discriminant. 29 TryBind propagates absence/error to the caller or appends an i64 local. 30 Each(callback) visits a verified unary unit-returning function. All five require format 2. Array and collection limits apply during verification and execution.
+
+## MNBC 3 derivative primitives
+
+| Opcode | Builtin ID | Stack inputs | Result | Execution |
+|---|---|---|---|---|
+| 26 | 30, AdFill | Tensor[M,N], f64 | Tensor[M,N] | Allocates a checked fresh buffer and replicates the scalar across its cells. |
+| 26 | 31, AdCell | Tensor[M,N], i64 | f64 | Reads a row-major cell at a zero-based index. Negative or out-of-range indices trap with E_AD_INDEX. |
+
+Both operations encode arity 2. Their numeric IDs are available to verified bytecode and compiler-generated functions. They have no source-level standard-library names.

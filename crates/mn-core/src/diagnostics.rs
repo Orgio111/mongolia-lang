@@ -18,6 +18,23 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
         }
     }
     let exact = match detail {
+        "too many derivative specializations" => Some("Үүсгэх уламжлалын функцийн тоо хязгаараас хэтэрлээ"),
+        "higher-order differentiation is unsupported" => Some("Дээд эрэмбийн уламжлалыг энэ хувилбар дэмжихгүй"),
+        "AD requires an acyclic call graph" => Some("Уламжлал авах функцүүдийн дуудлага тойрог хамааралгүй байх ёстой"),
+        "AD cannot differentiate output" => Some("Хэвлэх үйлдэлтэй функцийн уламжлалыг авах боломжгүй"),
+        "AD requires straight-line control flow" => Some("Уламжлал авах функцийн зааврууд салаалал, давталтгүй дарааллаар гүйцэтгэгдэх ёстой"),
+        "operation has no derivative rule" => Some("Энэ үйлдлийн уламжлалын дүрэм тодорхойлогдоогүй"),
+        "AD requires real values" | "AD requires real parameter and return types"
+        | "differentiation requires f64 or a real matrix" | "AD requires real scalar or tensor types" => Some("Уламжлалын оролт ба гаралт нь бодит64 эсвэл бодит64 элементтэй тензор байна"),
+        "grad requires scalar output; use vjp with a seed" => Some("Уламжлал авах функц бодит64 утга буцаах ёстой. Тензор гаралтын хувьд хосшүргэгчид гаралтын жинг өгнө үү"),
+        "AD requires one named function" => Some("Уламжлал авах нэг функцийн нэр өгнө үү"),
+        "AD expansion visit limit exceeded" => Some("Уламжлалын тооцоог задлах алхмын хязгаар хэтэрлээ"),
+        "AD inline depth limit exceeded" => Some("Уламжлалын тооцоонд задлах функцийн дуудлагын гүн хэтэрлээ"),
+        "AD graph or primal cell limit exceeded" => Some("Уламжлалын графын зангилаа эсвэл хадгалах элементийн тоо хязгаараас хэтэрлээ"),
+        "derivative code or retained value budget exceeded" => Some("Уламжлалын код эсвэл хадгалах утгын хэмжээ хязгаараас хэтэрлээ"),
+        "row-major tensor index out of bounds" => Some("Тензорын мөрөөр тоолсон элементийн индекс хязгаараас хэтэрсэн"),
+        "AD target requires exactly one parameter" | "AD requires a unary function" => Some("Уламжлал авах функц нэг параметртэй байх ёстой"),
+        "expected grad(function)(input)" => Some("уламжлал(функцийн_нэр)(оролт) хэлбэрээр бичнэ үү"),
         "value outside i64 conversion range" => {
             Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
         }
@@ -145,6 +162,8 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
         "E_COHERENCE" => "Шинжийн хэрэгжүүлэлт давхардсан",
         "E_EXHAUSTIVE" => "Тоочилтын бүх хувилбарыг тус бүр нэг удаа шалгана уу",
         "E_GENERIC" => "Төрлийн аргументыг тодорхой заана уу",
+        "E_AD" => "Энэ үйлдлийн уламжлалыг тооцох боломжгүй",
+        "E_AD_INDEX" => "Тензорын элементийн индекс хязгаараас хэтэрсэн",
         "E_ASSERT" => "Шалгах нөхцөл биелсэнгүй",
         "E_LIMIT" => "Нөөцийн хязгаар хэтэрлээ",
         "E_ALLOCATION" => "Санах ой хуваарилах алдаа",

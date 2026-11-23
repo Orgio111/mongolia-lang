@@ -30,6 +30,10 @@ jobs:
         if: runner.os != 'Windows'
       - run: python -X utf8 scripts/phase13_project_conformance.py target/release/mn.exe
         if: runner.os == 'Windows'
+      - run: python -X utf8 scripts/phase14_gradients.py target/release/mn
+        if: runner.os != 'Windows'
+      - run: python -X utf8 scripts/phase14_gradients.py target/release/mn.exe
+        if: runner.os == 'Windows'
       - run: cargo test --release --workspace --locked
       - run: python -X utf8 scripts/verify_install.py
       - if: runner.os == 'Linux'

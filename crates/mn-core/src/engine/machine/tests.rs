@@ -144,3 +144,85 @@ fn extension_verifier_checks_shapes_layouts_and_propagation() {
         assert!(Mir::from_ops(image(vec![body])).is_err());
     }
 }
+
+fn derivative_image(index: i64) -> Module<Inst> {
+    use crate::frontend::Builtin::{AdCell, AdFill};
+    use Op::*;
+    let mut module = image(vec![vec![
+        Const(0),
+        Const(0),
+        Tensor(1, 2),
+        Const(1),
+        Builtin(AdFill as usize, 2),
+        Const(2),
+        Builtin(AdCell as usize, 2),
+        Print,
+        UnitReturn,
+    ]]);
+    module.constants = vec![
+        Literal::Float(1.0_f64.to_bits()),
+        Literal::Float((-0.0_f64).to_bits()),
+        Literal::Int(index),
+    ];
+    module
+}
+
+#[test]
+fn derivative_wire_roundtrip_preserves_fill_bits_and_charges_allocations() {
+    let wire = Executable::new(derivative_image(1))
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert_eq!(&wire[..6], b"MNBC\x03\x00");
+    for legacy in [1, 2] {
+        let mut bytes = wire.clone();
+        bytes[4] = legacy;
+        assert!(Executable::decode(&bytes).is_err());
+    }
+    let exe = Executable::decode(&wire).unwrap();
+    assert_eq!(exe.encode().unwrap(), wire);
+    let (result, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(result, "-0.0\n");
+    assert_eq!(stats.tensor_bytes, 32);
+    assert_eq!(
+        exe.execute(Limits {
+            tensor_bytes: 31,
+            ..Limits::default()
+        })
+        .unwrap_err()
+        .error
+        .code,
+        "E_LIMIT"
+    );
+}
+
+#[test]
+fn derivative_cell_bounds_and_verifier_rejections() {
+    use crate::frontend::Builtin::{AdCell, AdFill};
+    for index in [-1, 2, i64::MAX] {
+        let e = Executable::new(derivative_image(index))
+            .unwrap()
+            .run()
+            .unwrap_err();
+        assert_eq!(e.code, "E_AD_INDEX");
+    }
+    for wrong in [
+        Op::Builtin(AdFill as usize, 1),
+        Op::Builtin(AdCell as usize, 2),
+        Op::Builtin(99, 2),
+    ] {
+        let mut module = derivative_image(0);
+        module.functions[0].blocks[0][4].op = wrong;
+        // External bytecode goes through decode and complete type verification.
+        let raw = Executable(module).encode().unwrap();
+        assert!(Executable::decode(&raw).is_err());
+    }
+    for name in [
+        "AdFill",
+        "AdCell",
+        "std::tensor::AdFill",
+        "std::tensor::AdCell",
+    ] {
+        assert!(crate::frontend::Builtin::named(name).is_none());
+    }
+}

@@ -114,6 +114,25 @@ pub(super) fn apply<'a>(
         }
         (Rows, [V::Tensor { rows, .. }]) => V::Int(*rows as i64),
         (Cols, [V::Tensor { cols, .. }]) => V::Int(*cols as i64),
+        (AdFill, [V::Tensor { rows, cols, .. }, V::Float(value)]) => {
+            let count = tensor::area(*rows, *cols, span)?;
+            fuel.tick(count, span)?;
+            let mut data = tensor::allocate(count, span)?;
+            data.fill(*value);
+            V::Tensor {
+                rows: *rows,
+                cols: *cols,
+                data,
+            }
+        }
+        (AdCell, [V::Tensor { data, .. }, V::Int(index)]) => {
+            fuel.tick(1, span)?;
+            let value = usize::try_from(*index)
+                .ok()
+                .and_then(|i| data.get(i))
+                .ok_or_else(|| error(span, "E_AD_INDEX", "row-major tensor index out of bounds"))?;
+            V::Float(*value)
+        }
         (Sum, [V::Tensor { data, .. }]) => {
             fuel.tick(data.len(), span)?;
             V::Float(data.iter().fold(0.0, |a, b| a + b))
@@ -138,4 +157,27 @@ pub(super) fn apply<'a>(
             ))
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derivative_fill_spends_fuel_before_allocating() {
+        let template = V::Tensor {
+            rows: 1,
+            cols: 2,
+            data: vec![0.0; 2],
+        };
+        let span = Span { start: 8, end: 13 };
+        let err = apply(
+            Builtin::AdFill,
+            &[template, V::Float(1.0)],
+            &mut Fuel(1),
+            &span,
+        )
+        .unwrap_err();
+        assert_eq!((err.code, err.span), ("E_LIMIT", span));
+    }
 }

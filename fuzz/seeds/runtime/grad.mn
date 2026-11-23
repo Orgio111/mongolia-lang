@@ -1,0 +1,1 @@
+fn f(x:f64)->f64{return x*x;}fn main(){print(grad(f)(2.0));}

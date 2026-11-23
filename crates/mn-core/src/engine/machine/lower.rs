@@ -61,7 +61,7 @@ impl CheckedProgram<'_> {
                         H::Int(x) => literal(Literal::Int(*x)),
                         H::Float(x) => literal(Literal::Float(*x)),
                         H::Bool(x) => literal(Literal::Bool(*x)),
-                        H::Str(x) => literal(Literal::Text((*x).into())),
+                        H::Str(x) => literal(Literal::Text(x.clone())),
                         H::Read(k) => Op::Local(*k),
                         H::Neg => Op::Neg,
                         H::Call(k) => Op::Call(*k, depths[j]),

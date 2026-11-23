@@ -3,19 +3,19 @@ use super::{area, checker, error};
 use crate::frontend::{Error, Span, Type};
 use std::fmt::Write;
 
-pub(super) struct Module<'a> {
+pub(super) struct Module {
     pub entry: usize,
-    pub functions: Vec<Body<'a>>,
+    pub functions: Vec<Body>,
 }
-pub(super) struct Body<'a> {
+pub(super) struct Body {
     pub params: Vec<Type>,
     pub result: Type,
     pub span: Span,
-    pub statements: Vec<Statement<'a>>,
+    pub statements: Vec<Statement>,
 }
-pub(super) struct Statement<'a> {
+pub(super) struct Statement {
     pub end: End,
-    pub ops: Vec<Node<'a>>,
+    pub ops: Vec<Node>,
 }
 #[derive(Debug)]
 pub(super) enum End {
@@ -26,17 +26,17 @@ pub(super) enum End {
     Return(bool),
     Discard,
 }
-pub(super) struct Node<'a> {
-    pub op: Op<'a>,
+pub(super) struct Node {
+    pub op: Op,
     pub ty: Type,
     pub span: Span,
 }
 #[derive(Debug)]
-pub(super) enum Op<'a> {
+pub(super) enum Op {
     Int(i64),
     Float(u64),
     Bool(bool),
-    Str(&'a str),
+    Str(String),
     Read(usize),
     Call(usize),
     Cast(Type),
@@ -52,7 +52,7 @@ fn invalid(span: Span) -> Error {
     error(&span, "E_HIR", "invalid typed HIR")
 }
 
-impl Module<'_> {
+impl Module {
     pub fn verify(&self) -> Result<(), Error> {
         let main = self
             .functions
@@ -147,13 +147,8 @@ impl Module<'_> {
     }
 }
 
-impl Node<'_> {
-    fn verify(
-        &self,
-        module: &Module<'_>,
-        slots: &[Type],
-        stack: &mut Vec<Type>,
-    ) -> Result<(), Error> {
+impl Node {
+    fn verify(&self, module: &Module, slots: &[Type], stack: &mut Vec<Type>) -> Result<(), Error> {
         let bad = || invalid(self.span);
         let actual = match &self.op {
             Op::Int(_) => Type::I64,
