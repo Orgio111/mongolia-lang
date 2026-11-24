@@ -5,6 +5,8 @@ use std::{fmt::Write, ops::Range};
 mod codec;
 mod execute;
 mod lower;
+#[cfg(feature = "mlir")]
+mod mlir;
 pub use execute::{Limits, Statistics, Trap};
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ITEMS: usize = 250_000;

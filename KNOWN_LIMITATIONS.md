@@ -1,4 +1,4 @@
-# Known limits · 0.3.0-dev.2
+# Known limits · 0.4.0-dev.1
 
 - **Generics and traits.** One scalar type parameter ranges over i64, f64, bool and string. Bounds identify a locally owned unary trait. Eager specialization checks and emits admitted variants, including unused ones. Multiple independent parameters, nested generic storage, generic tensor dtypes, source-level shape/const generics, blanket implementations, defaults, associated types and trait objects remain future work.
 - **Composite data.** A record has one scalar payload. A binary enum has two variants with the same scalar payload type. Match arms invoke unary named handlers. General multi-field structs, arbitrary algebraic layouts, tuples, receiver-method syntax, recursive types and general match expressions remain open.
@@ -9,3 +9,5 @@
 - **Release.** Hosted native cross-platform execution, signatures and release approval remain open. Phase 13 performance on this host includes measurable regressions. See PERFORMANCE_COMPARISON.md.
 
 Phase 15 trains one seven-parameter 1→2→1 square-activation model on CPU f64. Each mini-batch recompiles and formats its results as text. Checkpoints embed the dataset in plaintext and require a trusted writable directory on a filesystem supporting hard links. Hosted cross-platform CI and stable v0.3 distribution remain open.
+
+Experimental MLIR output admits acyclic closed CPU programs, 512 expanded MIR instructions, up to 16 cells per static f64 matrix, and the operations listed in MIR_TO_MLIR_LOWERING.md. The external conformance runner is verified on Linux x86-64. Native executable distribution, GPU lowering, runtime bufferization, large shapes and full standard-library lowering remain open.

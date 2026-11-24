@@ -1,3 +1,7 @@
+# Phase 16 delta to the 50-area register
+
+Area 07 now has a locally verified MIR-to-MLIR CPU subset. Areas 06 and 11 gain an independent execution comparison for the admitted MIR programs. Area 47 gains same-host frontend, emission and conversion measurements. These areas remain partial. The admitted operations, host and benchmark corpus are specified in PHASE_16_REPORT.md. The historical baseline tables below retain their original audit dates and scope.
+
 # Phase 13 delta to the 50-area register
 
 Areas 02 and 03 now include scalar specialization, unary traits, nominal products/sums, exhaustive binary matches and bounded iteration. Area 05 includes integer Option/Result and propagation bindings. Areas 06 and 11 include cross-version image tests and mandatory MNBC 2 verification. Area 29 includes rank-2 transpose and reduction. Area 43 includes local multi-file build/test. Area 34 gains primal operation/effect metadata. Each area remains partial; no area gains native, GPU or AD execution. Tests and phase scope are in PHASE_13_REPORT.md. The complete historical 50-area and 620-item registers follow.

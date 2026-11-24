@@ -1,5 +1,9 @@
 # Development update
 
+## 0.4.0-dev.1 · Phase 16
+
+Added optional verified MIR-to-MLIR emission for bounded CPU scalar, match and static matrix programs. The command uses mlir-opt 19.1.7. The existing source execution and bytecode formats retain their behavior.
+
 ## 0.3.0-dev.2 · Phase 15
 
 Adds a binary64 CPU neural-network module and optional mn-train runner. The runner supports deterministic mini-batches, SGD, Adam and AdamW, bounded CSV input, forward-only evaluation and versioned checkpoints with optimizer state. Existing source syntax and the MNBC wire format are preserved.

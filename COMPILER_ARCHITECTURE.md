@@ -10,3 +10,5 @@ The index derives from module/declaration order and is local to the image. Indep
 Phase 14 records derivative requests during type checking, expands each checked primal into a bounded ordered graph, emits a derivative function, and validates the complete HIR before execution or MIR lowering. See DIFFERENTIABLE_IR.md for invariants and AUTODIFF_MEMORY_MODEL.md for bounds.
 
 The optional mn-train Cargo binary depends on mn-core. It binds finite numeric data into a bounded batch loss, type checks the resulting source, and invokes either the interpreter or MNVM. The model graph is Mongolia source in std/nn.mn. The host runner owns model state and I/O. Compiling each mini-batch incurs the cost reported in PERFORMANCE_COMPARISON.md.
+
+Phase 16 adds an optional textual lowering from verified MIR alongside the existing bytecode path. MLIR_INTEGRATION_ARCHITECTURE.md records the dependency boundary and DIALECT_AND_PASS_POLICY.md defines verification.

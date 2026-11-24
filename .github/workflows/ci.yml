@@ -65,3 +65,21 @@ jobs:
             cargo +nightly-2026-11-12 fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -runs=50000 -seed=20261118 -max_len=4096 -timeout=10
           done
           git diff --exit-code -- fuzz/Cargo.lock
+  mlir-conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y mlir-19-tools
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo build --locked --release -p mn-cli --features mlir
+      - run: python3 scripts/phase16_mlir.py target/release/mn /usr/lib/llvm-19/bin
+      - name: Compare explicit MIR branch paths
+        env:
+          MN_MLIR_TOOLS: /usr/lib/llvm-19/bin
+          MN_MLIR_RUNNER_LIB: /tmp/libmn16_runner.so
+        run: |
+          rustc --edition=2021 --crate-type=cdylib -O tools/mlir/runner.rs -o "$MN_MLIR_RUNNER_LIB"
+          cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored

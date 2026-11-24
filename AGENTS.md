@@ -1,4 +1,4 @@
-For 0.3.0-dev.2 use AUTODIFF_SPECIFICATION.md, AD_API_REFERENCE.md, LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
+For 0.4.0-dev.1 use AUTODIFF_SPECIFICATION.md, AD_API_REFERENCE.md, LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
 
 # Contributor and AI assistant instructions
 
@@ -13,3 +13,5 @@ Use checked integer/allocation arithmetic, ordinary Result errors and safe Rust.
 panic-based user-input handling, todo! or unimplemented! in supported paths. Test every claimed
 feature and its negative cases. Record actual build/test/fmt/clippy outcomes. Keep dependency
 lockfiles and implementation docs current. Split crates only for working components.
+
+For Phase 16 emitter changes run the feature tests and the real upstream differential suite in MLIR_TOOLCHAIN_MATRIX.md. Keep the default workspace build independent of MLIR.

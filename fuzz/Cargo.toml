@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-mn-core = { path = "../crates/mn-core" }
+mn-core = { path = "../crates/mn-core", features = ["mlir"] }
 
 [workspace]
 members = ["."]

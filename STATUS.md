@@ -1,6 +1,10 @@
 # Current development status
 
-Phase 13 targets 0.2.0-dev.3. PHASE_13_REPORT.md and V0.2.0_RELEASE_READINESS.md govern this checkout. The sections below record previous project states.
+Phase 16 targets 0.4.0-dev.1 on phase-16-mlir. The optional MLIR 19.1.7 path passes the local Linux CPU conformance gate for the documented subset. PHASE_16_REPORT.md and MLIR_TOOLCHAIN_MATRIX.md describe what ran. V0.3_RELEASE_READINESS.md retains the prior public release decision.
+
+## Historical development records
+
+Phase 13 targets 0.2.0-dev.3. PHASE_13_REPORT.md and V0.2.0_RELEASE_READINESS.md govern the Phase 13 checkout. The sections below record previous project states.
 
 # Current development status
 

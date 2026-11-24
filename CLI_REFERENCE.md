@@ -1,4 +1,4 @@
-# CLI · 0.2.0-dev.3
+# CLI · 0.4.0-dev.1
 
 | Command | Behavior |
 |---|---|
@@ -14,3 +14,5 @@
 Pass --lang en or --lang mn for the diagnostic catalog. An imported-source error identifies the module file and its local location. Exit 0 means success, 1 indicates source, resolver, bytecode, assertion or runtime failure, and 2 indicates usage or host I/O failure. A missing imported module is a resolver diagnostic. Each successful run flushes buffered output. A test suite can have earlier successful test output before a later test fails.
 
 The optional mn-train executable exposes train, resume, eval and inspect. TRAINING_RUNTIME.md defines options, exit codes and model selection. Install it from the source workspace using INSTALLATION_GUIDE.md.
+
+With the mlir Cargo feature, `mn emit-mlir FILE_OR_DIRECTORY [--lang en|mn]` writes verified high-level IR to stdout. Unsupported source or MIR and failed verification exit 1. A missing or incompatible verifier exits 2. Point MN_MLIR_OPT at mlir-opt 19.1.7. See MLIR_TOOLCHAIN_MATRIX.md.

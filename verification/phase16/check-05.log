@@ -1,0 +1,4 @@
+    Checking mn-core v0.4.0-dev.1 (/workspace/scratch/b590b31c351d/p16/crates/mn-core)
+    Checking mn-train v0.4.0-dev.1 (/workspace/scratch/b590b31c351d/p16/crates/mn-train)
+    Checking mn-cli v0.4.0-dev.1 (/workspace/scratch/b590b31c351d/p16/crates/mn-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.87s

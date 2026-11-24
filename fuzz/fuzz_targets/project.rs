@@ -14,7 +14,10 @@ fuzz_target!(|input: &str| {
     let result = parsed.and_then(|ast| {
         let p = engine::validate(&ast)?;
         let ast_output = p.run();
-        let wire = p.mir()?.compile(true)?.encode()?;
+        let mir = p.mir()?;
+        // Rejection is an expected outcome for out-of-subset programs.
+        let _emitted = mir.mlir(|_| ("fuzz.mn".into(), 1, 1));
+        let wire = mir.compile(true)?.encode()?;
         let vm = engine::machine::Executable::decode(&wire)?.run();
         assert_eq!(ast_output, vm);
         Ok(())

@@ -1,3 +1,9 @@
+# Phase 16 MLIR boundary
+
+Only closed, type-checked MIR can enter the emitter. It verifies temporary windows before indexing, checks every reachable signature, rejects recursion and backward jumps and bounds expanded instructions at 512. Both arms count towards that budget. A matrix has at most 16 binary64 cells. The emitter caps textual output and escapes file-location bytes; all function and SSA identifiers are compiler-generated. An illegal MIR instruction returns a source-mapped diagnostic. The driver starts a trusted executable directly with fixed arguments and passes generated text on stdin. Its version check distinguishes a compatibility check from executable authentication.
+
+The conformance adapter accepts compiler-generated calls in a disposable process. It buffers output until successful return; a trap reports the code and byte span and exits the runner. Arbitrary external IR, malicious host libraries, an attacker-controlled MLIR tool and shared multi-tenant execution fall outside this boundary. Use trusted tool paths and process isolation. The project fuzz target now also attempts MIR-to-MLIR lowering; the external upstream tools are exercised by differential tests. No new Cargo dependency was needed.
+
 # Phase 15 training inputs and execution
 
 The trainer accepts finite binary64 training data from a regular file of at most 131072 bytes. Parsing caps the dataset at 1024 rows and each batch at eight. Source generation substitutes validated numbers into a fixed program. The only imported training module is embedded. The generated program follows the same checking and AD path as source entered at the CLI.
