@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/mn-core", "crates/mn-cli"]
+members = ["crates/mn-core", "crates/mn-cli", "crates/mn-train"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0-dev.1"
+version = "0.3.0-dev.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 

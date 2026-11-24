@@ -23,9 +23,12 @@ def build(directory):
                CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags), SOURCE_DATE_EPOCH="0")
     subprocess.run(["cargo", "build", "--workspace", "--locked", "--release", "--offline"],
                    cwd=directory, env=env, check=True)
-    binary = directory / "target/release" / ("mn.exe" if os.name == "nt" else "mn")
-    return {"bytes": binary.stat().st_size,
-            "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    outputs = {}
+    for name in ("mn", "mn-train"):
+        binary = directory / "target/release" / (name + (".exe" if os.name == "nt" else ""))
+        outputs[name] = {"bytes": binary.stat().st_size,
+                         "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    return outputs
 
 
 if __name__ == "__main__":

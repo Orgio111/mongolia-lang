@@ -1,4 +1,4 @@
-# Mongolia (.mn), 0.3.0-dev.1 development compiler
+# Mongolia (.mn), 0.3.0-dev.2 development compiler
 
 Compiler: mn. Native AI. Native Performance. This tagline is a mission, not a benchmark.
 Read SPEC.md, grammar.ebnf, ARCHITECTURE.md, STATUS.md and BUILD_REPORT.md before generating code.
@@ -30,3 +30,5 @@ No tests or performance claims may be invented. This file is guidance; AI assist
 assumed to discover or obey it automatically. See AGENTS.md for repository contribution rules.
 
 First-order AD accepts grad(f)(x), jvp(f)(x,v) and vjp(f)(x,w). See AD_API_REFERENCE.md.
+
+Phase 15 std::nn functions and mn-train train/resume/eval/inspect are documented in NEURAL_NETWORK_API.md and TRAINING_RUNTIME.md. Use REPRODUCIBLE_TRAINING_EXAMPLE.md for runnable commands.

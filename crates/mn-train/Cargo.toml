@@ -1,0 +1,9 @@
+[package]
+name = "mn-train"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+mn-core = { path = "../mn-core" }

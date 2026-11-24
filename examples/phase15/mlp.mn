@@ -1,0 +1,11 @@
+// Mongolia v0.3 development · Phase 15
+import std::nn;
+fn loss(p: Tensor<f64,[7,1]>) -> f64 {
+    return nn::squared_error(nn::mlp(p,2.0),18.0);
+}
+fn main() {
+    let p = [[1.0],[0.0],[2.0],[0.0],[1.0],[1.0],[0.0]];
+    print(nn::mlp(p,2.0));
+    print(loss(p));
+    print(grad(loss)(p));
+}

@@ -1,31 +1,33 @@
-# Phase 14 CPU performance
+# Phase 15 CPU training measurements
 
-Linux release builds on AMD EPYC 9V74 80-Core Processor, Rust 1.100.0. The harness alternated parent and candidate fixtures over 30 shuffled rounds on CPU 0, seed 14003. Each in-process sample warms up ten times. Shared host load was uncontrolled. Raw observations, bootstrap median intervals, variance, both executable hashes, input programs, RSS samples and independent reference values are in verification/phase14/benchmark.json.
+With eight dataset rows, a batch of four and 24 Adam updates, each CPU backend reached a full-dataset MSE of 0.029656890005800757. The seven final binary64 weights agreed across backends, and independently evaluating both exported models using the scalar equations in Python reproduced the reported loss. This measures fitting the synthetic data.
 
-| Fixture | Phase | Compile µs | Interpreter µs | VM µs | HIR ops | Image bytes | Exec peak RSS KiB¹ |
-|---|---|---:|---:|---:|---:|---:|---:|
-| scalar1/primal | 13 | 7.18 | 0.42 | 0.48 | 10 | 360 | 1632 |
-| scalar1/primal | 14 | 7.38 | 0.41 | 0.46 | 10 | 360 | 1736 |
-| scalar1/grad | 14 | 22.02 | 1.24 | 0.91 | 35 | 1176 | 1728 |
-| scalar1/jvp | 14 | 20.82 | 1.19 | 0.87 | 34 | 1115 | 1776 |
-| scalar4/primal | 13 | 16.15 | 0.98 | 0.90 | 31 | 870 | 1604 |
-| scalar4/primal | 14 | 16.20 | 0.98 | 0.88 | 31 | 870 | 1732 |
-| scalar4/grad | 14 | 66.29 | 4.56 | 2.78 | 125 | 3828 | 1772 |
-| scalar4/jvp | 14 | 61.31 | 4.40 | 2.55 | 121 | 3635 | 1700 |
-| scalar16/primal | 13 | 49.37 | 3.39 | 2.68 | 115 | 2910 | 1632 |
-| scalar16/primal | 14 | 52.08 | 3.28 | 2.58 | 115 | 2910 | 1696 |
-| scalar16/grad | 14 | 264.91 | 18.37 | 9.79 | 485 | 14436 | 1728 |
-| scalar16/jvp | 14 | 245.70 | 16.87 | 9.35 | 469 | 13715 | 1732 |
-| tensor2x3/primal | 13 | 29.44 | 0.60 | 0.64 | 28 | 868 | 1612 |
-| tensor2x3/primal | 14 | 28.67 | 0.60 | 0.63 | 28 | 868 | 1752 |
-| tensor2x3/grad | 14 | 42.27 | 2.63 | 2.14 | 52 | 1683 | 1752 |
-| tensor2x3/jvp | 14 | 44.50 | 1.81 | 1.47 | 54 | 1651 | 1784 |
+| Measurement | Interpreter | MNVM |
+| --- | ---: | ---: |
+| Per training step, median µs (95% bootstrap interval) | 506 (486–744) | 752 (716–1079) |
+| Full 24-step training command, median ms | 15.49 | 23.40 |
+| End-to-end updates/s, from median command time | 1,549 | 1,026 |
+| Peak RSS during training, median KiB | 2,492 | 3,104 |
 
-¹ Median of nine independent CLI peak-RSS measurements per workload. This includes loading the executable and the bytecode image. Compile covers source parsing through bytecode encoding. VM execution reuses the compiled image. Graph growth is measured as emitted typed HIR operations.
+The step timer includes selecting the batch, formatting and parsing the specialization, type checking, differentiation, execution, gradient decoding and updating all parameters. The VM additionally lowers and verifies bytecode. The full command includes process startup, reading the dataset, the 24 updates, final evaluation and publishing the checkpoint. The isolated warm CSV load averaged 2.39 µs per read/parse of this eight-row file at the median trial, with a 95% bootstrap interval of 2.35–4.12 µs. Larger datasets, a cold filesystem cache or another checkpoint filesystem can change these costs.
 
-On the unchanged 16-stage scalar fixture, compile median time changed by +5.5%.
-On the unchanged 16-stage scalar fixture, vm median time changed by -3.9%.
+## Phase 14 control
 
-The generated derivative retains primal values and materializes intermediate adjoints. Extra instructions and local tensor copies contribute to the measured CPU and image-size costs. The small fixtures characterize this implementation only.
+Phase 14 has no training executable. As a compiler compatibility control, both releases ran the identical Phase 14 energy program (primal, grad, JVP and VJP) with the same expected output. The figures include new process startup. They primarily characterize small CLI invocations. The intervals overlap for each parent/candidate pair.
 
-To reproduce, build the parent af21acb and candidate in distinct release target directories using the locked workspace. From the Phase 14 repository run `python scripts/phase14_benchmark.py PATH_TO_PARENT_TARGET target`. Both directories need release/mn and release/libmn_core.rlib. The reproducible fixtures include scalar chains of 1, 4 and 16 stages and a rectangular matrix contraction.
+| Source execution | Phase 14 median ms (95% interval) | Phase 15 median ms (95% interval) |
+| --- | ---: | ---: |
+| Interpreter | 2.36 (2.22–2.50) | 2.33 (2.21–2.61) |
+| VM | 2.56 (2.27–2.77) | 2.51 (2.31–2.86) |
+
+## Reproduction
+
+Use an x86-64 Linux host with a C compiler and Rust 1.100.0. Build both workspaces with `cargo build --release --workspace --locked` in separate target directories. The Phase 14 parent is 502a6627f6239d2cbe16bcba539648435a355592. From the Phase 15 root run:
+
+```sh
+python3 scripts/phase15_benchmark.py ../p14/target target
+```
+
+The captured host was Linux 6.18.57 with glibc 2.41 and an AMD EPYC 9V74 80-Core Processor. The runner pins itself and children to one allowed CPU (CPU 0 in this run). Frequency, competing host load and filesystem caches are uncontrolled. Release-profile CLI binaries use the locked workspace. The in-process probe compiles with rustc -O against the same library and the trainer’s loader, model and optimizer source.
+
+The runner uses a fixed shuffled order, one warm-up round and nine measured rounds. Each step sample is the median of updates 5–24 in one independently initialized 24-step run. Each loader trial averages 256 actual warm Dataset::load calls. RSS uses a small C parent and Linux wait4 to isolate each child's peak. Percentile intervals resample nine round-level observations 2,000 times with seed 15003; small sample size limits precision. The fixture uses seed 15003, binary64 values, Adam learning rate 0.02, and the checked-in eight-row CSV. Raw samples, exact binaries and dataset hashes, versions, final weights and reference losses are in verification/phase15/benchmark.json. The pinned parent's native AD conformance reproduction is in verification/phase15/parent-gradients.log.

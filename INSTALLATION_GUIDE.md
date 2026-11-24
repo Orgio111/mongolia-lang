@@ -17,3 +17,5 @@ mn run examples/phase13/mongolian --backend vm
 Check the ZIP checksum against the separately delivered SHA256SUMS. Extract into a fresh trusted directory. Verify the extracted SHA256SUMS, then execute bin/mn --version. The package includes the input hashes and target in BUILD.json plus license notices. Use on a compatible GNU/Linux host. To install into a chosen directory, invoke the source repository's installers/install.sh with the extracted binary path, its BUILD.json SHA-256 and that directory. The installer checks the staged bytes and refuses to overwrite an existing executable.
 
 The verification evidence covers the Linux x86-64 host. See COMPATIBILITY_REPORT.md for compile-only targets and hosted CI status. The stable Phase 10 distribution remains separately versioned.
+
+For source builds of the Phase 15 trainer, run `cargo install --locked --path crates/mn-train` in the extracted source repository. Use `mn-train --help` to check the installation.

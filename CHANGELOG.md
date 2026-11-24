@@ -1,5 +1,9 @@
 # Development update
 
+## 0.3.0-dev.2 · Phase 15
+
+Adds a binary64 CPU neural-network module and optional mn-train runner. The runner supports deterministic mini-batches, SGD, Adam and AdamW, bounded CSV input, forward-only evaluation and versioned checkpoints with optimizer state. Existing source syntax and the MNBC wire format are preserved.
+
 ## 0.3.0-dev.1 · Phase 14
 
 Adds bilingual first-order AD, typed scalar and matrix derivative rules, bounded expansion and checked MNBC 3 tensor helpers. Prior image formats remain readable.

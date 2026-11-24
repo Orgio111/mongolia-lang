@@ -1,23 +1,23 @@
-# Phase 14 local verification
+# Phase 15 local verification
 
-Linux x86-64, Rust 1.100.0. The pinned Phase 13 baseline passed 97 tests. Phase 14 passed 113 Rust tests in each of debug and release. Three timing probes per profile are ignored by the ordinary suites. The phase benchmark runs separately.
+On Linux x86-64 with Rust 1.100.0, the development workspace passed 126 Rust tests in each of debug and release. Each profile ignored three timing probes. The training benchmark ran separately. The command records below describe the implementation run. Phase 14's report is available at its phase-end commit.
 
-| Command | Exit | Evidence |
-|---|---:|---|
-| `cargo build --workspace --locked` | 0 | [log](verification/phase14/check-00.log) |
-| `cargo build --release --workspace --locked` | 0 | [log](verification/phase14/check-01.log) |
-| `cargo test --workspace --locked` | 0 | [log](verification/phase14/check-02.log) |
-| `cargo test --release --workspace --locked` | 0 | [log](verification/phase14/check-03.log) |
-| `cargo fmt --all -- --check` | 0 | [log](verification/phase14/check-04.log) |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | [log](verification/phase14/check-05.log) |
-| `python scripts/phase14_gradients.py target/release/mn` | 0 | [log](verification/phase14/check-06.log) |
-| `python scripts/verify.py` | 0 | [log](verification/phase14/check-07.log) |
-| `python scripts/release/verify_docs.py target/release/mn` | 0 | [log](verification/phase14/check-08.log) |
-| `python scripts/phase13_project_conformance.py target/release/mn` | 0 | [log](verification/phase14/check-09.log) |
-| `python scripts/phase12_diff.py target/release/mn` | 0 | [log](verification/phase14/check-10.log) |
-| `python scripts/phase13_wire_compat.py ../recovery-target/release/mn target/release/mn` | 0 | [log](verification/phase14/check-11.log) |
-| `python scripts/release/inventory.py` | 0 | [log](verification/phase14/check-12.log) |
+| Command | Exit | Log |
+| --- | ---: | --- |
+| `cargo build --workspace --locked` | 0 | [check-00.log](verification/phase15/check-00.log) |
+| `cargo build --release --workspace --locked` | 0 | [check-01.log](verification/phase15/check-01.log) |
+| `cargo test --workspace --locked` | 0 | [check-02.log](verification/phase15/check-02.log) |
+| `cargo test --release --workspace --locked` | 0 | [check-03.log](verification/phase15/check-03.log) |
+| `cargo fmt --all -- --check` | 0 | [check-04.log](verification/phase15/check-04.log) |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | [check-05.log](verification/phase15/check-05.log) |
+| `python scripts/phase15_training.py target/release/mn-train` | 0 | [check-06.log](verification/phase15/check-06.log) |
+| `python scripts/phase14_gradients.py target/release/mn` | 0 | [check-07.log](verification/phase15/check-07.log) |
+| `python scripts/verify.py` | 0 | [check-08.log](verification/phase15/check-08.log) |
+| `python scripts/release/verify_docs.py target/release/mn` | 0 | [check-09.log](verification/phase15/check-09.log) |
+| `python scripts/phase13_project_conformance.py target/release/mn` | 0 | [check-10.log](verification/phase15/check-10.log) |
+| `python scripts/phase12_diff.py target/release/mn` | 0 | [check-11.log](verification/phase15/check-11.log) |
+| `python scripts/phase13_wire_compat.py ../recovery-target/release/mn target/release/mn` | 0 | [check-12.log](verification/phase15/check-12.log) |
+| `python scripts/phase11_compat.py ../p14/target/release/mn target/release/mn` | 0 | [check-13.log](verification/phase15/check-13.log) |
+| `python scripts/verify_reproducible.py` | 0 | [check-14.log](verification/phase15/check-14.log) |
 
-The differential corpus verified 108 source-mode comparisons and 88 standalone images. The separate legacy-wire suite passed 88 cross-version executions. Both cargo-audit scans returned exit 0. See verification/phase14/audit.log. The numerical report records the independent error measurements and tolerances.
-
-All five libFuzzer targets ran with AddressSanitizer, 50,000 iterations each. Use cargo +nightly-2026-11-12 fuzz run TARGET fuzz/corpus/TARGET fuzz/seeds/TARGET -- -runs=50000 -seed=14003 -max_len=4096 -timeout=10 with ASAN_OPTIONS=detect_leaks=0. See verification/phase14/fuzz.log. The initial leak-enabled lexer campaign completed the iterations but exited 1 because the host prevents LeakSanitizer process inspection. Leak detection remains unverified on this host. Native Windows, native macOS, and hosted CI were not executed for this commit.
+The CPU acceptance runner checked all seven parameters for six updates with three optimizers on two backends. It compared loss, independent derivatives and evaluation on a separate dataset, and compared uninterrupted and resumed checkpoint bytes. The five compiler fuzz targets each completed 50,000 iterations. Trainer input boundaries have dedicated malformed CSV, truncation, semantic corruption and state validation tests. Separate audit logs record dependency scans of the workspace and fuzz lockfiles. Local evidence covers the Linux host. Hosted CI and native Windows/macOS runs remain unverified.

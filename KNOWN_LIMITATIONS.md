@@ -1,4 +1,4 @@
-# Known limits · 0.3.0-dev.1
+# Known limits · 0.3.0-dev.2
 
 - **Generics and traits.** One scalar type parameter ranges over i64, f64, bool and string. Bounds identify a locally owned unary trait. Eager specialization checks and emits admitted variants, including unused ones. Multiple independent parameters, nested generic storage, generic tensor dtypes, source-level shape/const generics, blanket implementations, defaults, associated types and trait objects remain future work.
 - **Composite data.** A record has one scalar payload. A binary enum has two variants with the same scalar payload type. Match arms invoke unary named handlers. General multi-field structs, arbitrary algebraic layouts, tuples, receiver-method syntax, recursive types and general match expressions remain open.
@@ -7,3 +7,5 @@
 - **Tensors and AD.** Rank-two, positive, statically known CPU f64 dimensions remain required. Zeros/ones constructors are fixed 2×2. General reshape, broadcasting, dynamic shape guards, device memory and higher-order differentiation are future work. Phase 14 supports first-order AD on unary pure functions with fixed real types. Recursion, effects, branching and discrete conversions inside the target are rejected. Checkpointing and user-defined gradient rules remain open.
 - **Diagnostics and budgets.** Module filenames are available for source commands. Standalone bytecode carries combined byte offsets and frame IDs. Type/member errors sometimes span the declaration or full call. Mongolian diagnostics have English fallback details pending native review. Per-operation limits do not bound whole-process memory. See SECURITY_VERIFICATION_REPORT.md.
 - **Release.** Hosted native cross-platform execution, signatures and release approval remain open. Phase 13 performance on this host includes measurable regressions. See PERFORMANCE_COMPARISON.md.
+
+Phase 15 trains one seven-parameter 1→2→1 square-activation model on CPU f64. Each mini-batch recompiles and formats its results as text. Checkpoints embed the dataset in plaintext and require a trusted writable directory on a filesystem supporting hard links. Hosted cross-platform CI and stable v0.3 distribution remain open.

@@ -1,6 +1,6 @@
 # Mongolia (.mn)
 
-Mongolia 0.3.0-dev.1 is a bilingual, statically checked language for CPU scalar and rank-2 tensor programs. It includes a reference interpreter and a bytecode VM. The compiler supports first-order grad, JVP and VJP for pure scalar and matrix functions. See [the AD API](AD_API_REFERENCE.md) and [Phase 14 results](PHASE_14_REPORT.md). It also supports local modules, bounded scalar generics, static traits, nominal data types and a small host standard library.
+Mongolia 0.3.0-dev.2 is a bilingual, statically checked language for CPU scalar and rank-2 tensor programs. It includes a reference interpreter and a bytecode VM. The compiler supports first-order grad, JVP and VJP for pure scalar and matrix functions. See [the AD API](AD_API_REFERENCE.md) and [Phase 14 results](PHASE_14_REPORT.md). It also supports local modules, bounded scalar generics, static traits, nominal data types and a small host standard library.
 
 ## Build and run
 
@@ -32,6 +32,6 @@ The program prints `[[19.0, 22.0], [43.0, 50.0]]`. English and Mongolian keyword
 | Build or install | [Installation guide](INSTALLATION_GUIDE.md), [Монгол хэлээр эхлэх](docs/GETTING_STARTED_MN.md) |
 | Compiler and runtime | [Compiler architecture](COMPILER_ARCHITECTURE.md), [Phase 13 report](PHASE_13_REPORT.md) |
 | Results and release status | [Verification](TEST_VERIFICATION_REPORT.md), [performance](PERFORMANCE_COMPARISON.md), [release gate](V0.2.0_RELEASE_READINESS.md) |
-| Scope and evolution | [Known limitations](KNOWN_LIMITATIONS.md), [v3 architecture](UNIFIED_ARCHITECTURE.md), [Phase 15 plan](PHASE_15_EXECUTION_PLAN.md) |
+| Scope and evolution | [Known limitations](KNOWN_LIMITATIONS.md), [v3 architecture](UNIFIED_ARCHITECTURE.md), [Phase 15 results](PHASE_15_REPORT.md), [Phase 16 plan](PHASE_16_EXECUTION_PLAN.md) |
 
-The workspace consists of mn-core and mn-cli. The std directory ships Mongolia sources embedded in the compiler. The v3.0 roadmap covers AD, native lowering, devices and further library development. The current release target remains in development. Project license is Apache-2.0 OR MIT.
+The workspace contains mn-core, mn-cli and the optional CPU trainer mn-train. Build from source with `cargo build --release --workspace --locked`. For the training example, optimizer choices and checkpoint replay, see [CPU training](REPRODUCIBLE_TRAINING_EXAMPLE.md) and [release readiness](V0.3_RELEASE_READINESS.md). The std directory ships Mongolia sources embedded in the compiler. The v3.0 roadmap covers AD, native lowering, devices and further library development. The current release target remains in development. Project license is Apache-2.0 OR MIT.

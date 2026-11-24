@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "mn-0.3.0-dev.1-cargo",
-  "documentNamespace": "urn:mn:spdx:e3170830731f2ccbf657db616c14970b35fd17716674f1adb796f1077fea0f46",
+  "name": "mn-0.3.0-dev.2-cargo",
+  "documentNamespace": "urn:mn:spdx:57895c073f2e84bdff7785802a0291de7ca35f0370fd7cae729e9bd7db890624",
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -11,13 +11,14 @@
     ]
   },
   "documentDescribes": [
-    "SPDXRef-mn-cli-0.3.0-dev.1"
+    "SPDXRef-mn-cli-0.3.0-dev.2",
+    "SPDXRef-mn-train-0.3.0-dev.2"
   ],
   "packages": [
     {
-      "SPDXID": "SPDXRef-mn-cli-0.3.0-dev.1",
+      "SPDXID": "SPDXRef-mn-cli-0.3.0-dev.2",
       "name": "mn-cli",
-      "versionInfo": "0.3.0-dev.1",
+      "versionInfo": "0.3.0-dev.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -25,9 +26,19 @@
       "licenseDeclared": "MIT OR Apache-2.0"
     },
     {
-      "SPDXID": "SPDXRef-mn-core-0.3.0-dev.1",
+      "SPDXID": "SPDXRef-mn-core-0.3.0-dev.2",
       "name": "mn-core",
-      "versionInfo": "0.3.0-dev.1",
+      "versionInfo": "0.3.0-dev.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-mn-train-0.3.0-dev.2",
+      "name": "mn-train",
+      "versionInfo": "0.3.0-dev.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -101,24 +112,29 @@
   ],
   "relationships": [
     {
-      "spdxElementId": "SPDXRef-mn-cli-0.3.0-dev.1",
+      "spdxElementId": "SPDXRef-mn-cli-0.3.0-dev.2",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-mn-core-0.3.0-dev.1"
+      "relatedSpdxElement": "SPDXRef-mn-core-0.3.0-dev.2"
     },
     {
-      "spdxElementId": "SPDXRef-mn-core-0.3.0-dev.1",
+      "spdxElementId": "SPDXRef-mn-core-0.3.0-dev.2",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-ident-1.0.22"
     },
     {
-      "spdxElementId": "SPDXRef-mn-core-0.3.0-dev.1",
+      "spdxElementId": "SPDXRef-mn-core-0.3.0-dev.2",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-normalization-0.1.24"
     },
     {
-      "spdxElementId": "SPDXRef-mn-core-0.3.0-dev.1",
+      "spdxElementId": "SPDXRef-mn-core-0.3.0-dev.2",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-script-0.5.8"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-train-0.3.0-dev.2",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.3.0-dev.2"
     },
     {
       "spdxElementId": "SPDXRef-unicode-normalization-0.1.24",

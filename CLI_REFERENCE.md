@@ -12,3 +12,5 @@
 | mn --help, mn --version | Print usage or Cargo package version. |
 
 Pass --lang en or --lang mn for the diagnostic catalog. An imported-source error identifies the module file and its local location. Exit 0 means success, 1 indicates source, resolver, bytecode, assertion or runtime failure, and 2 indicates usage or host I/O failure. A missing imported module is a resolver diagnostic. Each successful run flushes buffered output. A test suite can have earlier successful test output before a later test fails.
+
+The optional mn-train executable exposes train, resume, eval and inspect. TRAINING_RUNTIME.md defines options, exit codes and model selection. Install it from the source workspace using INSTALLATION_GUIDE.md.

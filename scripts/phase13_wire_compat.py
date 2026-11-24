@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as temp:
     wire=source.with_suffix('.mnbc')
     compared=0
     for c in json.loads((root/'verification/examples.json').read_text()):
-        if c['exit_code'] or c['file'].startswith(('examples/phase13/', 'examples/phase14/')):continue
+        if c['exit_code'] or c['file'].startswith(('examples/phase13/', 'examples/phase14/', 'examples/phase15/')):continue
         source.write_bytes((root/c['file']).read_bytes())
         for flags in ([],['--no-opt']):
             images=[]

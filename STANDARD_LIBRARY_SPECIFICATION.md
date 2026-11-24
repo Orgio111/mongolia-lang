@@ -13,3 +13,5 @@ Import a module with `import std::math;`, then call `math::square(4)`. The root 
 | io, fs, path, time, random, convert | Planned modules | Output is currently the print statement and numeric conversions use scalar cast syntax. File access is a compiler-project operation. |
 
 Operations run on the host. Evaluation of a variable can separately charge for a string or tensor copy. The current API is development-versioned. Library changes must include source/API, verifier, runtime and bilingual conformance cases. No third-party native numerical libraries ship in this subset.
+
+Phase 15 embeds std::nn. NEURAL_NETWORK_API.md describes its dense, square, squared_error and mlp functions, argument order, AD behavior and fixed tensor shape.

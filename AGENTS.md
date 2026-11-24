@@ -1,4 +1,4 @@
-For 0.3.0-dev.1 use AUTODIFF_SPECIFICATION.md, AD_API_REFERENCE.md, LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
+For 0.3.0-dev.2 use AUTODIFF_SPECIFICATION.md, AD_API_REFERENCE.md, LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
 
 # Contributor and AI assistant instructions
 

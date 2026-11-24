@@ -1,4 +1,4 @@
-# Source language · 0.3.0-dev.1
+# Source language · 0.3.0-dev.2
 
 SPEC.md and LANGUAGE_SPECIFICATION_UPDATE.md retain scalar, tensor and conversion semantics. The following productions extend the Phase 12 grammar. Quoted words also accept their documented Mongolian spellings. Types and library module contracts are in GENERICS_SPECIFICATION.md, TRAIT_SYSTEM_SPECIFICATION.md, MODULE_SYSTEM_SPECIFICATION.md and COLLECTIONS_SPECIFICATION.md.
 
@@ -32,3 +32,5 @@ A function implementation of a trait is concrete. Each arm must reference its ow
 Terminology is provisional. Contextual words remain usable as ordinary identifiers where the grammar permits. Type spelling in standard containers is shared across both syntaxes. See examples/phase13 for executable English and Mongolian projects.
 
 Phase 14 admits named, statically resolved derivative calls. AD_API_REFERENCE.md defines call syntax and seed types. AUTODIFF_SPECIFICATION.md defines the accepted mathematical domain.
+
+Phase 15 adds the embedded std::nn module. Its source uses existing language operations and derivative syntax. The training file formats are external to the language.
