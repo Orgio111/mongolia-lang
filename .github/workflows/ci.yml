@@ -71,11 +71,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y mlir-19-tools
+      - run: sudo apt-get update && sudo apt-get install -y mlir-19-tools llvm-19
       - run: cargo test --workspace --all-features --locked
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo build --locked --release -p mn-cli --features mlir
       - run: python3 scripts/phase16_mlir.py target/release/mn /usr/lib/llvm-19/bin
+      - run: python3 scripts/phase17_native.py target/release/mn /usr/lib/llvm-19/bin
       - name: Compare explicit MIR branch paths
         env:
           MN_MLIR_TOOLS: /usr/lib/llvm-19/bin

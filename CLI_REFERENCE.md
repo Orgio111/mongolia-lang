@@ -1,4 +1,6 @@
-# CLI · 0.4.0-dev.1
+# CLI · 0.4.0-dev.2
+
+Feature build on Linux x86-64 GNU: `mn build FILE_OR_DIRECTORY --target cpu [--profile debug|release] [--lang en|mn]` creates a new sibling file with extension .native and produces no stdout on success. The default profile is release. A source legality error exits 1 and a tool, linking or publication failure exits 2. See LINKER_INTEGRATION.md.
 
 | Command | Behavior |
 |---|---|

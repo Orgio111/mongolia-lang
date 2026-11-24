@@ -1,3 +1,19 @@
+# Phase 17 local verification
+
+The compared baseline is Phase 16 commit 87863d4e12b87282a639360b7e984b95994d70ac. The clean end-commit verification archive includes commands.json with checkout SHA, command lines, exit codes and individual logs. The primary build host, Rust compiler, system linker and LLVM tools are recorded in verification/phase17/toolchain.txt.
+
+| Suite | Local engineering observations |
+| --- | --- |
+| Locked workspace | Debug and release builds and test suites, format check and Clippy with warnings denied. 126 default tests in each profile; 130 all-feature debug tests. Feature Clippy also ran. |
+| Earlier phase behavior | Full examples, install and documentation checks, 116 source differential pairs, 96 images, 88 cross-version executions, 168 legacy CLI comparisons, Phase 13 projects, Phase 14 gradients and Phase 15 training/replay. |
+| MLIR and native | Real 19.1.7 toolchain, 23 Phase 16 modules and explicit CFG test. 52 native differential cases. Linked executable tested without tools in PATH. Link failure and destination collision tests included. |
+| Reproducibility | Independent trees produced identical feature-enabled compiler and trainer bytes and verified MLIR. The native suite compared executable bytes in two output directories. |
+| Dependency checks | Cargo audit with the production and fuzz locks and the cached-checksum/license inventory. |
+| Safety | Six types of behavior are checked: byte-span mapping, resource admission, output rollback, trap recovery across generated frames, absence of overwrites and ordinary cleanup. The five fuzz targets ran 50,000 iterations each with seed 20261118. ASan/UBSan was exercised for the bridge. LeakSanitizer thread inspection was unavailable on this host. |
+| External gates | Hosted CI and native execution on additional OS/architecture pairs were not executed. |
+
+The conformance script is scripts/phase17_native.py. The benchmarking command and statistical method are in PERFORMANCE_COMPARISON.md. Historical Phase 16 verification follows.
+
 # Phase 16 local verification
 
 Linux x86-64, Rust 1.100.0, MLIR 19.1.7. The implementation run passed 126 default debug and 126 default release Rust tests. The all-features debug suite passed 128 tests. Three timing probes are opt-in. The real explicit-CFG runner test ran separately with the pinned tools and host adapter.

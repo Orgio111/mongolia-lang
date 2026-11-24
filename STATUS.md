@@ -1,5 +1,7 @@
 # Current development status
 
+Phase 17 develops the optional Linux x86-64 CPU executable target on phase-17-native-cpu. See PHASE_17_REPORT.md for the local gate and external verification limits. The following entries describe their named snapshots.
+
 Phase 16 targets 0.4.0-dev.1 on phase-16-mlir. The optional MLIR 19.1.7 path passes the local Linux CPU conformance gate for the documented subset. PHASE_16_REPORT.md and MLIR_TOOLCHAIN_MATRIX.md describe what ran. V0.3_RELEASE_READINESS.md retains the prior public release decision.
 
 ## Historical development records

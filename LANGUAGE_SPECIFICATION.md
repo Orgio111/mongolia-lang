@@ -1,4 +1,4 @@
-# Source language · 0.4.0-dev.1
+# Source language · 0.4.0-dev.2
 
 SPEC.md and LANGUAGE_SPECIFICATION_UPDATE.md retain scalar, tensor and conversion semantics. The following productions extend the Phase 12 grammar. Quoted words also accept their documented Mongolian spellings. Types and library module contracts are in GENERICS_SPECIFICATION.md, TRAIT_SYSTEM_SPECIFICATION.md, MODULE_SYSTEM_SPECIFICATION.md and COLLECTIONS_SPECIFICATION.md.
 

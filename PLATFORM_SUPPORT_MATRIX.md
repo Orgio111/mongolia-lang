@@ -1,4 +1,8 @@
-# Platform support for compiler 0.1.2
+# Platform support
+
+## Phase 17 application target
+
+Linux x86-64 GNU on Debian 13 is the tested native build and execution host with LLVM 19.1.7. Additional Linux ABIs, AArch64, Windows and macOS need target-specific execution, object inspection and reproducibility results. Historical Phase 10 compiler distribution evidence follows.
 
 | Release target | Build | Packaged executable and installer | Native hosted workflow | Delivered |
 |---|---|---|---|---|

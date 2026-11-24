@@ -1,3 +1,25 @@
+# Phase 17 · native CPU versus MNVM
+
+Linux x86-64, INTEL(R) XEON(R) PLATINUM 8573C, logical CPU 0. Each observation starts a process. Ten warmups precede 30 measured trials per operation. The executable profile is release. Compiler and Phase 16 reference binary SHA-256 values, fixture hashes, raw durations, high-water RSS and bootstrap median confidence intervals are in verification/phase17/benchmark.json. The preserved Phase 16 reference binary was measured on this host alongside the new compiler.
+
+| Fixture | Build native / bytecode, ms | Execute native / bytecode, ms | Phase 16 bytecode execution, ms | Full source → VM output, ms | Native / bytecode bytes | Peak native build RSS, KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | 359.52 / 1.27 | 1.18 / 1.32 | 1.18 | 1.30 | 4,490,392 / 40 | 130,776 |
+| scalar | 376.25 / 1.41 | 1.17 / 1.23 | 1.27 | 1.47 | 4,511,784 / 3,448 | 131,544 |
+| matmul | 364.83 / 1.32 | 1.14 / 1.32 | 1.28 | 1.38 | 4,520,720 / 480 | 130,776 |
+
+The scalar fixture observes the end result of 40 source-level integer additions. Effective rates including launch are 34,161 source additions/s for native and 32,582 for MNVM. Constant folding can remove machine instructions. This workload does not measure sustained hardware arithmetic throughput. Native matrix build plus execution takes roughly 366.0 ms using the sum of the two stage medians; a prebuilt executable avoids that build cost.
+
+Native compilation and self-contained application sizes cost substantially more than bytecode on these fixtures. The bytecode comparison requires an installed mn runtime. Differences in execution latency must be read against the confidence intervals and shared-host variability. Peak RSS uses Linux wait4 and includes the high-water mark of waited-for subprocesses; it is not a simultaneous process-tree sum. No power/frequency control was available. These measurements do not establish a general speedup or tuned BLAS comparison.
+
+Reproduce from the repository root using the feature-enabled release binary and the preserved Phase 16 binary:
+
+```sh
+python3 benchmarks/phase17_native.py target/native-install/bin/mn /usr/lib/llvm-19/bin --phase16 /path/to/phase16/mn
+```
+
+Historical Phase 16 measurements follow.
+
 # Phase 16 CPU compilation measurements
 
 | Fixture | Phase 15 check, ms | Phase 16 check, ms | Verified emit, ms | Convert existing IR, ms | Verified emit peak RSS, KiB | High / LLVM dialect bytes |

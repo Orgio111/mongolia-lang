@@ -3,6 +3,9 @@ use crate::frontend::DataOp;
 
 impl Writer {
     fn guard(&mut self, condition: &str, code: i64, span: Span) {
+        if self.native {
+            self.traps.insert((code, span.start, span.end));
+        }
         writeln!(self.text, "    scf.if {condition} {{").expect("String writer");
         let tag = self.integer(code);
         let start = self.integer(span.start as i64);
@@ -36,7 +39,7 @@ impl Writer {
         let value = self.val(format!("arith.trunci {wide} : i128 to i64"));
         let check = self.val(format!("arith.extsi {value} : i64 to i128"));
         let bad = self.val(format!("arith.cmpi ne, {wide}, {check} : i128"));
-        self.guard(&bad, 2, span);
+        self.guard(&bad, if self.native && op == Op::Neg { 3 } else { 2 }, span);
         value
     }
     fn cell(&mut self, v: &str, i: usize, vector: &str, scalar: &str) -> String {
@@ -54,6 +57,21 @@ impl Writer {
         let left = layout(&a.ty, span)?;
         let right = layout(&b.ty, span)?;
         let out = layout(&Type::Tensor(*m, *n), span)?;
+        if self.native {
+            let one = self.integer(1);
+            let mut slot =
+                |ty: &str| self.val(format!("llvm.alloca {one} x {ty} : (i64) -> !llvm.ptr"));
+            let x = slot(&left);
+            let y = slot(&right);
+            let z = slot(&out);
+            self.line(format!("llvm.store {}, {x} : {left}, !llvm.ptr", a.name));
+            self.line(format!("llvm.store {}, {y} : {right}, !llvm.ptr", b.name));
+            let rows = self.integer(*m as i64);
+            let inner = self.integer(*k as i64);
+            let cols = self.integer(*n as i64);
+            self.line(format!("func.call @mn_matmul_v1({x}, {y}, {z}, {rows}, {inner}, {cols}) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i64, i64) -> ()"));
+            return Ok(self.val(format!("llvm.load {z} : !llvm.ptr -> {out}")));
+        }
         let zero = self.val("arith.constant 0.0 : f64");
         let mut result = self.val(format!("arith.constant dense<0.0> : {out}"));
         for i in 0..*m {
@@ -184,7 +202,7 @@ impl Writer {
             }
             Neg => {
                 let zero = self.integer(0);
-                self.checked_integer(Sub, &zero, &args[0].name, span)
+                self.checked_integer(Neg, &zero, &args[0].name, span)
             }
             Add | Sub | Mul | Div if args[0].ty == Type::I64 => {
                 self.checked_integer(op, &args[0].name, &args[1].name, span)

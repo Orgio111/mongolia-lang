@@ -71,6 +71,41 @@ def compare(binary, tools, runtime, source, env):
     return observed
 
 
+def scalar_and_tensor_cases():
+    cases = [
+        program(
+            "print(true);print(false);print(-0.0);print(0.0/0.0);print(1.0/0.0);"
+        ),
+        program("print(99);print(9223372036854775807+1);"),
+        program("print(-(-9223372036854775807-1));"),
+        program("print((-9223372036854775807-1)/(-1));"),
+        program("print(3037000500*3037000500);"),
+        program("print((-9223372036854775807-1)-1);"),
+        program("print(-13/5);print(0-7);"),
+        "функц main(){хэвлэх(1); хувьсагч үр=0; хэвлэх(1/үр);}",
+        # Exact binary64 cancellation; contraction or reassociation can change the result.
+        program(
+            "print([[-1.0,1.0000000074505806]] @ [[1.0],[0.9999999925494194]]);"
+        ),
+        "fn identity(x:Tensor<f64,[2,1]>)->Tensor<f64,[2,1]>{return x;}fn main(){print(identity([[2.5],[-4.0]]));}",
+        (ROOT / "examples/matmul.mn").read_text(),
+        (ROOT / "examples/matmul_mn.mn").read_text(),
+        (ROOT / "examples/phase13/nominal.mn").read_text(),
+        (ROOT / "examples/phase13/nominal.mn")
+        .read_text()
+        .replace("Choice::Two(r.value)", "Choice::One(r.value)"),
+    ]
+    # The nominal fixture's trap is in the root source, as are scalar traps.
+    rng = random.Random(16003)
+    for _ in range(8):
+        a, b, c = [rng.randrange(-10000, 10000) for _ in range(3)]
+        cases.append(
+            f"fn f(x:i64,y:i64)->i64{{return x*y+({c});}}"
+            + program(f"print(f({a},{b}));")
+        )
+    return cases
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("mn", type=Path)
@@ -98,37 +133,7 @@ def main():
             "-o",
             runtime,
         )
-        cases = [
-            program(
-                "print(true);print(false);print(-0.0);print(0.0/0.0);print(1.0/0.0);"
-            ),
-            program("print(99);print(9223372036854775807+1);"),
-            program("print(-(-9223372036854775807-1));"),
-            program("print((-9223372036854775807-1)/(-1));"),
-            program("print(3037000500*3037000500);"),
-            program("print((-9223372036854775807-1)-1);"),
-            program("print(-13/5);print(0-7);"),
-            "функц main(){хэвлэх(1); хувьсагч үр=0; хэвлэх(1/үр);}",
-            # Exact binary64 cancellation; contraction or reassociation can change the result.
-            program(
-                "print([[-1.0,1.0000000074505806]] @ [[1.0],[0.9999999925494194]]);"
-            ),
-            "fn identity(x:Tensor<f64,[2,1]>)->Tensor<f64,[2,1]>{return x;}fn main(){print(identity([[2.5],[-4.0]]));}",
-            (ROOT / "examples/matmul.mn").read_text(),
-            (ROOT / "examples/matmul_mn.mn").read_text(),
-            (ROOT / "examples/phase13/nominal.mn").read_text(),
-            (ROOT / "examples/phase13/nominal.mn")
-            .read_text()
-            .replace("Choice::Two(r.value)", "Choice::One(r.value)"),
-        ]
-        # The nominal fixture's trap is in the root source, as are scalar traps.
-        rng = random.Random(16003)
-        for _ in range(8):
-            a, b, c = [rng.randrange(-10000, 10000) for _ in range(3)]
-            cases.append(
-                f"fn f(x:i64,y:i64)->i64{{return x*y+({c});}}"
-                + program(f"print(f({a},{b}));")
-            )
+        cases = scalar_and_tensor_cases()
         for case in cases:
             source.write_text(case, encoding="utf-8")
             compare(binary, tools, runtime, source, env)

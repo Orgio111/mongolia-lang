@@ -1,5 +1,9 @@
 # Development update
 
+## 0.4.0-dev.2 · Phase 17
+
+Added CPU AOT build and profile selection on Linux x86-64 GNU, strict row-major matmul, source line tables, recoverable arithmetic traps and atomic executable creation. The bytecode format and default compiler commands retain their Phase 16 behavior.
+
 ## 0.4.0-dev.1 · Phase 16
 
 Added optional verified MIR-to-MLIR emission for bounded CPU scalar, match and static matrix programs. The command uses mlir-opt 19.1.7. The existing source execution and bytecode formats retain their behavior.

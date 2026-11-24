@@ -12,3 +12,5 @@ Phase 14 records derivative requests during type checking, expands each checked 
 The optional mn-train Cargo binary depends on mn-core. It binds finite numeric data into a bounded batch loss, type checks the resulting source, and invokes either the interpreter or MNVM. The model graph is Mongolia source in std/nn.mn. The host runner owns model state and I/O. Compiling each mini-batch incurs the cost reported in PERFORMANCE_COMPARISON.md.
 
 Phase 16 adds an optional textual lowering from verified MIR alongside the existing bytecode path. MLIR_INTEGRATION_ARCHITECTURE.md records the dependency boundary and DIALECT_AND_PASS_POLICY.md defines verification.
+
+Phase 17 adds a Linux x86-64 GNU ELF target to the optional compiler. LLVM_BACKEND_ARCHITECTURE.md describes verified MIR admission, SSA and debug lowering, object emission and linking. NATIVE_RUNTIME_INTERFACE.md defines the private trap and matrix kernel ABI.

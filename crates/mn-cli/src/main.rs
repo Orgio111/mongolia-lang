@@ -80,6 +80,13 @@ fn diagnostic(source: &str, error: &frontend::Error, lang: &str) -> String {
 }
 #[cfg(feature = "mlir")]
 mod mlir;
+#[cfg(all(
+    feature = "mlir",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod native;
 mod project;
 mod scaffold;
 
@@ -113,6 +120,13 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             args.drain(i..=i + 1);
         }
     }
+    #[cfg(all(
+        feature = "mlir",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    let native_profile = native::parse_build(&mut args)?;
     let mut optimize = true;
     if vm || args.first().is_some_and(|a| a == "compile" || a == "build") {
         if let Some(i) = args.iter().position(|a| a == "--no-opt") {
@@ -123,6 +137,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
+    #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    let usage = &*format!("{usage}\nmn build FILE_OR_DIRECTORY --target cpu [--profile debug|release] (Linux x86-64 ELF, .native)");
     let command = args
         .first()
         .map_or(Some("--help"), |arg| arg.to_str())
@@ -284,7 +300,21 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             let checked = engine::validate(&p).map_err(diag)?;
             #[cfg(feature = "mlir")]
             if command == "emit-mlir" {
-                return mlir::emit(checked.mir().map_err(diag)?, &sources, &entry, &lang);
+                let (module, _) =
+                    mlir::lower(checked.mir().map_err(diag)?, &sources, &entry, &lang, false)?;
+                return mlir::emit(&module);
+            }
+            #[cfg(all(
+                feature = "mlir",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            if let Some(profile) = native_profile {
+                let (module, sites) =
+                    mlir::lower(checked.mir().map_err(diag)?, &sources, &entry, &lang, true)?;
+                return native::build(&entry, &module, &sites, profile)
+                    .map_err(|e| (2, e.to_string()));
             }
             if matches!(command, "compile" | "build") || vm {
                 let image = checked

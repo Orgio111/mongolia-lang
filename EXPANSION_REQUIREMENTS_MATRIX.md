@@ -1,5 +1,7 @@
 # Phase 16 delta to the 50-area register
 
+Phase 17 updates areas 06, 07, 11, 17, 43 and 47. Verified MIR can target a linked Linux x86-64 ELF for the admitted CPU subset. The target has VM differential tests and host measurements. These expansion areas remain partial. See PHASE_17_REPORT.md for the specific scope.
+
 Area 07 now has a locally verified MIR-to-MLIR CPU subset. Areas 06 and 11 gain an independent execution comparison for the admitted MIR programs. Area 47 gains same-host frontend, emission and conversion measurements. These areas remain partial. The admitted operations, host and benchmark corpus are specified in PHASE_16_REPORT.md. The historical baseline tables below retain their original audit dates and scope.
 
 # Phase 13 delta to the 50-area register

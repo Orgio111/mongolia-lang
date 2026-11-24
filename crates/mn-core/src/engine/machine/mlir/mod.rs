@@ -69,7 +69,11 @@ struct Val {
     name: String,
     ty: Type,
 }
+pub type TrapSites = BTreeSet<(i64, usize, usize)>;
+
 struct Writer {
+    native: bool,
+    traps: TrapSites,
     text: String,
     next: usize,
     loc: String,
@@ -90,13 +94,35 @@ impl Writer {
     }
 }
 
+fn location((file, line, col): (String, usize, usize)) -> String {
+    let mut escaped = String::new();
+    for b in file.bytes() {
+        if (32..127).contains(&b) && b != b'"' && b != b'\\' {
+            escaped.push(char::from(b));
+        } else {
+            write!(escaped, "\\{b:02X}").expect("String writer");
+        }
+    }
+    format!("loc(\"{escaped}\":{line}:{col})")
+}
+
 impl Mir {
     /// Emit a module with MLIR file locations. The callback supplies file, one-based line and column.
     /// Callers that consume the text must run the pinned external verifier.
     pub fn mlir(
         &self,
-        mut locate: impl FnMut(Span) -> (String, usize, usize),
+        locate: impl FnMut(Span) -> (String, usize, usize),
     ) -> Result<String, Error> {
+        self.mlir_with_traps(locate, false)
+            .map(|(module, _)| module)
+    }
+
+    /// Return the compiler-generated trap sites alongside the module for AOT diagnostics.
+    pub fn mlir_with_traps(
+        &self,
+        mut locate: impl FnMut(Span) -> (String, usize, usize),
+        native: bool,
+    ) -> Result<(String, TrapSites), Error> {
         self.verify()?;
         let m = &self.0;
         let mut used = BTreeSet::new();
@@ -116,13 +142,25 @@ impl Mir {
             "  func.func private @mn_f(f64)\n",
             "  func.func private @mn_mark(i64)\n",
             "  func.func private @mn_fail(i64, i64, i64)\n",
-            "  func.func private @mn_commit()\n",
         );
         let mut w = Writer {
+            native,
             text: declarations.into(),
+            traps: TrapSites::new(),
             next: 0,
             loc: String::new(),
         };
+        let linkage = if native {
+            " attributes {llvm.linkage = #llvm.linkage<internal>}"
+        } else {
+            ""
+        };
+        if native {
+            w.text.push_str("  func.func private @mn_matmul_v1(!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i64, i64)\n");
+        }
+        if !native {
+            w.text.push_str("  func.func private @mn_commit()\n");
+        }
         for id in used {
             let f = &m.functions[id];
             let span = f.blocks[0][0].inst.span;
@@ -134,7 +172,7 @@ impl Mir {
                 .collect::<Result<Vec<_>, Error>>()?;
             writeln!(
                 w.text,
-                "  func.func private @f{id}({}) -> {} {{",
+                "  func.func private @f{id}({}) -> {}{linkage} {{",
                 args.join(", "),
                 layout(&f.result, span)?
             )
@@ -154,16 +192,7 @@ impl Mir {
                     .collect();
                 let mut stack = Vec::new();
                 for t in block {
-                    let (file, line, col) = locate(t.inst.span);
-                    let mut escaped = String::new();
-                    for b in file.bytes() {
-                        if (32..127).contains(&b) && b != b'"' && b != b'\\' {
-                            escaped.push(char::from(b));
-                        } else {
-                            write!(escaped, "\\{b:02X}").expect("String writer");
-                        }
-                    }
-                    w.loc = format!("loc(\"{escaped}\":{line}:{col})");
+                    w.loc = location(locate(t.inst.span));
                     let inputs = stack.split_off(t.inputs.start);
                     let result = w.operation(m, t, &inputs, &mut locals)?;
                     if let Some((_, ty)) = &t.output {
@@ -177,9 +206,18 @@ impl Mir {
                     }
                 }
             }
-            w.text.push_str("  }\n");
+            if native {
+                writeln!(w.text, "  }} {}", location(locate(span))).expect("String writer");
+            } else {
+                w.text.push_str("  }\n");
+            }
         }
-        writeln!(w.text,"  func.func @mn_entry() {{\n    %unit = func.call @f{}() : () -> i1\n    func.call @mn_commit() : () -> ()\n    return\n  }}\n}}",m.entry).expect("String writer");
-        Ok(w.text)
+        let commit = if native {
+            ""
+        } else {
+            "    func.call @mn_commit() : () -> ()\n"
+        };
+        writeln!(w.text,"  func.func @mn_entry() {{\n    %unit = func.call @f{}() : () -> i1\n{commit}    return\n  }}\n}}",m.entry).expect("String writer");
+        Ok((w.text, w.traps))
     }
 }

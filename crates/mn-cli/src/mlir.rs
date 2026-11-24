@@ -10,39 +10,43 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub(super) fn emit(
+pub(super) fn lower(
     mir: Mir,
     sources: &Sources,
     entry: &Path,
     lang: &str,
-) -> Result<(), (u8, String)> {
-    let module = mir
-        .mlir(|span| {
-            let location = frontend::Error {
-                span,
-                code: "E_MLIR",
-                detail: String::new(),
-            };
-            if let Some((module, src, e)) = sources.locate(&location) {
-                let path = if module.is_empty() {
-                    entry
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                } else {
-                    module.replace("::", "/") + ".mn"
+    native: bool,
+) -> Result<(String, String), (u8, String)> {
+    let (module, traps) = mir
+        .mlir_with_traps(
+            |span| {
+                let location = frontend::Error {
+                    span,
+                    code: "E_MLIR",
+                    detail: String::new(),
                 };
-                if let Some(prefix) = src.get(..e.span.start) {
-                    return (
-                        path,
-                        1 + prefix.bytes().filter(|&b| b == b'\n').count(),
-                        1 + prefix.rsplit('\n').next().unwrap_or("").chars().count(),
-                    );
+                if let Some((module, src, e)) = sources.locate(&location) {
+                    let path = if module.is_empty() {
+                        entry
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned()
+                    } else {
+                        module.replace("::", "/") + ".mn"
+                    };
+                    if let Some(prefix) = src.get(..e.span.start) {
+                        return (
+                            path,
+                            1 + prefix.bytes().filter(|&b| b == b'\n').count(),
+                            1 + prefix.rsplit('\n').next().unwrap_or("").chars().count(),
+                        );
+                    }
                 }
-            }
-            ("<generated>".into(), 1, 1)
-        })
+                ("<generated>".into(), 1, 1)
+            },
+            native,
+        )
         .map_err(|e| {
             let message = if let Some((module, src, local)) = sources.locate(&e) {
                 format!(
@@ -59,6 +63,37 @@ pub(super) fn emit(
             };
             (1, message)
         })?;
+    let mut sites = String::from("fn trap_message(trap: [i64;3]) -> &'static str { match trap {\n");
+    for (tag, start, end) in traps {
+        use std::fmt::Write;
+        let (code, detail) = if tag == 1 {
+            ("E_DIV_ZERO", "integer division by zero")
+        } else if tag == 3 {
+            ("E_OVERFLOW", "integer negation overflow")
+        } else {
+            ("E_OVERFLOW", "integer arithmetic overflow")
+        };
+        let error = frontend::Error {
+            code,
+            detail: detail.into(),
+            span: frontend::Span { start, end },
+        };
+        let (module, src, local) = sources
+            .locate(&error)
+            .ok_or_else(|| (1, "native trap location missing".to_owned()))?;
+        let message = super::diagnostic(src, &local, lang);
+        let message = if module.is_empty() {
+            message
+        } else {
+            format!("{}.mn: {message}", module.replace("::", "/"))
+        };
+        writeln!(sites, "[{tag}, {start}, {end}] => {message:?},").expect("String writer");
+    }
+    sites.push_str("_ => \"unknown native trap\" } }\n");
+    Ok((module, sites))
+}
+
+pub(super) fn emit(module: &str) -> Result<(), (u8, String)> {
     let tool = env::var_os("MN_MLIR_OPT").unwrap_or_else(|| "mlir-opt-19".into());
     let unavailable =
         |e: std::io::Error| (2, format!("mlir-opt 19.1.7 required (MN_MLIR_OPT): {e}"));

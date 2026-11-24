@@ -19,3 +19,5 @@ Check the ZIP checksum against the separately delivered SHA256SUMS. Extract into
 The verification evidence covers the Linux x86-64 host. See COMPATIBILITY_REPORT.md for compile-only targets and hosted CI status. The stable Phase 10 distribution remains separately versioned.
 
 For source builds of the Phase 15 trainer, run `cargo install --locked --path crates/mn-train` in the extracted source repository. Use `mn-train --help` to check the installation.
+
+For the Phase 17 development compiler and creation of standalone Linux x86-64 GNU applications, follow LINKER_INTEGRATION.md. The optional CPU build requires the pinned external development toolchain.

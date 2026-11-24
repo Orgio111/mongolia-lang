@@ -1,4 +1,6 @@
-# Known limits · 0.4.0-dev.1
+# Known limits · 0.4.0-dev.2
+
+The Phase 17 native CPU target admits the Phase 16 acyclic subset only. It requires the pinned LLVM tools, Rust and a C linker to build. Execution currently has local Linux x86-64 GNU evidence. Standalone apps embed diagnostic excerpts in the selected language. General loops, strings, collection builtins, training, cross-compilation, static libc, shared-library output and GPU kernels are outside this target.
 
 - **Generics and traits.** One scalar type parameter ranges over i64, f64, bool and string. Bounds identify a locally owned unary trait. Eager specialization checks and emits admitted variants, including unused ones. Multiple independent parameters, nested generic storage, generic tensor dtypes, source-level shape/const generics, blanket implementations, defaults, associated types and trait objects remain future work.
 - **Composite data.** A record has one scalar payload. A binary enum has two variants with the same scalar payload type. Match arms invoke unary named handlers. General multi-field structs, arbitrary algebraic layouts, tuples, receiver-method syntax, recursive types and general match expressions remain open.
