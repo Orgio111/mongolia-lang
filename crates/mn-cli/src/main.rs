@@ -138,7 +138,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    let usage = &*format!("{usage}\nmn build FILE_OR_DIRECTORY --target cpu [--profile debug|release] (Linux x86-64 ELF, .native)");
+    let usage = &*format!("{usage}\nmn build FILE_OR_DIRECTORY --target cpu [--profile debug|release | --opt-level 0|1|2|3] [--fast-math contract-matmul] (Linux x86-64 ELF, .native)");
     let command = args
         .first()
         .map_or(Some("--help"), |arg| arg.to_str())

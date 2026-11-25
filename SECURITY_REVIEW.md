@@ -1,3 +1,11 @@
+# Phase 18 native optimization boundary
+
+Build configuration parses four fixed numeric levels and one named contraction policy. Compiler flags are built from closed choices. A source file cannot supply arbitrary passes, target strings, instrumented profile paths or linker switches. The production driver creates and publishes artifacts using the Phase 17 private staging and exclusive link protocol. Fresh per-build objects avoid stale profile or cache reuse. The experiment scripts require a trusted host toolchain.
+
+The SIMD specialization uses the existing bounds of sixteen cells per input/output, checks both relevant dimensions, and reuses a four-double stack array per row. All indices are small under the verifier's admission rules. Baseline x86-64 code checks AVX2 availability before entering the ISA-qualified function. Inputs can alias one another. Output must be a distinct writable buffer as established by lowering. The bridge remains private to generated code. New unsafe Rust blocks and external Cargo dependencies: zero.
+
+The strict numerical oracle covers every admitted positive shape, non-finite data, signed zero, subnormals, two identical input pointers and untouched output tails. ASan/UBSan run separately at all four levels with normal and forced-baseline selection. The native regression suite compares error output and exit status on integer overflow, division and module diagnostics, and verifies a fused-only rounding witness. Five bounded fuzz campaigns exercise the existing frontend/VM boundary. A coverage campaign is finite and local CPU evidence does not qualify an untested architecture. LeakSanitizer thread inspection remains outside this environment's verification.
+
 # Phase 17 native build and runtime
 
 The AOT driver accepts checked Mongolia input. Object files, arbitrary LLVM text and user linker flags have no language entry point. Source-level identifiers map to internal function IDs. MLIR filenames use byte escaping, and diagnostic excerpts become escaped Rust literals. The tools and OS, source/output directory and compiler installation are trusted. The subprocess driver uses discrete arguments and fixes the rustup toolchain used for the generated launcher. Tool versions check compatibility. The manifest records hashes for comparison and does not authenticate tools on a user's host.

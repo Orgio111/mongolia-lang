@@ -1,5 +1,9 @@
 # Development update
 
+## 0.4.0-dev.3 · Phase 18
+
+Native O0–O3 builds use LLVM optimization pipelines and verified strict matmul. The four-column kernel selects AVX2 on capable CPUs. Explicit contract-matmul enables fused accumulation for that artifact. Added numerical, dispatch, PGO, link and performance tests. No source grammar or bytecode format change.
+
 ## 0.4.0-dev.2 · Phase 17
 
 Added CPU AOT build and profile selection on Linux x86-64 GNU, strict row-major matmul, source line tables, recoverable arithmetic traps and atomic executable creation. The bytecode format and default compiler commands retain their Phase 16 behavior.

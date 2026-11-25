@@ -1,4 +1,6 @@
-# Known limits · 0.4.0-dev.2
+# Known limits · 0.4.0-dev.3
+
+Phase 18 performance evidence is local to one virtualized Linux AMD x86-64 host. AVX2 fallback has forced-path coverage. Non-AVX2 hardware, ARM, controlled thermal conditions, hardware counters and hosted CI remain outstanding. PGO, LTO and object reuse are isolated experiments. The opt-in fused numerical mode is specific to native matmul.
 
 The Phase 17 native CPU target admits the Phase 16 acyclic subset only. It requires the pinned LLVM tools, Rust and a C linker to build. Execution currently has local Linux x86-64 GNU evidence. Standalone apps embed diagnostic excerpts in the selected language. General loops, strings, collection builtins, training, cross-compilation, static libc, shared-library output and GPU kernels are outside this target.
 

@@ -1,3 +1,7 @@
+# Phase 18 delta
+
+Areas 07, 08, 11, 17, 29 and 47 gain evidence for local Linux x86-64 LLVM optimization pipelines, strict baseline/AVX2 fixed-matrix kernels and numerical/performance comparisons. PGO and LTO have bridge-level experimental coverage. Broader adaptive optimization, CPU portability, general BLAS dispatch and hardware autotuning remain open. See CPU_OPTIMIZATION_SPECIFICATION.md and PERFORMANCE_COMPARISON.md.
+
 # Phase 16 delta to the 50-area register
 
 Phase 17 updates areas 06, 07, 11, 17, 43 and 47. Verified MIR can target a linked Linux x86-64 ELF for the admitted CPU subset. The target has VM differential tests and host measurements. These expansion areas remain partial. See PHASE_17_REPORT.md for the specific scope.

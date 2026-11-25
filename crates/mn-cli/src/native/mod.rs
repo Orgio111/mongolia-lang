@@ -14,20 +14,28 @@ const LAYOUT: &str =
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Profile {
-    Debug,
-    Release,
+    O0,
+    O1,
+    O2,
+    O3,
 }
 
-pub(super) fn parse_build(args: &mut Vec<OsString>) -> Result<Option<Profile>, (u8, String)> {
+pub(super) struct BuildOptions {
+    level: Profile,
+    fuse_matmul: bool,
+}
+
+pub(super) fn parse_build(args: &mut Vec<OsString>) -> Result<Option<BuildOptions>, (u8, String)> {
     if args.first().is_none_or(|a| a != "build") || !args.iter().any(|a| a == "--target") {
         return Ok(None);
     }
     let invalid = || {
         (
             2,
-            "Unsupported native target or invalid arguments. Expected mn build FILE_OR_DIRECTORY --target cpu [--profile debug|release]".to_owned(),
+            "Unsupported native target or invalid arguments. Expected mn build FILE_OR_DIRECTORY --target cpu [--profile debug|release | --opt-level 0|1|2|3] [--fast-math contract-matmul]".to_owned(),
         )
     };
+    let mut fuse_matmul = false;
     let mut target = false;
     let mut profile = None;
     let mut entry = None;
@@ -37,10 +45,25 @@ pub(super) fn parse_build(args: &mut Vec<OsString>) -> Result<Option<Profile>, (
             Some("--target") if !target && it.next().is_some_and(|x| x == "cpu") => target = true,
             Some("--profile") if profile.is_none() => {
                 profile = Some(match it.next().and_then(|x| x.to_str()) {
-                    Some("debug") => Profile::Debug,
-                    Some("release") => Profile::Release,
+                    Some("debug") => Profile::O0,
+                    Some("release") => Profile::O2,
                     _ => return Err(invalid()),
                 })
+            }
+            Some("--opt-level") if profile.is_none() => {
+                profile = Some(match it.next().and_then(|x| x.to_str()) {
+                    Some("0") => Profile::O0,
+                    Some("1") => Profile::O1,
+                    Some("2") => Profile::O2,
+                    Some("3") => Profile::O3,
+                    _ => return Err(invalid()),
+                });
+            }
+            Some("--fast-math") if !fuse_matmul => {
+                if it.next().is_none_or(|value| value != "contract-matmul") {
+                    return Err(invalid());
+                }
+                fuse_matmul = true;
             }
             _ if entry.is_none() && !arg.as_encoded_bytes().starts_with(b"-") => {
                 entry = Some(arg.clone())
@@ -51,7 +74,10 @@ pub(super) fn parse_build(args: &mut Vec<OsString>) -> Result<Option<Profile>, (
     let file = entry.ok_or_else(invalid)?;
     args.truncate(1);
     args.push(file);
-    Ok(Some(profile.unwrap_or(Profile::Release)))
+    Ok(Some(BuildOptions {
+        level: profile.unwrap_or(Profile::O2),
+        fuse_matmul,
+    }))
 }
 
 struct Stage(PathBuf);
@@ -113,7 +139,12 @@ fn tool(name: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-pub(super) fn build(entry: &Path, module: &str, sites: &str, profile: Profile) -> io::Result<()> {
+pub(super) fn build(
+    entry: &Path,
+    module: &str,
+    sites: &str,
+    options: BuildOptions,
+) -> io::Result<()> {
     let output = entry.with_extension("native");
     if output.try_exists()? {
         return Err(io::Error::other(format!(
@@ -151,21 +182,17 @@ pub(super) fn build(entry: &Path, module: &str, sites: &str, profile: Profile) -
         "module.ll",
     ]))?;
     let triple = format!("--mtriple={TARGET}");
-    run(cmd(tool("opt")?).args([
-        "-passes=verify",
-        &triple,
-        LAYOUT,
-        "module.ll",
-        "-o",
-        "verified.bc",
-    ]))?;
-    let level = if profile == Profile::Debug {
-        "-O0"
-    } else {
-        "-O2"
+    let digit = match options.level {
+        Profile::O0 => "0",
+        Profile::O1 => "1",
+        Profile::O2 => "2",
+        Profile::O3 => "3",
     };
+    let level = format!("-O{digit}");
+    let passes = format!("-passes=verify,default<O{digit}>,verify");
+    run(cmd(tool("opt")?).args([&passes, &triple, LAYOUT, "module.ll", "-o", "verified.bc"]))?;
     run(cmd(tool("llc")?).args([
-        level,
+        &level,
         &triple,
         "-mcpu=x86-64",
         "--fp-contract=off",
@@ -179,11 +206,15 @@ pub(super) fn build(entry: &Path, module: &str, sites: &str, profile: Profile) -
     fs::write(dir.join("runtime.rs"), include_bytes!("runtime.rs"))?;
     fs::write(dir.join("sites.rs"), sites)?;
     let cc = env::var_os("MN_NATIVE_CC").unwrap_or_else(|| "cc".into());
-    run(cmd(cc.clone().into()).args([
+    let mut compile_bridge = cmd(cc.clone().into());
+    if options.fuse_matmul {
+        compile_bridge.arg("-DMN_FUSED_MATMUL");
+    }
+    run(compile_bridge.args([
         "-std=c11",
         "-fno-fast-math",
         "-ffp-contract=off",
-        "-O2",
+        &level,
         "-fPIC",
         "-fvisibility=hidden",
         "-c",
@@ -209,16 +240,17 @@ pub(super) fn build(entry: &Path, module: &str, sites: &str, profile: Profile) -
         "-Clink-arg=-Wl,-z,relro,-z,now,-z,noexecstack",
         "-Clink-arg=bridge.o",
         "-Clink-arg=module.o",
+        // The CPU feature builtin in the C bridge needs the GNU runtime table.
+        "-Clink-arg=-lgcc",
     ]);
     // Keep the trusted linker path as one OS argument, including non-UTF-8 paths.
+    if options.fuse_matmul {
+        link.arg("-Clink-arg=-lm");
+    }
     let mut linker = OsString::from("linker=");
     linker.push(cc);
     link.arg("-C").arg(linker);
-    link.arg(if profile == Profile::Release {
-        "-Copt-level=2"
-    } else {
-        "-Copt-level=0"
-    });
+    link.arg(format!("-Copt-level={digit}"));
     link.arg(format!(
         "--remap-path-prefix={}=/mn",
         dir.canonicalize()?.display()
@@ -244,7 +276,13 @@ mod tests {
         ]
         .map(OsString::from)
         .to_vec();
-        assert!(matches!(parse_build(&mut args), Ok(Some(Profile::Debug))));
+        assert!(matches!(
+            parse_build(&mut args),
+            Ok(Some(BuildOptions {
+                level: Profile::O0,
+                fuse_matmul: false
+            }))
+        ));
         assert_eq!(args, ["build", "my project"].map(OsString::from));
     }
 
@@ -254,6 +292,12 @@ mod tests {
             "--target cpu --no-opt",
             "--target cpu --target cpu",
             "--target cuda",
+            "--target cpu --fast-math",
+            "--target cpu --fast-math all",
+            "--target cpu --fast-math contract-matmul --fast-math contract-matmul",
+            "--target cpu --opt-level 4",
+            "--target cpu --opt-level 1 --profile debug",
+            "--target cpu --opt-level 2 --opt-level 3",
             "--target cpu --profile",
             "--target cpu --profile release --profile debug",
         ] {

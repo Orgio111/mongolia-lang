@@ -1,4 +1,4 @@
-# Mongolia (.mn), 0.4.0-dev.2 development compiler
+# Mongolia (.mn), 0.4.0-dev.3 development compiler
 
 Compiler: mn. Native AI. Native Performance. This tagline is a mission, not a benchmark.
 Read SPEC.md, grammar.ebnf, ARCHITECTURE.md, STATUS.md and BUILD_REPORT.md before generating code.
@@ -36,3 +36,5 @@ Phase 15 std::nn functions and mn-train train/resume/eval/inspect are documented
 Phase 16 development feature: build mn-cli with --features mlir for mn emit-mlir FILE. It requires a version-checked mlir-opt 19.1.7 to emit verified IR. For source and backend limits see MIR_TO_MLIR_LOWERING.md. Normal mn build emits MNBC.
 
 Phase 17: mn build FILE --target cpu emits a standalone .native ELF on the tested Linux x86-64 GNU host with the mlir Cargo feature. See LINKER_INTEGRATION.md for prerequisites and KNOWN_LIMITATIONS.md for admission limits. The default build artifact is still .mnbc.
+
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.

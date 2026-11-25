@@ -2,7 +2,7 @@
 
 On Linux x86-64 GNU hosts, the optional CPU backend compiles a bounded scalar and matrix subset to standalone ELF executables. Install the feature-enabled compiler and toolchain using [the native build guide](LINKER_INTEGRATION.md).
 
-Mongolia 0.4.0-dev.2 is a bilingual, statically checked language for CPU scalar and rank-2 tensor programs. It includes a reference interpreter and a bytecode VM. The compiler supports first-order grad, JVP and VJP for pure scalar and matrix functions. See [the AD API](AD_API_REFERENCE.md) and [Phase 14 results](PHASE_14_REPORT.md). It also supports local modules, bounded scalar generics, static traits, nominal data types and a small host standard library.
+Mongolia 0.4.0-dev.3 is a bilingual, statically checked language for CPU scalar and rank-2 tensor programs. It includes a reference interpreter and a bytecode VM. The compiler supports first-order grad, JVP and VJP for pure scalar and matrix functions. See [the AD API](AD_API_REFERENCE.md) and [Phase 14 results](PHASE_14_REPORT.md). It also supports local modules, bounded scalar generics, static traits, nominal data types and a small host standard library.
 
 ## Build and run
 
@@ -39,3 +39,5 @@ The program prints `[[19.0, 22.0], [43.0, 50.0]]`. English and Mongolian keyword
 The workspace contains mn-core, mn-cli and the optional CPU trainer mn-train. Build from source with `cargo build --release --workspace --locked`. For the training example, optimizer choices and checkpoint replay, see [CPU training](REPRODUCIBLE_TRAINING_EXAMPLE.md) and [release readiness](V0.3_RELEASE_READINESS.md). The std directory ships Mongolia sources embedded in the compiler. The v3.0 roadmap covers AD, native lowering, devices and further library development. The current release target remains in development. Project license is Apache-2.0 OR MIT.
 
 The optional `mlir` Cargo feature enables `mn emit-mlir FILE` for a bounded CPU subset. See [toolchain setup](MLIR_TOOLCHAIN_MATRIX.md) and [supported MIR operations](MIR_TO_MLIR_LOWERING.md).
+
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.

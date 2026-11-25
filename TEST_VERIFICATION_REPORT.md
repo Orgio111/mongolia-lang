@@ -1,3 +1,9 @@
+# Phase 18 verification
+
+The verification bundle contains commands.json, the full phase-end SHA, environment, exit status and log for each exact-commit check. Run the locked workspace debug/release builds and tests, cargo fmt --all -- --check, and both default/all-feature Clippy with warnings denied. The development run counted 126 default tests in each build profile and 130 all-feature tests; the explicit real-tool CFG test runs separately. The regression suite preserves examples, Phase 11–15 behavior, MLIR verification, standalone installation and independent-build equality.
+
+The Phase 18 suite runs 27 programs at four strict native optimization levels and compares stdout, stderr and exit status with MNVM. It separately tests the fused rounding witness at all four levels and the Phase 17 publication, cleanup and ELF invariants. The ABI test covers 3,322 shape/input combinations per build across O0–O3, normal dispatch and forced baseline, under AddressSanitizer and UndefinedBehaviorSanitizer. Registry checksum/license checks, production and fuzz-lock RustSec audits, and five 50,000-run seeded fuzz campaigns form the other local checks. Hosted CI and additional hardware remain external gates. See BENCHMARK_SUITE.md and verification/phase18 for the independent performance gate.
+
 # Phase 17 local verification
 
 The compared baseline is Phase 16 commit 87863d4e12b87282a639360b7e984b95994d70ac. The clean end-commit verification archive includes commands.json with checkout SHA, command lines, exit codes and individual logs. The primary build host, Rust compiler, system linker and LLVM tools are recorded in verification/phase17/toolchain.txt.

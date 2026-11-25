@@ -76,7 +76,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo build --locked --release -p mn-cli --features mlir
       - run: python3 scripts/phase16_mlir.py target/release/mn /usr/lib/llvm-19/bin
-      - run: python3 scripts/phase17_native.py target/release/mn /usr/lib/llvm-19/bin
+      - run: python3 scripts/phase17_native.py target/release/mn /usr/lib/llvm-19/bin --all-levels
+      - run: python3 scripts/phase18_kernel_check.py
       - name: Compare explicit MIR branch paths
         env:
           MN_MLIR_TOOLS: /usr/lib/llvm-19/bin

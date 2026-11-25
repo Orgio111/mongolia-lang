@@ -1,6 +1,6 @@
-# CLI · 0.4.0-dev.2
+# CLI · 0.4.0-dev.3
 
-Feature build on Linux x86-64 GNU: `mn build FILE_OR_DIRECTORY --target cpu [--profile debug|release] [--lang en|mn]` creates a new sibling file with extension .native and produces no stdout on success. The default profile is release. A source legality error exits 1 and a tool, linking or publication failure exits 2. See LINKER_INTEGRATION.md.
+Feature build on Linux x86-64 GNU: `mn build FILE_OR_DIRECTORY --target cpu [--profile debug|release | --opt-level 0|1|2|3] [--fast-math contract-matmul] [--lang en|mn]` creates a new sibling file with extension .native and produces no stdout on success. The default profile is release (O2); debug maps to O0. An explicit level replaces the profile selector. The optional contraction flag applies only to matrix accumulation. See CPU_OPTIMIZATION_SPECIFICATION.md. A source legality error exits 1 and a tool, linking or publication failure exits 2. See LINKER_INTEGRATION.md.
 
 | Command | Behavior |
 |---|---|

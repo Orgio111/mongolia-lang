@@ -1,4 +1,4 @@
-# Source language · 0.4.0-dev.2
+# Source language · 0.4.0-dev.3
 
 SPEC.md and LANGUAGE_SPECIFICATION_UPDATE.md retain scalar, tensor and conversion semantics. The following productions extend the Phase 12 grammar. Quoted words also accept their documented Mongolian spellings. Types and library module contracts are in GENERICS_SPECIFICATION.md, TRAIT_SYSTEM_SPECIFICATION.md, MODULE_SYSTEM_SPECIFICATION.md and COLLECTIONS_SPECIFICATION.md.
 
@@ -36,3 +36,5 @@ Phase 14 admits named, statically resolved derivative calls. AD_API_REFERENCE.md
 Phase 15 adds the embedded std::nn module. Its source uses existing language operations and derivative syntax. The training file formats are external to the language.
 
 Phase 16 changes the available compiler output. The executable source grammar, numerical semantics and MNBC versions follow the Phase 15 specification. The optional MLIR legality rules apply at backend selection only.
+
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.

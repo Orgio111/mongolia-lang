@@ -14,7 +14,7 @@ def run(*args, env=None):
     return p.returncode, p.stdout, p.stderr
 
 
-def verify(mn, tools, tmp):
+def verify(mn, tools, tmp, all_levels=False):
     env = dict(os.environ, MN_MLIR_TOOLS=str(tools))
     src = tmp / "case.mn"
     exe = src.with_suffix(".native")
@@ -22,11 +22,11 @@ def verify(mn, tools, tmp):
     def build(*args, environment=env):
         return run(mn, "build", src, "--target", "cpu", *args, env=environment)
 
-    def compare(text, profile, lang):
+    def compare(text, option, setting, lang):
         src.write_text(text, encoding="utf-8")
         expected = run(mn, "run", src, "--backend", "vm", "--lang", lang)
         assert expected[0] in (0, 1), expected
-        result = build("--profile", profile, "--lang", lang)
+        result = build(option, setting, "--lang", lang)
         assert result == (0, b"", b""), result
         actual = run(exe)
         assert actual == expected, (text, actual, expected)
@@ -40,10 +40,23 @@ def verify(mn, tools, tmp):
     ])
     (tmp / "calc.mn").write_text("pub fn хуваах(x:i64)->i64{\nreturn 3/x;\n}", encoding="utf-8")
     cases.append("импорт calc; функц main(){хэвлэх(calc::хуваах(0));}")
-    for profile in ("debug", "release"):
+    profiles = [("--profile", value) for value in ("debug", "release")]
+    if all_levels:
+        profiles = [("--opt-level", str(n)) for n in range(4)]
+        matrix = "[[1.0,2.0,3.0,4.0],[5.0,-6.0,7.0,8.0],[9.0,10.0,-11.0,12.0],[13.0,14.0,15.0,16.0]]"
+        cases.append(program(f"let a={matrix};print(a@a);"))
+    for option, setting in profiles:
         for text in cases:
-            compare(text, profile, "mn" if "функц" in text else "en")
+            compare(text, option, setting, "mn" if "функц" in text else "en")
 
+    if all_levels:
+        # Separate multiplication and addition round the last product to 1.0.
+        # A fused step preserves the exact residual -2^-54.
+        src.write_text(program("print([[-1.0,1.0000000074505806]] @ [[1.0],[0.9999999925494194]]);"))
+        for level in range(4):
+            assert build("--opt-level", str(level), "--fast-math", "contract-matmul") == (0, b"", b"")
+            assert run(exe) == (0, b"[[-5.551115123125783e-17]]\n", b"")
+            exe.unlink()
     for text, code in [(program("print([[1.0,2.0]] @ [[1.0]]);"), b"E_SHAPE"),
                        (program("print(i64(2.5));"), b"E_MLIR")]:
         src.write_text(text)
@@ -104,7 +117,7 @@ def verify(mn, tools, tmp):
     shutil.copy2(exe, installed)
     src.unlink()
     assert run(installed, env={"PATH": ""}) == (0, b"[[19.0, 22.0], [43.0, 50.0]]\n", b"")
-    print(f"{len(cases)} cases x 2 profiles matched MNVM status, stdout and stderr; "
+    print(f"{len(cases)} cases x {len(profiles)} profiles matched MNVM status, stdout and stderr; "
           "DWARF, dependency, symbol, installation, failure, cleanup and independent ELF checks passed.")
 
 
@@ -112,6 +125,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("mn", type=Path)
     ap.add_argument("tools", type=Path)
+    ap.add_argument("--all-levels", action="store_true")
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        verify(args.mn.resolve(), args.tools.resolve(), Path(temp))
+        verify(args.mn.resolve(), args.tools.resolve(), Path(temp), args.all_levels)

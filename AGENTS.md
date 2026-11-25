@@ -1,4 +1,4 @@
-For 0.4.0-dev.2 use AUTODIFF_SPECIFICATION.md, AD_API_REFERENCE.md, LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
+For 0.4.0-dev.3 use AUTODIFF_SPECIFICATION.md, AD_API_REFERENCE.md, LANGUAGE_SPECIFICATION.md, COMPILER_ARCHITECTURE.md and STANDARD_LIBRARY_SPECIFICATION.md as the implementation contract. Earlier phase reports are historical. Preserve MNBC 1 reader compatibility, verify MNBC 2 instructions at decode, and exercise both interpreters when changing a primitive.
 
 # Contributor and AI assistant instructions
 
@@ -17,3 +17,5 @@ lockfiles and implementation docs current. Split crates only for working compone
 For Phase 16 emitter changes run the feature tests and the real upstream differential suite in MLIR_TOOLCHAIN_MATRIX.md. Keep the default workspace build independent of MLIR.
 
 For AOT changes use NATIVE_ABI_SPECIFICATION.md and run scripts/phase17_native.py against an installed LLVM 19.1.7 toolset and a feature-enabled release CLI. Keep the C trap boundary within generated C-compatible frames.
+
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.

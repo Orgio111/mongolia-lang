@@ -1,3 +1,54 @@
+# Phase 18 · CPU performance comparison
+
+Phase 17 and Phase 18 ran on the same AMD EPYC 9V74 virtual host, pinned to logical CPU 0. Strict 4×4 row-major f64 multiplication met the local improvement criterion in both runs. Each timing includes a changing input and a consumed output. Full-program launch, compilation and memory traversal use separate measurements.
+
+| Shape | Phase 17 ns A / B | Phase 18 ns A / B | 95% paired speed ratio A / B | OpenBLAS ns A / B |
+| --- | ---: | ---: | --- | ---: |
+| 1×1 | 4.48 / 4.02 | 4.39 / 4.35 | 0.98–1.06 / 0.92–0.97 | 47.02 / 47.07 |
+| 2×2 | 8.55 / 8.65 | 8.53 / 8.65 | 0.95–1.01 / 0.94–1.03 | 50.13 / 51.34 |
+| 3×3 | 19.10 / 20.68 | 20.75 / 22.47 | 0.90–1.04 / 0.80–0.98 | 67.02 / 71.51 |
+| 4×4 | 42.30 / 42.89 | 11.74 / 11.88 | 3.46–3.77 / 3.11–3.74 | 66.85 / 68.49 |
+
+Small shapes do not inherit the 4×4 improvement. The 3×3 median regressed in both blocks, and 1×1 regressed in block B. All remained below the 10% small-kernel median investigation threshold in these two runs. The exact linked library hash, ISA trials, paired samples, seed and consumed checksums are in verification/phase18/kernel-{a,b}.json. BLAS comparisons here cover only tiny resident matrices.
+
+Streaming run 18001 traversed 192 MiB in 54.05 ms on Phase 17 and 37.64 ms on Phase 18 (median of nine processes).
+Streaming run 18002 traversed 192 MiB in 50.61 ms on Phase 17 and 36.43 ms on Phase 18 (median of nine processes).
+
+| Program / backend | Build ms 17 → 18 | Execution ms 17 → 18 | Build peak KiB 17 → 18 | Execution peak KiB 17 → 18 | Artifact bytes 17 → 18 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| startup / native | 327.701 → 390.293 | 0.886 → 1.024 | 130756 → 131480 | 13568 → 13568 | 4490392 → 4496736 |
+| scalar / native | 349.449 → 368.782 | 1.018 → 1.128 | 131604 → 131480 | 13568 → 13568 | 4511784 → 4518104 |
+| branches / native | 314.323 → 398.681 | 0.800 → 0.835 | 130944 → 130952 | 13568 → 13568 | 4497568 → 4502872 |
+| matmul / native | 307.745 → 319.504 | 0.788 → 0.827 | 131672 → 131492 | 13568 → 13568 | 4521312 → 4527632 |
+| utf8 / vm | 0.917 → 0.971 | 0.835 → 0.828 | 13568 → 13568 | 13696 → 13696 | 3710 → 3710 |
+| collections / vm | 0.877 → 0.892 | 0.843 → 0.836 | 13696 → 13696 | 13696 → 13696 | 144 → 144 |
+| memory / vm | 1.004 → 1.036 | 1.036 → 1.010 | 13696 → 13696 | 13696 → 13696 | 2905 → 2905 |
+
+Program thresholds flagged: startup execute time +15.6%, branches compile time +26.8%. All timing samples are startup-inclusive. Small program-level deltas are sensitive to host scheduling. The kernel measurement does not translate into an equivalent overall application speedup. RSS is the wait4 child high-water mark, with limited resolution at startup.
+
+Independent program-suite repeat, with the same workload order seed and a new set of processes:
+
+programs.json: startup execute +15.6% (paired time ratio CI 1.02–1.20), branches compile +26.8% (paired time ratio CI 1.15–1.38).
+
+programs-repeat.json: startup execute +4.4% (paired time ratio CI 1.02–1.14), branches compile +7.6% (paired time ratio CI 0.96–1.08).
+
+Treat threshold crossings as open release investigations. The instrumented stage trial identifies tool startup, bridge compilation and Rust compile/link as candidates for follow-up; it cannot attribute these deltas conclusively.
+
+Build-stage trial, fresh bridge: median 795.9 ms instrumented total, 56.58 ms bridge step and 176.4 ms Rust compile/link. Timing wrappers add overhead. The Rust subprocess time includes linking.
+Build-stage trial, warm private reuse: median 680.5 ms instrumented total, 0.36 ms bridge step and 162.3 ms Rust compile/link. Timing wrappers add overhead. The Rust subprocess time includes linking.
+
+| Matmul bridge experiment | ELF bytes | Single build ms | Median full program launch ms |
+| --- | ---: | ---: | ---: |
+| baseline | 4527632 | 405.0 | 1.033 |
+| generate | 4545360 | 359.4 | 0.870 |
+| use | 4527656 | 357.5 | 0.846 |
+| lto | 4482848 | 431.2 | 0.840 |
+| thin | 4528976 | 379.6 | 0.892 |
+
+The PGO profile was consumed, missing profiles were rejected, and the use/LTO/ThinLTO variants matched MNVM on held-out input. The measurements are exploratory; instrumented launch cost, small sample sizes, linker choice and workload specificity preclude making any variant the default. The profile and link trials apply to the native bridge only.
+
+See BENCHMARK_SUITE.md for rerun commands, PERFORMANCE_REGRESSION_POLICY.md for limits, and verification/phase18 for raw data. The time measurements do not establish cross-host performance.
+
 # Phase 17 · native CPU versus MNVM
 
 Linux x86-64, INTEL(R) XEON(R) PLATINUM 8573C, logical CPU 0. Each observation starts a process. Ten warmups precede 30 measured trials per operation. The executable profile is release. Compiler and Phase 16 reference binary SHA-256 values, fixture hashes, raw durations, high-water RSS and bootstrap median confidence intervals are in verification/phase17/benchmark.json. The preserved Phase 16 reference binary was measured on this host alongside the new compiler.
