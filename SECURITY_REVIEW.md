@@ -47,3 +47,7 @@ Input validation rejects invalid ordinal and unsigned-budget encodings. The per-
 The worker validates frame length, shape, opcode, resource limits and dispatch bounds.
 Only bounded integer dimensions enter WGSL source. Install the worker and its Python
 environment in trusted locations. Driver loss and hostile driver behavior remain untested.
+
+## Phase 22
+
+Editor requests analyze in-memory buffers only. Transport frame and aggregate document resource limits require further hardening.

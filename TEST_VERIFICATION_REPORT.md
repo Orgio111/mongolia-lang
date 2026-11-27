@@ -67,3 +67,7 @@ cargo build --release --workspace --locked, cargo test --workspace --locked
 --locked -- -D warnings exited 0. tools/webgpu/conformance.py and
 tools/cuda/check_host.sh exited 0 with the release CLI. Physical GPU, browser,
 device loss, fuzzing and dependency audit: NOT EXECUTED for this checkpoint.
+
+## Phase 22
+
+Locked debug and release workspace builds, 128 tests, format and all-target Clippy passed on Linux. See LSP_CONFORMANCE_REPORT.md.

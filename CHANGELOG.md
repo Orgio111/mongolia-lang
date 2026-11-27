@@ -63,3 +63,7 @@ Experimental CUDA worker adds MN_CUDA_DEVICE, MN_CUDA_BUDGET_BYTES, explicit lau
 ## Phase 21 development
 
 Experimental native WebGPU transpose preserves f64 storage bits. See WEBGPU_BACKEND_SPEC.md.
+
+## Phase 22 development
+
+Added standalone mn-lsp and instruction-level mn-debug. See EDITOR_EXTENSION_GUIDE.md.

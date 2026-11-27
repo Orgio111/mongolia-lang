@@ -24,3 +24,7 @@ Unverified GPU hardware. Single operation per context, synchronous pageable tran
 
 Only native WebGPU on software Vulkan has executed transpose. Browser, physical
 GPU, arithmetic and cross-device CUDA comparisons remain open.
+
+## Phase 22
+
+See LSP_PROTOCOL_SUPPORT.md and DEBUGGER_ARCHITECTURE.md for current single-document scope.

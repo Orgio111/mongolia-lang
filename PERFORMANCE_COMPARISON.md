@@ -102,3 +102,8 @@ fresh process runs per backend. Includes parsing, startup, device initialization
 shader compilation, transfer and readback. No isolated kernel or hardware measurement.
 vm median_ms 1.354 samples_ms [1.354, 1.241, 1.272, 1.749, 1.384]
 webgpu median_ms 1033.474 samples_ms [1039.645, 1123.614, 962.876, 999.791, 1033.474]
+
+## Phase 22
+
+Release protocol harness end-to-end milliseconds (two server processes per invocation, first value warmup). Includes Python startup and I/O; no per-edit latency claim.
+[47.13, 49.24, 45.29, 44.42, 45.78, 47.47]
