@@ -35,3 +35,10 @@ Explicit host/device transfers are effects. Device placement is part of the chec
 Module resolution owns normalized module identities. Package resolution owns content identities, trusted sources and a lockfile for Mongolia programs. Cargo.lock continues to identify the Rust bootstrap. Editor tooling consumes revisioned semantic facts, negotiates positions and suppresses stale results; formatting retains trivia and honors keyword style. Diagnostic localization changes presentation without changing semantic identities.
 
 Standard modules define portable value/error semantics. Platform adapters own vendor APIs and foreign lifetimes. Services, registries, Studio and domain frameworks have independent packages and owners. A capability grant scopes host effects, including device, network and foreign calls. Stability claims attach to a supported profile and dependency versions. The [50-area matrix](IMPLEMENTATION_PRIORITY_MATRIX.md) locates each proposed workstream and its first gate.
+
+## Phase 21.1 — OpenVINO inference
+
+Registered as a planned optional external model-inference backend under MACE.
+Expansion areas 7, 19, 34, 35, 36 and 39 share this integration. Implementation
+and per-device qualification are scheduled subject to dependency readiness.
+[Phase 21.1 contract and acceptance gates](PHASE_21_1_EXECUTION_PLAN.md).

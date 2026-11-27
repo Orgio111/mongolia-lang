@@ -84,3 +84,10 @@ Each row below joins to item rows by the two-digit area ID. Within an area the s
 **Coverage check.** 50 unique areas and 620 unique (area, item) pairs. At area level 16 are partial, 13 planned, 14 missing, and 7 require research. At item level 12 are implemented and verified, 34 partial, 122 planned, 331 missing and 121 require research. No item currently uses implemented-but-unverified. These are counts of unequal units. They give no percentage estimate of project completion.
 
 **Promotion rule.** The owning team attaches its RFC, version, target, linked test and measured outcome to the item. A change to a parent area needs a review of every child and the support declaration. An experiment remains scoped to its specific fixture until the public acceptance gate passes.
+
+## Phase 21.1 — OpenVINO inference
+
+Registered as a planned optional external model-inference backend under MACE.
+Expansion areas 7, 19, 34, 35, 36 and 39 share this integration. Implementation
+and per-device qualification are scheduled subject to dependency readiness.
+[Phase 21.1 contract and acceptance gates](PHASE_21_1_EXECUTION_PLAN.md).

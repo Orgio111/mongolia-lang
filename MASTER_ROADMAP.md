@@ -45,3 +45,10 @@ Owners below are roles. Before starting a shipping workstream, assign a person a
 **Scheduling.** Tooling and local package prototypes can start after H/L. Portable GPU and CUDA share M/C and can progress independently once runner access exists. Stage Q or X does not require a simultaneous delivery of every ecosystem project. Promotion of one package never implies that all items in its expansion area passed.
 
 **Release decision.** A missed gate keeps the affected capability experimental or delays the release if that capability defines it. Record the failed fixture, target, owner and proposed resolution. A stable-profile or scope change requires RFC approval and a published compatibility impact statement.
+
+## Phase 21.1 — OpenVINO inference
+
+Registered as a planned optional external model-inference backend under MACE.
+Expansion areas 7, 19, 34, 35, 36 and 39 share this integration. Implementation
+and per-device qualification are scheduled subject to dependency readiness.
+[Phase 21.1 contract and acceptance gates](PHASE_21_1_EXECUTION_PLAN.md).
