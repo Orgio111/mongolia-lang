@@ -184,6 +184,16 @@ pub(super) fn binary<'a>(
     fuel: &mut Fuel,
     span: &Span,
 ) -> Result<Value<'a>, Error> {
+    binary_on(op, a, b, fuel, span, None)
+}
+pub(super) fn binary_on<'a>(
+    op: char,
+    a: Value<'a>,
+    b: Value<'a>,
+    fuel: &mut Fuel,
+    span: &Span,
+    worker: Option<&std::path::Path>,
+) -> Result<Value<'a>, Error> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => {
             if op == '/' && y == 0 {
@@ -222,10 +232,14 @@ pub(super) fn binary<'a>(
                 let mut data = allocate(size, span)?;
                 // Update contiguous rows. Each cell still accumulates
                 // in increasing contraction-index order, starting at +0.
-                for (left_row, output) in a.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
-                    for (&left, right_row) in left_row.iter().zip(b.chunks_exact(n)) {
-                        for (cell, &right) in output.iter_mut().zip(right_row) {
-                            *cell += left * right;
+                if let Some(path) = worker {
+                    super::device::compute(path, [5, m, k, n], &a, &b, &mut data, span)?;
+                } else {
+                    for (left_row, output) in a.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
+                        for (&left, right_row) in left_row.iter().zip(b.chunks_exact(n)) {
+                            for (cell, &right) in output.iter_mut().zip(right_row) {
+                                *cell += left * right;
+                            }
                         }
                     }
                 }
@@ -240,8 +254,19 @@ pub(super) fn binary<'a>(
                 }
                 fuel.tick(a.len(), span)?;
                 let mut data = allocate(a.len(), span)?;
-                for ((out, x), y) in data.iter_mut().zip(a).zip(b) {
-                    *out = float_op(op, x, y);
+                if let Some(path) = worker {
+                    let opcode = match op {
+                        '+' => 1,
+                        '-' => 2,
+                        '*' => 3,
+                        '/' => 4,
+                        _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                    };
+                    super::device::compute(path, [opcode, m, k, k], &a, &b, &mut data, span)?;
+                } else {
+                    for ((out, x), y) in data.iter_mut().zip(a).zip(b) {
+                        *out = float_op(op, x, y);
+                    }
                 }
                 Ok(Value::Tensor {
                     rows: m,

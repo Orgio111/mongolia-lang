@@ -16,3 +16,23 @@ Use strict floating-point settings including disabled FMA contraction.
 Remaining gates include driver integration with verified bytecode, error and lifetime
 handling, independent MNVM comparisons, hardware correctness and synchronized measurements.
 This environment exposes no /dev/nvidia devices. No GPU timings are available.
+
+## Resumed from c84b40e
+
+Verified MNVM dispatch now calls the trusted sibling worker for six f64 tensor operations.
+The CUDA Driver API worker and installation procedure are in tools/cuda.
+Linux x86-64, Rust 1.100.0. The following commands exited 0:
+
+    cargo build --workspace --locked
+    tools/cuda/check_host.sh
+    cargo fmt --all -- --check
+    cargo test --workspace --locked
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo build --release --workspace --locked
+
+Three end-to-end programs matched MNVM byte-for-byte with the CPU driver double,
+including English and Mongolian matrix multiplication. Injected synchronization
+failure produced E_CUDA and empty stdout for both diagnostic languages.
+NVRTC compiled all three kernels to compute_75 PTX; ptxas assembled the module for sm_75.
+Device execution and hardware benchmarks: NOT EXECUTED. Physical hardware acceptance
+is still open. See tools/cuda/README.md for the protocol, limitations and reproduction steps.

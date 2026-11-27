@@ -94,7 +94,20 @@ impl Executable {
     pub fn execute_traced(
         &self,
         limits: Limits,
+        trace: impl FnMut(usize, usize, usize, Span),
+    ) -> Result<(String, Statistics), Trap> {
+        self.execute_on(limits, trace, None)
+    }
+    pub fn run_cuda(&self, worker: &std::path::Path) -> Result<String, Error> {
+        self.execute_on(Limits::default(), |_, _, _, _| {}, Some(worker))
+            .map(|(text, _)| text)
+            .map_err(|trap| trap.error)
+    }
+    fn execute_on(
+        &self,
+        limits: Limits,
         mut trace: impl FnMut(usize, usize, usize, Span),
+        worker: Option<&std::path::Path>,
     ) -> Result<(String, Statistics), Trap> {
         let m = &self.0;
         let mut frames = vec![Frame::new(m.entry, 0, 0, Vec::new())];
@@ -206,12 +219,13 @@ impl Executable {
                                 span,
                             )?;
                         }
-                        f.stack.push(values::binary(
+                        f.stack.push(values::binary_on(
                             i.op.symbol().ok_or_else(|| invalid("invalid arithmetic"))?,
                             a,
                             b,
                             &mut fuel,
                             span,
+                            worker,
                         )?);
                     }
                     Data(id, _) => {
@@ -235,7 +249,8 @@ impl Executable {
                         {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }
-                        let value = crate::engine::builtins::apply(op, args, &mut fuel, span)?;
+                        let value =
+                            crate::engine::builtins::apply_on(op, args, &mut fuel, span, worker)?;
                         f.stack.truncate(start);
                         f.stack.push(value);
                     }

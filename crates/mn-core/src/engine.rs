@@ -5,6 +5,7 @@ use std::collections::HashMap;
 mod autodiff;
 mod builtins;
 pub(crate) mod checker;
+mod device;
 pub mod effects;
 mod hir;
 pub mod machine;

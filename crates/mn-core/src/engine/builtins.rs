@@ -21,6 +21,15 @@ pub(super) fn apply<'a>(
     fuel: &mut Fuel,
     span: &Span,
 ) -> Result<V<'a>, Error> {
+    apply_on(op, args, fuel, span, None)
+}
+pub(super) fn apply_on<'a>(
+    op: Builtin,
+    args: &[V<'a>],
+    fuel: &mut Fuel,
+    span: &Span,
+    worker: Option<&std::path::Path>,
+) -> Result<V<'a>, Error> {
     use Builtin::*;
     Ok(match (op, args) {
         (Assert, [V::Bool(true)]) => V::Unit,
@@ -133,9 +142,15 @@ pub(super) fn apply<'a>(
                 .ok_or_else(|| error(span, "E_AD_INDEX", "row-major tensor index out of bounds"))?;
             V::Float(*value)
         }
-        (Sum, [V::Tensor { data, .. }]) => {
+        (Sum, [V::Tensor { data, rows, cols }]) => {
             fuel.tick(data.len(), span)?;
-            V::Float(data.iter().fold(0.0, |a, b| a + b))
+            if let Some(path) = worker {
+                let mut total = [0.0];
+                super::device::compute(path, [6, *rows, *cols, 1], data, &[], &mut total, span)?;
+                V::Float(total[0])
+            } else {
+                V::Float(data.iter().fold(0.0, |a, b| a + b))
+            }
         }
         (Transpose, [V::Tensor { rows, cols, data }]) => {
             fuel.tick(data.len(), span)?;
