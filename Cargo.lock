@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "mn-backend-openvino"
+version = "0.4.0-dev.3"
+
+[[package]]
 name = "mn-cli"
 version = "0.4.0-dev.3"
 dependencies = [
