@@ -41,3 +41,9 @@ Host memory includes temporary operands, container overhead and the compiler its
 ## Phase 20 development checkpoint
 
 Input validation rejects invalid ordinal and unsigned-budget encodings. The per-process cap covers tensor payload; simultaneous worker processes each have an independent cap. Context shutdown after asynchronous failure requires device testing.
+
+## Phase 21
+
+The worker validates frame length, shape, opcode, resource limits and dispatch bounds.
+Only bounded integer dimensions enter WGSL source. Install the worker and its Python
+environment in trusted locations. Driver loss and hostile driver behavior remain untested.

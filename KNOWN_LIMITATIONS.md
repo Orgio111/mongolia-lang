@@ -19,3 +19,8 @@ Experimental MLIR output admits acyclic closed CPU programs, 512 expanded MIR in
 ## Phase 20 development checkpoint
 
 Unverified GPU hardware. Single operation per context, synchronous pageable transfers, no pinned host buffers, cross-device copies, shared pool, or aggregate VRAM limit.
+
+## Phase 21
+
+Only native WebGPU on software Vulkan has executed transpose. Browser, physical
+GPU, arithmetic and cross-device CUDA comparisons remain open.

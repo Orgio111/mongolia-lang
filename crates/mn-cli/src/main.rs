@@ -111,16 +111,26 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
     }
     let mut vm = false;
     let mut cuda = false;
+    let mut webgpu = false;
     if args.first().is_some_and(|a| a == "run") {
         if let Some(i) = args.iter().position(|a| a == "--backend") {
             vm = match args.get(i + 1).and_then(|v| v.to_str()) {
+                Some("webgpu") => {
+                    webgpu = true;
+                    true
+                }
                 Some("cuda") => {
                     cuda = true;
                     true
                 }
                 Some("vm") => true,
                 Some("interpreter") => false,
-                _ => return Err((2, "--backend requires vm, cuda or interpreter".into())),
+                _ => {
+                    return Err((
+                        2,
+                        "--backend requires vm, cuda, webgpu or interpreter".into(),
+                    ))
+                }
             };
             args.drain(i..=i + 1);
         }
@@ -139,7 +149,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             optimize = false;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -336,7 +346,12 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                         return Err((2, e.to_string()));
                     }
                 } else {
-                    let output = if cuda {
+                    let output = if webgpu {
+                        let path = std::env::current_exe()
+                            .map_err(|e| (2, e.to_string()))?
+                            .with_file_name("mn-webgpu-worker");
+                        image.run_webgpu(&path)
+                    } else if cuda {
                         let path = std::env::current_exe()
                             .map_err(|e| (2, e.to_string()))?
                             .with_file_name("mn-cuda-worker");

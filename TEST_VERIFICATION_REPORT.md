@@ -58,3 +58,12 @@ Two separate offline feature builds also produced equal hashes for mn, mn-train 
 ## Phase 20 development checkpoint
 
 Linux x86-64, Rust 1.100.0: cargo build --workspace --locked, cargo build --release --workspace --locked, cargo test --workspace --locked (126 tests), cargo fmt --all -- --check, and cargo clippy --workspace --all-targets --locked -- -D warnings all exited 0. tools/cuda/check_host.sh also exited 0. Hardware tests, cargo-fuzz and cargo-audit: NOT EXECUTED in this run.
+
+## Phase 21
+
+On Linux x86-64 with Rust 1.100.0, cargo build --workspace --locked,
+cargo build --release --workspace --locked, cargo test --workspace --locked
+(126 tests), cargo fmt --all -- --check and cargo clippy --workspace --all-targets
+--locked -- -D warnings exited 0. tools/webgpu/conformance.py and
+tools/cuda/check_host.sh exited 0 with the release CLI. Physical GPU, browser,
+device loss, fuzzing and dependency audit: NOT EXECUTED for this checkpoint.

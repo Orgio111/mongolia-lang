@@ -192,7 +192,7 @@ pub(super) fn binary_on<'a>(
     b: Value<'a>,
     fuel: &mut Fuel,
     span: &Span,
-    worker: Option<&std::path::Path>,
+    worker: Option<crate::engine::device::Worker<'_>>,
 ) -> Result<Value<'a>, Error> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => {

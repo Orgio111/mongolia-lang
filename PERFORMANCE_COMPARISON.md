@@ -94,3 +94,11 @@ Raw samples, verifier-only timings, peak RSS intervals, compiler hashes and sour
 ## Phase 20 development checkpoint
 
 Physical GPU profiling was unavailable. No measured comparison for allocator overhead, transfer throughput, event latency, fragmentation or VRAM. The host driver double supplies correctness evidence only.
+
+## Phase 21
+
+Release CLI, 2×2 f64 transpose, Mesa llvmpipe LLVM 19.1.7. One warmup and five
+fresh process runs per backend. Includes parsing, startup, device initialization,
+shader compilation, transfer and readback. No isolated kernel or hardware measurement.
+vm median_ms 1.354 samples_ms [1.354, 1.241, 1.272, 1.749, 1.384]
+webgpu median_ms 1033.474 samples_ms [1039.645, 1123.614, 962.876, 999.791, 1033.474]

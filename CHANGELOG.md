@@ -59,3 +59,7 @@ Not a stable ABI or production GPU/AI release.
 ## Phase 20 development checkpoint
 
 Experimental CUDA worker adds MN_CUDA_DEVICE, MN_CUDA_BUDGET_BYTES, explicit launch stream, completion event and context ownership. See PHASE_20_REPORT.md.
+
+## Phase 21 development
+
+Experimental native WebGPU transpose preserves f64 storage bits. See WEBGPU_BACKEND_SPEC.md.

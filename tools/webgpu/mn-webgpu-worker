@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Native WebGPU transpose worker. Install beside the mn executable."""
+import json
+import struct
+import sys
+
+import wgpu
+
+
+def adapter():
+    for candidate in wgpu.gpu.enumerate_adapters_sync():
+        if candidate.info["backend_type"] == "Vulkan":
+            return candidate
+    raise RuntimeError("no native WebGPU Vulkan adapter available")
+
+
+def transpose():
+    magic, op, rows, cols, reserved = struct.unpack("<4s4I", sys.stdin.buffer.read(20))
+    cells = rows * cols
+    if (magic, op, reserved) != (b"MNG1", 7, 0) or not 0 < cells <= 1_000_000:
+        raise ValueError("invalid transpose request")
+    size = 8 * cells
+    data = sys.stdin.buffer.read(size + 1)
+    if len(data) != size:
+        raise ValueError("invalid tensor payload length")
+    gpu = adapter()
+    groups = (cells + 63) // 64
+    required = {"max-storage-buffer-binding-size": size, "max-buffer-size": size,
+                "max-compute-workgroup-size-x": 64, "max-compute-invocations-per-workgroup": 64,
+                "max-compute-workgroups-per-dimension": groups}
+    if any(gpu.limits[key] < value for key, value in required.items()):
+        raise ValueError("adapter limits insufficient for transpose")
+    device = gpu.request_device_sync()
+    try:
+        shader = device.create_shader_module(code=f"""
+@group(0) @binding(0) var<storage, read> src: array<vec2<u32>>;
+@group(0) @binding(1) var<storage, read_write> dst: array<vec2<u32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let i = id.x;
+    if i < {cells}u {{ dst[(i % {cols}u) * {rows}u + i / {cols}u] = src[i]; }}
+}}
+""")
+        pipeline = device.create_compute_pipeline(layout="auto", compute={"module": shader, "entry_point": "main"})
+        usage = wgpu.BufferUsage
+        src = device.create_buffer_with_data(data=data, usage=usage.STORAGE)
+        dst = device.create_buffer(size=size, usage=usage.STORAGE | usage.COPY_SRC)
+        bindings = device.create_bind_group(layout=pipeline.get_bind_group_layout(0),
+            entries=[{"binding": i, "resource": {"buffer": buf, "offset": 0, "size": size}}
+                     for i, buf in enumerate((src, dst))])
+        encoder = device.create_command_encoder()
+        dispatch = encoder.begin_compute_pass()
+        dispatch.set_pipeline(pipeline)
+        dispatch.set_bind_group(0, bindings)
+        dispatch.dispatch_workgroups(groups)
+        dispatch.end()
+        device.queue.submit([encoder.finish()])
+        result = bytes(device.queue.read_buffer(dst))
+    finally:
+        device.destroy()
+    sys.stdout.buffer.write(result)
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["--probe"]:
+            print(json.dumps(dict(adapter().info)))
+        else:
+            transpose()
+    except Exception as exc:
+        print(f"WebGPU: {exc}", file=sys.stderr)
+        sys.exit(1)

@@ -28,7 +28,7 @@ pub(super) fn apply_on<'a>(
     args: &[V<'a>],
     fuel: &mut Fuel,
     span: &Span,
-    worker: Option<&std::path::Path>,
+    worker: Option<crate::engine::device::Worker<'_>>,
 ) -> Result<V<'a>, Error> {
     use Builtin::*;
     Ok(match (op, args) {
@@ -155,8 +155,12 @@ pub(super) fn apply_on<'a>(
         (Transpose, [V::Tensor { rows, cols, data }]) => {
             fuel.tick(data.len(), span)?;
             let mut out = tensor::allocate(data.len(), span)?;
-            for (i, x) in data.iter().enumerate() {
-                out[(i % cols) * rows + i / cols] = *x;
+            if let Some(device @ super::device::Worker::WebGpu(_)) = worker {
+                super::device::compute(device, [7, *rows, *cols, 0], data, &[], &mut out, span)?;
+            } else {
+                for (i, x) in data.iter().enumerate() {
+                    out[(i % cols) * rows + i / cols] = *x;
+                }
             }
             V::Tensor {
                 rows: *cols,

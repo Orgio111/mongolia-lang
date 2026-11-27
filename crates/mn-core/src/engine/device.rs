@@ -6,19 +6,36 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum Worker<'a> {
+    Cuda(&'a Path),
+    WebGpu(&'a Path),
+}
+
 pub(super) fn compute(
-    path: &Path,
+    worker: Worker<'_>,
     header: [usize; 4],
     a: &[f64],
     b: &[f64],
     out: &mut [f64],
     span: &Span,
 ) -> Result<(), Error> {
+    let (path, code) = match worker {
+        Worker::Cuda(path) => (path, "E_CUDA"),
+        Worker::WebGpu(path) if header[0] == 7 => (path, "E_WEBGPU"),
+        Worker::WebGpu(_) => {
+            return Err(error(
+                span,
+                "E_WEBGPU",
+                "portable worker supports tensor transpose only",
+            ))
+        }
+    };
     let mut child = Command::new(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| error(span, "E_CUDA", e.to_string()))?;
+        .map_err(|e| error(span, code, e.to_string()))?;
     let transfer = (|| -> std::io::Result<()> {
         let pipe = child
             .stdin
@@ -50,19 +67,17 @@ pub(super) fn compute(
             *x = f64::from_le_bytes(bytes);
         }
         if reader.read(&mut [0])? != 0 {
-            return Err(std::io::Error::other("unexpected CUDA worker output"));
+            return Err(std::io::Error::other("unexpected device worker output"));
         }
         Ok(())
     })();
     if transfer.is_err() {
         let _ = child.kill();
     }
-    let status = child
-        .wait()
-        .map_err(|e| error(span, "E_CUDA", e.to_string()))?;
-    transfer.map_err(|e| error(span, "E_CUDA", format!("CUDA worker {status}: {e}")))?;
+    let status = child.wait().map_err(|e| error(span, code, e.to_string()))?;
+    transfer.map_err(|e| error(span, code, format!("device worker {status}: {e}")))?;
     if !status.success() {
-        return Err(error(span, "E_CUDA", status.to_string()));
+        return Err(error(span, code, status.to_string()));
     }
     Ok(())
 }

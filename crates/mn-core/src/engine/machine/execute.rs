@@ -99,15 +99,28 @@ impl Executable {
         self.execute_on(limits, trace, None)
     }
     pub fn run_cuda(&self, worker: &std::path::Path) -> Result<String, Error> {
-        self.execute_on(Limits::default(), |_, _, _, _| {}, Some(worker))
-            .map(|(text, _)| text)
-            .map_err(|trap| trap.error)
+        self.execute_on(
+            Limits::default(),
+            |_, _, _, _| {},
+            Some(crate::engine::device::Worker::Cuda(worker)),
+        )
+        .map(|(text, _)| text)
+        .map_err(|trap| trap.error)
+    }
+    pub fn run_webgpu(&self, worker: &std::path::Path) -> Result<String, Error> {
+        self.execute_on(
+            Limits::default(),
+            |_, _, _, _| {},
+            Some(crate::engine::device::Worker::WebGpu(worker)),
+        )
+        .map(|(text, _)| text)
+        .map_err(|trap| trap.error)
     }
     fn execute_on(
         &self,
         limits: Limits,
         mut trace: impl FnMut(usize, usize, usize, Span),
-        worker: Option<&std::path::Path>,
+        worker: Option<crate::engine::device::Worker<'_>>,
     ) -> Result<(String, Statistics), Trap> {
         let m = &self.0;
         let mut frames = vec![Frame::new(m.entry, 0, 0, Vec::new())];
