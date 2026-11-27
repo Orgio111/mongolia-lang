@@ -37,3 +37,7 @@ The transform operates on resolved numerical operations. The graph extractor rej
 Expansion is bounded to 128 distinct derivative signatures per project. Per target, the graph admits 4096 nodes, 16384 visits, 32 active functions and 65536 retained primal cells. Independent per-body and aggregate budgets account for emitted expressions and typed locals. The immutable AST interpreter and MNVM use the original fuel and allocation checks. MNBC 3 admits two checked internal operations for filling a tensor and reading a flat cell. The old wire versions reject these instructions. These properties have regression coverage in the graph, emission, machine and front-end tests.
 
 Host memory includes temporary operands, container overhead and the compiler itself. The static tape bounds do not measure peak process memory. Tensor reads can copy full buffers. Untrusted workloads need process-level limits. No new production dependency or unsafe Rust block was introduced. See TEST_VERIFICATION_REPORT.md for the tested environment, audit and fuzz results.
+
+## Phase 20 development checkpoint
+
+Input validation rejects invalid ordinal and unsigned-budget encodings. The per-process cap covers tensor payload; simultaneous worker processes each have an independent cap. Context shutdown after asynchronous failure requires device testing.

@@ -15,3 +15,7 @@ The Phase 17 native CPU target admits the Phase 16 acyclic subset only. It requi
 Phase 15 trains one seven-parameter 1→2→1 square-activation model on CPU f64. Each mini-batch recompiles and formats its results as text. Checkpoints embed the dataset in plaintext and require a trusted writable directory on a filesystem supporting hard links. Hosted cross-platform CI and stable v0.3 distribution remain open.
 
 Experimental MLIR output admits acyclic closed CPU programs, 512 expanded MIR instructions, up to 16 cells per static f64 matrix, and the operations listed in MIR_TO_MLIR_LOWERING.md. The external conformance runner is verified on Linux x86-64. Native executable distribution, GPU lowering, runtime bufferization, large shapes and full standard-library lowering remain open.
+
+## Phase 20 development checkpoint
+
+Unverified GPU hardware. Single operation per context, synchronous pageable transfers, no pinned host buffers, cross-device copies, shared pool, or aggregate VRAM limit.

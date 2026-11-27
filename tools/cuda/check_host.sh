@@ -24,3 +24,27 @@ for lang in en mn; do
     grep -q E_CUDA "$temp/error"
     test ! -s "$temp/out"
 done
+for budget in 0 95 -1 12x 18446744073709551616; do
+    if MN_CUDA_BUDGET_BYTES="$budget" LD_LIBRARY_PATH="$temp" "$temp/mn" run examples/matmul.mn --backend cuda >"$temp/out" 2>"$temp/error"; then exit 1; fi
+    test ! -s "$temp/out"
+    grep -q E_CUDA "$temp/error"
+done
+MN_CUDA_BUDGET_BYTES=96 LD_LIBRARY_PATH="$temp" "$temp/mn" run examples/matmul.mn --backend cuda > "$temp/out"
+"$temp/mn" run examples/matmul.mn --backend vm > "$temp/oracle"
+cmp "$temp/out" "$temp/oracle"
+if MN_CUDA_DEVICE=1 LD_LIBRARY_PATH="$temp" "$temp/mn" run examples/matmul.mn --backend cuda >"$temp/out" 2>"$temp/error"; then exit 1; fi
+grep -q E_CUDA "$temp/error"
+for failure in MN_TEST_OOM MN_TEST_SYNC_FAIL; do
+    rm -f "$temp/closed"
+    if env "$failure=1" MN_TEST_CONTEXT_LOG="$temp/closed" LD_LIBRARY_PATH="$temp" "$temp/mn" run examples/matmul.mn --backend cuda >"$temp/out" 2>"$temp/error"; then exit 1; fi
+    grep -q E_CUDA "$temp/error"
+    test ! -s "$temp/out"
+    test "$(cat "$temp/closed")" = closed
+done
+pids=()
+for index in {1..8}; do
+    LD_LIBRARY_PATH="$temp" "$temp/mn" run examples/matmul.mn --backend cuda >"$temp/out.$index" &
+    pids+=("$!")
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+for index in {1..8}; do cmp "$temp/oracle" "$temp/out.$index"; done

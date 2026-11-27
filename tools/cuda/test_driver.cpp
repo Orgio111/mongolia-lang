@@ -1,6 +1,7 @@
 // Test-only Driver API stand-in. Load only in an isolated test process.
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #define __global__
 struct Dim { unsigned x; };
@@ -9,13 +10,16 @@ static Dim blockIdx, blockDim, threadIdx;
 using Ptr = std::uint64_t;
 extern "C" {
 int cuInit(unsigned) { return 0; }
-int cuDeviceGet(int *d,int) { *d=0; return 0; }
-int cuCtxCreate_v2(void **p,unsigned,int) { *p=nullptr; return 0; }
+int cuDeviceGet(int *d,int ordinal) { *d=ordinal; return ordinal == 0 ? 0 : 101; }
+int cuCtxCreate_v2(void **p,unsigned,int) { static int context; *p=&context; return 0; }
 int cuModuleLoad(void **p,const char*) { *p=nullptr; return 0; }
 int cuModuleGetFunction(void **p,void*,const char *name) {
     *p=const_cast<char*>(name); return 0;
 }
 int cuMemAlloc_v2(Ptr *p,std::size_t size) {
+    static unsigned allocations;
+    ++allocations;
+    if (allocations == 2 && std::getenv("MN_TEST_OOM")) return 2;
     *p=reinterpret_cast<Ptr>(std::malloc(size)); return *p ? 0 : 2;
 }
 int cuMemcpyHtoD_v2(Ptr dst,const void *src,std::size_t n) {
@@ -39,8 +43,25 @@ int cuLaunchKernel(void *kernel,unsigned grid,unsigned,unsigned,unsigned block,u
         }
     return 0;
 }
-int cuCtxSynchronize() { return std::getenv("MN_TEST_SYNC_FAIL") ? 700 : 0; }
+static int stream_token, event_token;
+static bool recorded;
+int cuStreamCreate(void **p,unsigned) { *p=&stream_token; return 0; }
+int cuEventCreate(void **p,unsigned) { *p=&event_token; return 0; }
+int cuEventRecord(void *event,void *stream) {
+    recorded = event == &event_token && stream == &stream_token;
+    return recorded ? 0 : 1;
+}
+int cuCtxSynchronize() { return 0; }
+int cuEventSynchronize(void *event) { if (!recorded || event != &event_token) return 1; return std::getenv("MN_TEST_SYNC_FAIL") ? 700 : 0; }
 int cuMemFree_v2(Ptr p) { std::free(reinterpret_cast<void*>(p)); return 0; }
 int cuModuleUnload(void*) { return 0; }
-int cuCtxDestroy_v2(void*) { return 0; }
+int cuCtxDestroy_v2(void*) {
+    if (const char *path=std::getenv("MN_TEST_CONTEXT_LOG")) {
+        auto file=std::fopen(path,"a");
+        if (!file) return 1;
+        std::fputs("closed\n",file);
+        std::fclose(file);
+    }
+    return 0;
+}
 }

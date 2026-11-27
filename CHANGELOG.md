@@ -55,3 +55,7 @@ The [Phase 8 report](PHASE_8_REPORT.md) records the corrected v0.1.0 Linux candi
 Initial bilingual frontend, static checker, rank-2 f64 tensor interpreter, CLI, conformance tests,
 versioned specification and future architecture proposals. See BUILD_REPORT for verification.
 Not a stable ABI or production GPU/AI release.
+
+## Phase 20 development checkpoint
+
+Experimental CUDA worker adds MN_CUDA_DEVICE, MN_CUDA_BUDGET_BYTES, explicit launch stream, completion event and context ownership. See PHASE_20_REPORT.md.

@@ -54,3 +54,7 @@ The wire suite passed 88 cross-version executions, the legacy CLI corpus passed 
 The five ASan fuzz targets each completed 50,000 iterations using nightly-2026-11-12, cargo-fuzz 0.13.2, seed 16003, max_len 4096, timeout 10 seconds and detect_leaks=0. Run from the repository root with `cargo +nightly-2026-11-12 fuzz run TARGET EMPTY_CORPUS fuzz/seeds/TARGET -- -runs=50000 -seed=16003 -max_len=4096 -timeout=10`. The project target also exercises lowering. See verification/phase16/fuzz.log. Verification of external IR execution is in MLIR_CORRECTNESS_REPORT.md and verification/phase16/cfg-runner.log. Hosted CI, native Windows and macOS MLIR execution, and leak detection were not executed here.
 
 Two separate offline feature builds also produced equal hashes for mn, mn-train and the emitted matmul.mlir. Reproduce with `python3 scripts/verify_reproducible.py --mlir` and the pinned verifier on PATH or in MN_MLIR_OPT. See verification/phase16/feature-reproducible.log.
+
+## Phase 20 development checkpoint
+
+Linux x86-64, Rust 1.100.0: cargo build --workspace --locked, cargo build --release --workspace --locked, cargo test --workspace --locked (126 tests), cargo fmt --all -- --check, and cargo clippy --workspace --all-targets --locked -- -D warnings all exited 0. tools/cuda/check_host.sh also exited 0. Hardware tests, cargo-fuzz and cargo-audit: NOT EXECUTED in this run.

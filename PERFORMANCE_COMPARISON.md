@@ -90,3 +90,7 @@ python3 scripts/phase16_benchmark.py /path/to/phase15/target/release/mn target/r
 ```
 
 Raw samples, verifier-only timings, peak RSS intervals, compiler hashes and source hashes are in verification/phase16/benchmark.json. Phase 15's training benchmark and measurements remain available at its commit.
+
+## Phase 20 development checkpoint
+
+Physical GPU profiling was unavailable. No measured comparison for allocator overhead, transfer throughput, event latency, fragmentation or VRAM. The host driver double supplies correctness evidence only.
