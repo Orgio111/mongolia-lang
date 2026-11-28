@@ -1,0 +1,201 @@
+{
+  "host": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "compiler_sha256": "aa9452a0df7545d6859549a1473253e835d9418bc3639b344617686754c8cc53",
+  "subject_tree": "c002a11fc8fad4e5154248ac5d5fe055db25fb04",
+  "checks": [
+    {
+      "name": "binary version",
+      "command": [
+        "/workspace/scratch/b590b31c351d/phase17-final-check/target/release/mn",
+        "--version"
+      ],
+      "status": "FAIL",
+      "exit_code": 0,
+      "stdout": "mn 0.4.0-dev.2\n",
+      "stderr": "",
+      "reason": "compiler does not report workspace version 0.4.0-dev.3"
+    },
+    {
+      "name": "workspace version",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/release/version.py"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "0.4.0-dev.3\n",
+      "stderr": ""
+    },
+    {
+      "name": "SPDX consistency",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/release/check_sbom.py"
+      ],
+      "status": "FAIL",
+      "exit_code": 1,
+      "stdout": "SPDX namespace does not match Cargo.lock SHA-256\nmissing crossbeam-channel@0.5.17\nmissing crossbeam-utils@0.8.23\nmissing itoa@1.0.19\nmissing log@0.4.35\nmissing lsp-server@0.7.9\nmissing memchr@2.8.3\nmissing mn-backend-openvino@0.4.0-dev.3\nmissing mn-lsp@0.4.0-dev.3\nmissing proc-macro2@1.0.107\nmissing quote@1.0.47\nmissing ryu@1.0.23\nmissing serde@1.0.229\nmissing serde_core@1.0.229\nmissing serde_derive@1.0.229\nmissing serde_json@1.0.145\nmissing syn@3.0.10\n",
+      "stderr": ""
+    },
+    {
+      "name": "inline examples",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/release/verify_docs.py",
+        "/workspace/scratch/b590b31c351d/phase17-final-check/target/release/mn"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "PASS AD_API_REFERENCE.md program 1\nPASS README.md program 1\nPASS llms.txt program 1\nPASS llms.txt program 2\n",
+      "stderr": ""
+    },
+    {
+      "name": "VM differential",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/phase12_diff.py",
+        "/workspace/scratch/b590b31c351d/phase17-final-check/target/release/mn"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "{\"inputs\": 29, \"source_mode_pairs\": 116, \"compiled_images\": 96}\n",
+      "stderr": ""
+    },
+    {
+      "name": "project conformance",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/phase13_project_conformance.py",
+        "/workspace/scratch/b590b31c351d/phase17-final-check/target/release/mn"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "Five project fixtures passed in both diagnostic languages.\n",
+      "stderr": ""
+    },
+    {
+      "name": "gradients",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/phase14_gradients.py",
+        "/workspace/scratch/b590b31c351d/phase17-final-check/target/release/mn"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "seed=14003; 24 scalar and 6 tensor coordinates checked\nmax absolute centered-difference error: scalar=3.18739e-09, tensor=2.00775e-10\nAnalytic, duality, bilingual, module, backend, image and rejection checks passed.\n",
+      "stderr": ""
+    },
+    {
+      "name": "offline packages",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "scripts/test_mn_package.py",
+        "-v"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "test_cycle (__main__.Packages.test_cycle) ... ok\ntest_link (__main__.Packages.test_link) ... ok\ntest_module_collision (__main__.Packages.test_module_collision) ... ok\ntest_path_and_identity (__main__.Packages.test_path_and_identity) ... ok\ntest_reproducible_and_tamper (__main__.Packages.test_reproducible_and_tamper) ... ok\ntest_traversal (__main__.Packages.test_traversal) ... ok\ntest_vm (__main__.Packages.test_vm) ... ok\n\n----------------------------------------------------------------------\nRan 7 tests in 0.813s\n\nOK\n"
+    },
+    {
+      "name": "reference inference",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "experimental/inference/test_decoder.py",
+        "-v"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "test_admission_and_cleanup (__main__.DecoderTests.test_admission_and_cleanup) ... ok\ntest_fixture (__main__.DecoderTests.test_fixture) ... ok\ntest_generation (__main__.DecoderTests.test_generation) ... ok\ntest_invalid_requests (__main__.DecoderTests.test_invalid_requests) ... ok\ntest_mask_cache_and_limits (__main__.DecoderTests.test_mask_cache_and_limits) ... ok\ntest_mongolia_query_projection (__main__.DecoderTests.test_mongolia_query_projection) ... ok\ntest_reject_models (__main__.DecoderTests.test_reject_models) ... ok\n\n----------------------------------------------------------------------\nRan 7 tests in 0.062s\n\nOK\n"
+    },
+    {
+      "name": "inference timing",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "experimental/inference/benchmark.py"
+      ],
+      "status": "PASS",
+      "exit_code": 0,
+      "stdout": "Linux-6.18.57-x86_64-with-glibc2.41 x86_64 3.12.14\n1 output token(s), n=100, p50=0.1572 ms, p95=0.2453 ms, aggregate output tokens/s=5687.6\n8 output token(s), n=100, p50=0.5774 ms, p95=0.7665 ms, aggregate output tokens/s=13215.6\nLinux process max RSS (KiB) 12160\n",
+      "stderr": ""
+    },
+    {
+      "name": "cargo build --workspace --locked",
+      "command": [
+        "cargo",
+        "build",
+        "--workspace",
+        "--locked"
+      ],
+      "status": "NOT EXECUTED",
+      "reason": "executable unavailable",
+      "exit_code": null
+    },
+    {
+      "name": "cargo build --release --workspace --locked",
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "--workspace",
+        "--locked"
+      ],
+      "status": "NOT EXECUTED",
+      "reason": "executable unavailable",
+      "exit_code": null
+    },
+    {
+      "name": "cargo test --workspace --locked",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--locked"
+      ],
+      "status": "NOT EXECUTED",
+      "reason": "executable unavailable",
+      "exit_code": null
+    },
+    {
+      "name": "cargo fmt --all -- --check",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "status": "NOT EXECUTED",
+      "reason": "executable unavailable",
+      "exit_code": null
+    },
+    {
+      "name": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": "NOT EXECUTED",
+      "reason": "executable unavailable",
+      "exit_code": null
+    },
+    {
+      "name": "cargo audit",
+      "command": [
+        "cargo",
+        "audit"
+      ],
+      "status": "NOT EXECUTED",
+      "reason": "executable unavailable",
+      "exit_code": null
+    }
+  ]
+}

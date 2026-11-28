@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+The committed production SBOM omits 16 lockfile identities. See V1_SECURITY_AUDIT.md.
+
 ## Phase 24 development
 
 Wrong length, extra bytes, invalid header/digest and correctly checksummed NaN inputs were rejected. Admission, cancellation and timeout tests recovered the slot. Filesystem paths and caller-supplied event objects are trusted; this in-process API shares its host process privileges.

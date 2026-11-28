@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+v1.0 qualification is on hold. The outstanding prerequisite and artifact gates are in V1_RELEASE_READINESS.md; subsequent dependencies are in POST_V1_ROADMAP.md.
+
 # Dependency-driven master roadmap
 
 **Scheduling update for v0.1.1.** The executed Phase 9 delivered foundation stabilization. Gate H retains its technical dependencies and moves to consideration at the next milestone. The current handoff is [PHASE_10_READINESS.md](PHASE_10_READINESS.md).

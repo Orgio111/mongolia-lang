@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+See V1_CONFORMANCE_REPORT.md and verification/phase25/linux.json for the Phase 25 replay and its two failed gates.
+
 ## Phase 24 development
 
 Python 3.12.14, NumPy 2.3.5, Linux x86-64. In experimental/inference, MN_TEST_COMPILER pointing to the existing Linux mn 0.4.0-dev.2 binary, python3 -m unittest -v test_decoder exited 0 (7 tests). python3 benchmark.py exited 0. The matrix projection ran in both syntax variants on both execution backends. Cargo debug/release builds, tests, fmt, clippy, cargo audit and Rust fuzz workflows were NOT EXECUTED: no Cargo on this host.

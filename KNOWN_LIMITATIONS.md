@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+Cargo, exact-source native binaries and target hardware were unavailable for Phase 25. See V1_RELEASE_READINESS.md for the unresolved gates.
+
 ## Phase 24 development
 
 Eight-token untrained fixture; one sequence per call; host-side decoder; cooperative cancellation; no authenticated network service, distributed execution, trained-model quality or accelerator result.

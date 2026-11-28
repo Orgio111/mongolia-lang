@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+Phase 25 adds a qualification runner and a production SPDX consistency check. v1.0 remains on hold.
+
 ## Phase 24 development
 
 Added the experimental MNLM 1 fixture and offline CPU generation API on the development branch. Compiler and bytecode formats retain their prior versions.

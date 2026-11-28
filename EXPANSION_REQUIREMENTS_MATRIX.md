@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+Phase 25 evidence touches areas 11, 35, 43, 45 and 47. Numerical and differential probes passed on a prior binary. Current-source conformance, release provenance and same-platform paired compiler measurements remain open. No expansion area is promoted to stable.
+
 # Phase 18 delta
 
 Areas 07, 08, 11, 17, 29 and 47 gain evidence for local Linux x86-64 LLVM optimization pipelines, strict baseline/AVX2 fixed-matrix kernels and numerical/performance comparisons. PGO and LTO have bridge-level experimental coverage. Broader adaptive optimization, CPU portability, general BLAS dispatch and hardware autotuning remain open. See CPU_OPTIMIZATION_SPECIFICATION.md and PERFORMANCE_COMPARISON.md.

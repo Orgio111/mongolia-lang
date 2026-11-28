@@ -1,3 +1,7 @@
+## Phase 25 qualification
+
+See V1_PERFORMANCE_BASELINE.md for Phase 24/25 CPU fixture observations and the separate compiler regression gate.
+
 ## Phase 24 development
 
 See LLM_BENCHMARK_REPORT.md for the measured CPU reference workload. Earlier phases contain no identical decoder benchmark for a speed comparison.
