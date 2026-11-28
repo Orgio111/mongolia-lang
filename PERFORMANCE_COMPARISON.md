@@ -1,3 +1,7 @@
+## Phase 24 development
+
+See LLM_BENCHMARK_REPORT.md for the measured CPU reference workload. Earlier phases contain no identical decoder benchmark for a speed comparison.
+
 # Phase 18 · CPU performance comparison
 
 Phase 17 and Phase 18 ran on the same AMD EPYC 9V74 virtual host, pinned to logical CPU 0. Strict 4×4 row-major f64 multiplication met the local improvement criterion in both runs. Each timing includes a changing input and a consumed output. Full-program launch, compilation and memory traversal use separate measurements.

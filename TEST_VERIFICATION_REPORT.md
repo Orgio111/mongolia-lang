@@ -1,3 +1,7 @@
+## Phase 24 development
+
+Python 3.12.14, NumPy 2.3.5, Linux x86-64. In experimental/inference, MN_TEST_COMPILER pointing to the existing Linux mn 0.4.0-dev.2 binary, python3 -m unittest -v test_decoder exited 0 (7 tests). python3 benchmark.py exited 0. The matrix projection ran in both syntax variants on both execution backends. Cargo debug/release builds, tests, fmt, clippy, cargo audit and Rust fuzz workflows were NOT EXECUTED: no Cargo on this host.
+
 # Phase 18 verification
 
 The verification bundle contains commands.json, the full phase-end SHA, environment, exit status and log for each exact-commit check. Run the locked workspace debug/release builds and tests, cargo fmt --all -- --check, and both default/all-feature Clippy with warnings denied. The development run counted 126 default tests in each build profile and 130 all-feature tests; the explicit real-tool CFG test runs separately. The regression suite preserves examples, Phase 11–15 behavior, MLIR verification, standalone installation and independent-build equality.

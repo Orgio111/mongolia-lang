@@ -1,3 +1,7 @@
+## Phase 24 development
+
+Eight-token untrained fixture; one sequence per call; host-side decoder; cooperative cancellation; no authenticated network service, distributed execution, trained-model quality or accelerator result.
+
 # Known limits · 0.4.0-dev.3
 
 Phase 18 performance evidence is local to one virtualized Linux AMD x86-64 host. AVX2 fallback has forced-path coverage. Non-AVX2 hardware, ARM, controlled thermal conditions, hardware counters and hosted CI remain outstanding. PGO, LTO and object reuse are isolated experiments. The opt-in fused numerical mode is specific to native matmul.

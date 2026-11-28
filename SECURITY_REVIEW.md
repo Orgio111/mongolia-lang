@@ -1,3 +1,7 @@
+## Phase 24 development
+
+Wrong length, extra bytes, invalid header/digest and correctly checksummed NaN inputs were rejected. Admission, cancellation and timeout tests recovered the slot. Filesystem paths and caller-supplied event objects are trusted; this in-process API shares its host process privileges.
+
 # Phase 18 native optimization boundary
 
 Build configuration parses four fixed numeric levels and one named contraction policy. Compiler flags are built from closed choices. A source file cannot supply arbitrary passes, target strings, instrumented profile paths or linker switches. The production driver creates and publishes artifacts using the Phase 17 private staging and exclusive link protocol. Fresh per-build objects avoid stale profile or cache reuse. The experiment scripts require a trusted host toolchain.

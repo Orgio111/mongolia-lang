@@ -1,3 +1,7 @@
+## Phase 24 development
+
+Added the experimental MNLM 1 fixture and offline CPU generation API on the development branch. Compiler and bytecode formats retain their prior versions.
+
 # Development update
 
 ## 0.4.0-dev.3 · Phase 18
