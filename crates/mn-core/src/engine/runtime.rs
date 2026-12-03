@@ -1,68 +1,16 @@
 use super::{
-    area, error, tensor, tensor::allocate, validate, CheckedProgram, Signatures, MAX_DEPTH,
-    MAX_OUTPUT, MAX_STEPS,
+    area, error,
+    tensor::allocate,
+    validate,
+    values::{self, Fuel, Value},
+    CheckedProgram, Signatures, MAX_DEPTH, MAX_STEPS,
 };
 use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt};
 use std::{borrow::Cow, collections::HashMap};
-#[derive(Clone, Debug)]
-enum Value<'ast> {
-    Int(i64),
-    Float(f64),
-    Bool(bool),
-    Str(Cow<'ast, str>),
-    Unit,
-    Tensor {
-        rows: usize,
-        cols: usize,
-        data: Vec<f64>,
-    },
-}
-/// Append only the bytes that fit the documented output budget. The machine and
-/// its partial output are dropped if a print or any later instruction fails.
-fn append_output(out: &mut String, text: &str, span: &Span) -> Result<(), Error> {
-    if text.len() > MAX_OUTPUT - out.len() {
-        return Err(error(span, "E_LIMIT", "output budget exceeded"));
-    }
-    out.try_reserve(text.len())
-        .map_err(|_| error(span, "E_ALLOCATION", "output allocation failed"))?;
-    out.push_str(text);
-    Ok(())
-}
-
-impl Value<'_> {
-    fn print_line(&self, out: &mut String, span: &Span) -> Result<(), Error> {
-        let mut append = |s: &str| append_output(out, s, span);
-        match self {
-            Self::Int(v) => append(&v.to_string())?,
-            Self::Float(v) => append(&format!("{v:?}"))?,
-            Self::Bool(v) => append(if *v { "true" } else { "false" })?,
-            Self::Str(v) => append(v)?,
-            Self::Unit => append("()")?,
-            Self::Tensor { cols, data, .. } => {
-                append("[")?;
-                for (index, row) in data.chunks_exact(*cols).enumerate() {
-                    if index != 0 {
-                        append(", ")?;
-                    }
-                    append("[")?;
-                    for (index, value) in row.iter().enumerate() {
-                        if index != 0 {
-                            append(", ")?;
-                        }
-                        append(&format!("{value:?}"))?;
-                    }
-                    append("]")?;
-                }
-                append("]")?;
-            }
-        }
-        append("\n")
-    }
-}
-
 struct Machine<'table, 'ast> {
     signatures: &'table Signatures<'ast>,
-    remaining: usize,
+    derivatives: &'ast HashMap<String, crate::frontend::Function>,
+    fuel: Fuel,
     output: String,
 }
 
@@ -76,7 +24,8 @@ impl CheckedProgram<'_> {
     pub fn run(&self) -> Result<String, Error> {
         let mut machine = Machine {
             signatures: &self.signatures,
-            remaining: MAX_STEPS,
+            derivatives: &self.derivatives,
+            fuel: Fuel(MAX_STEPS),
             output: String::new(),
         };
         machine.call("main", Vec::new(), 0, &Span { start: 0, end: 0 })?;
@@ -85,13 +34,6 @@ impl CheckedProgram<'_> {
 }
 
 impl<'ast> Machine<'_, 'ast> {
-    fn tick(&mut self, amount: usize, span: &Span) -> Result<(), Error> {
-        self.remaining = self
-            .remaining
-            .checked_sub(amount)
-            .ok_or_else(|| error(span, "E_LIMIT", "execution step budget exceeded"))?;
-        Ok(())
-    }
     fn call(
         &mut self,
         name: &str,
@@ -102,10 +44,20 @@ impl<'ast> Machine<'_, 'ast> {
         if depth >= MAX_DEPTH {
             return Err(error(span, "E_LIMIT", "call depth exceeded"));
         }
+<<<<<<< HEAD
+        self.fuel.tick(1, span)?;
+        let function = self
+=======
         self.tick(1, span)?;
         let &(_, function) = self
+<<<<<<< Updated upstream
+=======
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
             .signatures
             .get(name)
+            .map(|&(_, f)| f)
+            .or_else(|| self.derivatives.get(name))
             .ok_or_else(|| error(span, "E_NAME", "function unavailable"))?;
         let mut env = HashMap::new();
         env.try_reserve(args.len())
@@ -114,14 +66,30 @@ impl<'ast> Machine<'_, 'ast> {
             env.insert(name.as_str(), value);
         }
         for statement in &function.body {
-            self.tick(1, &function.span)?;
+            self.fuel.tick(1, &function.span)?;
             match statement {
-                Stmt::Let(name, _, expr) => {
+                Stmt::TryLet(name, _, expr) | Stmt::Let(name, _, expr) => {
                     let value = self.eval(expr, &env, depth + 1)?;
+                    let value = if matches!(statement, Stmt::TryLet(..)) {
+                        match values::propagate(value)? {
+                            std::ops::ControlFlow::Continue(v) => v,
+                            std::ops::ControlFlow::Break(v) => return Ok(v),
+                        }
+                    } else {
+                        value
+                    };
                     env.try_reserve(1).map_err(|_| {
                         error(&expr.span, "E_ALLOCATION", "frame allocation failed")
                     })?;
                     env.insert(name.as_str(), value);
+                }
+                Stmt::Each(seq, handler) => {
+                    let Value::Seq(data) = self.eval(seq, &env, depth + 1)? else {
+                        return Err(error(&seq.span, "E_TYPE", "invalid iteration value"));
+                    };
+                    for &v in data.iter() {
+                        self.call(handler, vec![Value::Int(v)], depth + 1, &seq.span)?;
+                    }
                 }
                 Stmt::Return(expr) => {
                     return if let Some(expr) = expr {
@@ -150,7 +118,7 @@ impl<'ast> Machine<'_, 'ast> {
         if depth > MAX_DEPTH {
             return Err(error(&expr.span, "E_LIMIT", "evaluation depth exceeded"));
         }
-        self.tick(1, &expr.span)?;
+        self.fuel.tick(1, &expr.span)?;
         match &expr.kind {
             ExprKind::Int(v) => Ok(Value::Int(*v)),
             ExprKind::Float(v) => Ok(Value::Float(*v)),
@@ -160,27 +128,32 @@ impl<'ast> Machine<'_, 'ast> {
                 let value = env
                     .get(name.as_str())
                     .ok_or_else(|| error(&expr.span, "E_NAME", "binding unavailable"))?;
-                match value {
-                    Value::Tensor { rows, cols, data } => {
-                        self.tick(data.len(), &expr.span)?;
-                        let mut copy = allocate(data.len(), &expr.span)?;
-                        copy.copy_from_slice(data);
-                        Ok(Value::Tensor {
-                            rows: *rows,
-                            cols: *cols,
-                            data: copy,
-                        })
+                values::read(value, &mut self.fuel, &expr.span)
+            }
+<<<<<<< HEAD
+            ExprKind::Cast(to, x) => values::cast(to, self.eval(x, env, depth + 1)?, &expr.span),
+            ExprKind::Neg(x) => values::negate(self.eval(x, env, depth + 1)?, &expr.span),
+=======
+            ExprKind::Cast(to, x) => {
+                use crate::frontend::Type;
+                match (to, self.eval(x, env, depth + 1)?) {
+                    (Type::I64, v @ Value::Int(_)) | (Type::F64, v @ Value::Float(_)) => Ok(v),
+                    (Type::F64, Value::Int(v)) => Ok(Value::Float(v as f64)),
+                    (Type::I64, Value::Float(v))
+                        if (-9223372036854775808.0..9223372036854775808.0).contains(&v) =>
+                    {
+                        Ok(Value::Int(v as i64))
                     }
-                    Value::Str(text) => {
-                        self.tick(text.len(), &expr.span)?;
-                        let mut copy = String::new();
-                        copy.try_reserve(text.len()).map_err(|_| {
-                            error(&expr.span, "E_ALLOCATION", "string allocation failed")
-                        })?;
-                        copy.push_str(text);
-                        Ok(Value::Str(Cow::Owned(copy)))
-                    }
-                    other => Ok(other.clone()),
+                    (Type::I64, Value::Float(_)) => Err(error(
+                        &expr.span,
+                        "E_CAST_RANGE",
+                        "value outside i64 conversion range",
+                    )),
+                    _ => Err(error(
+                        &expr.span,
+                        "E_CAST",
+                        "numeric operand required for conversion",
+                    )),
                 }
             }
             ExprKind::Cast(to, x) => {
@@ -213,6 +186,7 @@ impl<'ast> Machine<'_, 'ast> {
                 Value::Float(v) => Ok(Value::Float(-v)),
                 _ => Err(error(&expr.span, "E_TYPE", "invalid negation")),
             },
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
             ExprKind::Call(name, args) => {
                 let mut values = Vec::new();
                 values
@@ -222,6 +196,24 @@ impl<'ast> Machine<'_, 'ast> {
                     values.push(self.eval(arg, env, depth + 1)?);
                 }
                 self.call(name, values, depth + 1, &expr.span)
+            }
+            ExprKind::Match(x, arms) => {
+                let v = self.eval(x, env, depth + 1)?;
+                let (arm, payload) = values::select(v, &mut self.fuel, &expr.span)?;
+                self.call(&arms[arm].1, vec![payload], depth + 1, &expr.span)
+            }
+            ExprKind::Data(op, _, x) => values::data(
+                *op,
+                self.eval(x, env, depth + 1)?,
+                &mut self.fuel,
+                &expr.span,
+            ),
+            ExprKind::Builtin(op, args) => {
+                let values = args
+                    .iter()
+                    .map(|a| self.eval(a, env, depth + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                super::builtins::apply(*op, &values, &mut self.fuel, &expr.span)
             }
             ExprKind::Tensor(rows) => {
                 let cols = rows.first().map_or(0, Vec::len);
@@ -245,94 +237,8 @@ impl<'ast> Machine<'_, 'ast> {
             ExprKind::Binary(op, left, right) => {
                 let a = self.eval(left, env, depth + 1)?;
                 let b = self.eval(right, env, depth + 1)?;
-                match (a, b) {
-                    (Value::Int(x), Value::Int(y)) => {
-                        if *op == '/' && y == 0 {
-                            return Err(error(
-                                &expr.span,
-                                "E_DIV_ZERO",
-                                "integer division by zero",
-                            ));
-                        }
-                        let value = match op {
-                            '+' => x.checked_add(y),
-                            '-' => x.checked_sub(y),
-                            '*' => x.checked_mul(y),
-                            '/' => x.checked_div(y),
-                            _ => None,
-                        };
-                        value.map(Value::Int).ok_or_else(|| {
-                            error(&expr.span, "E_OVERFLOW", "integer arithmetic overflow")
-                        })
-                    }
-                    (Value::Float(x), Value::Float(y)) => Ok(Value::Float(float_op(*op, x, y))),
-                    (
-                        Value::Tensor {
-                            rows: m,
-                            cols: k,
-                            data: a,
-                        },
-                        Value::Tensor {
-                            rows: j,
-                            cols: n,
-                            data: b,
-                        },
-                    ) => {
-                        if *op == '@' {
-                            let size = tensor::product_area((m, k), (j, n), &expr.span)?;
-                            let cost = size.checked_mul(k).ok_or_else(|| {
-                                error(&expr.span, "E_LIMIT", "matrix work overflow")
-                            })?;
-                            self.tick(cost, &expr.span)?;
-                            let mut data = allocate(size, &expr.span)?;
-                            // Update contiguous rows. Each cell still accumulates
-                            // in increasing contraction-index order, starting at +0.
-                            for (left_row, output) in
-                                a.chunks_exact(k).zip(data.chunks_exact_mut(n))
-                            {
-                                for (&left, right_row) in left_row.iter().zip(b.chunks_exact(n)) {
-                                    for (cell, &right) in output.iter_mut().zip(right_row) {
-                                        *cell += left * right;
-                                    }
-                                }
-                            }
-                            Ok(Value::Tensor {
-                                rows: m,
-                                cols: n,
-                                data,
-                            })
-                        } else {
-                            if m != j || k != n {
-                                return Err(error(
-                                    &expr.span,
-                                    "E_SHAPE",
-                                    "elementwise shapes differ",
-                                ));
-                            }
-                            self.tick(a.len(), &expr.span)?;
-                            let mut data = allocate(a.len(), &expr.span)?;
-                            for ((out, x), y) in data.iter_mut().zip(a).zip(b) {
-                                *out = float_op(*op, x, y);
-                            }
-                            Ok(Value::Tensor {
-                                rows: m,
-                                cols: k,
-                                data,
-                            })
-                        }
-                    }
-                    _ => Err(error(&expr.span, "E_TYPE", "invalid arithmetic operands")),
-                }
+                values::binary(*op, a, b, &mut self.fuel, &expr.span)
             }
         }
-    }
-}
-fn float_op(op: char, x: f64, y: f64) -> f64 {
-    match op {
-        '+' => x + y,
-        '-' => x - y,
-        '*' => x * y,
-        '/' => x / y,
-        _ => f64::NAN,
     }
 }

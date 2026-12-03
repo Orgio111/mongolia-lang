@@ -1,0 +1,3 @@
+Done 50000 runs in 3 second(s)
+==318==LeakSanitizer has encountered a fatal error.
+==318==HINT: LeakSanitizer requires ptrace_scope to be disabled (e.g. echo 0 > /proc/sys/kernel/yama/ptrace_scope)

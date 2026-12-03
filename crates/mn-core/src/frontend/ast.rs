@@ -17,6 +17,14 @@ pub enum Type {
     Bool,
     String,
     Unit,
+    Named(String, super::Scalar),
+    Data(super::DataType),
+    Array(usize),
+    VectorI64,
+    MapI64,
+    SetI64,
+    OptionI64,
+    ResultI64,
     Tensor(usize, usize),
 }
 pub type Program = Vec<Function>;
@@ -44,11 +52,16 @@ pub enum ExprKind {
     Binary(char, Box<Expr>, Box<Expr>),
     Cast(Type, Box<Expr>),
     Neg(Box<Expr>),
+    Match(Box<Expr>, [(String, String); 2]),
+    Data(super::DataOp, super::DataType, Box<Expr>),
+    Builtin(super::Builtin, Vec<Expr>),
     Tensor(Vec<Vec<Expr>>),
 }
 #[derive(Clone, Debug)]
 pub enum Stmt {
+    Each(Expr, String),
     Let(String, Option<Type>, Expr),
+    TryLet(String, Option<Type>, Expr),
     Return(Option<Expr>),
     Print(Expr),
     Expr(Expr),

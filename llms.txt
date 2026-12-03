@@ -1,23 +1,35 @@
+<<<<<<< Updated upstream
 # Mongolia (.mn), 0.2.0-dev.1 development compiler
+=======
+<<<<<<< HEAD
+# Mongolia (.mn), 0.4.0-dev.3 development compiler
+=======
+# Mongolia (.mn), 0.2.0-dev.1 development compiler
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
 
 Compiler: mn. Native AI. Native Performance. This tagline is a mission, not a benchmark.
 Read SPEC.md, grammar.ebnf, ARCHITECTURE.md, STATUS.md and BUILD_REPORT.md before generating code.
 
 Supported: fn/функц, let/хувьсагч, return/буцаах, print/хэвлэх, true/үнэн,
 false/худал; types i64/бүхэл64, f64/бодит64, bool/логик, string/мөр,
-Tensor/Тензор and unit (). Additional reserved aliases (syntax proposed): mut/өөрчлөгдөх, const/тогтмол, if/хэрэв,
-else/үгүйбол, loop/давтах, while/зуур, for/бүр, in/дотор, break/зогсох,
-continue/үргэлжлэх, struct/бүтэц, enum/тоочилт, trait/шинж, impl/хэрэгжүүлэх,
-import/импорт, pub/нийтийн, grad/уламжлал, f32/бодит32, i32/бүхэл32.
+Tensor/Тензор and unit (). Executable additions: for/бүр, in/дотор, struct/бүтэц, enum/тоочилт, trait/шинж, impl/хэрэгжүүлэх, import/импорт, pub/нийтийн, module/модуль, as/гэж, Self/Өөрөө, match/тохируулах. The exact subset for each is in LANGUAGE_SPECIFICATION.md. Reserved future keywords include mut, const, if, else, loop, while, break, continue, grad, f32 and i32; see SPEC.md for the bilingual vocabulary.
 NFC XID identifiers; avoid Latin/Cyrillic inside a single name and confusable name collisions.
 Mixed-language keywords are allowed. Functions have typed parameters and explicit returns.
 Bindings are immutable. Arithmetic is exact-type i64 or f64; integer overflow traps.
 Tensor cells must be f64, rectangular and nonempty; static rank two only.
 Tensor<f64,[M,N]> uses positive integer dimensions. A[M,K] @ B[K,N] -> C[M,N].
 Explicit i64(e) and f64(e), including their Mongolian aliases, accept numeric operands. See LANGUAGE_SPECIFICATION_UPDATE.md.
+<<<<<<< Updated upstream
+=======
+<<<<<<< HEAD
+Use local explicit imports for std::core, math, tensor, collections, string and error. STANDARD_LIBRARY_SPECIFICATION.md lists the functions and the required qualifiers. Generic functions accept one scalar parameter, structs one scalar field, and enums two same-payload variants. Checked integer sequences support named iteration callbacks. Registry dependencies, unrestricted generics, higher-order AD and GPUs are future work.
+=======
+>>>>>>> Stashed changes
 No implicit scalar conversions, broadcasting, control flow, dynamic shapes, native AD, GPU,
 FFI, imports, package management, ownership checking or standard library module APIs yet.
 print is the implemented output primitive. Future documents are not executable specifications.
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
 
 Valid source:
 fn add(a: i64, b: i64) -> i64 { return a + b; }
@@ -27,9 +39,19 @@ Valid tensor source:
 fn main() { let A = [[1.0, 2.0]]; let B = [[3.0], [4.0]]; print(A @ B); }
 
 Tensor + - * / are elementwise for identical shapes only; unary minus accepts only i64 and f64.
-Commands: mn run FILE; mn check FILE; mn init [DIRECTORY]; mn --help; mn --version.
+Commands: mn build FILE_OR_DIRECTORY; mn test DIRECTORY; mn run FILE [--backend interpreter|vm]; mn compile FILE; mn verify FILE.mnbc; mn disasm FILE.mnbc; mn exec FILE.mnbc; mn check FILE; mn init [DIRECTORY]; mn --help; mn --version.
 Diagnostics: --lang en or --lang mn. Unsupported commands return errors.
 Common errors: undefined names, duplicate bindings, ragged tensors, wrong argument count,
 wrong parameter/return type, incompatible inner tensor dimensions, missing semicolons/braces.
 No tests or performance claims may be invented. This file is guidance; AI assistants are not
 assumed to discover or obey it automatically. See AGENTS.md for repository contribution rules.
+
+First-order AD accepts grad(f)(x), jvp(f)(x,v) and vjp(f)(x,w). See AD_API_REFERENCE.md.
+
+Phase 15 std::nn functions and mn-train train/resume/eval/inspect are documented in NEURAL_NETWORK_API.md and TRAINING_RUNTIME.md. Use REPRODUCIBLE_TRAINING_EXAMPLE.md for runnable commands.
+
+Phase 16 development feature: build mn-cli with --features mlir for mn emit-mlir FILE. It requires a version-checked mlir-opt 19.1.7 to emit verified IR. For source and backend limits see MIR_TO_MLIR_LOWERING.md. Normal mn build emits MNBC.
+
+Phase 17: mn build FILE --target cpu emits a standalone .native ELF on the tested Linux x86-64 GNU host with the mlir Cargo feature. See LINKER_INTEGRATION.md for prerequisites and KNOWN_LIMITATIONS.md for admission limits. The default build artifact is still .mnbc.
+
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.

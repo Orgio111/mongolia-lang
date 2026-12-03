@@ -1,0 +1,127 @@
+[
+  {
+    "command": "rustc -vV",
+    "exit": 0,
+    "log": "cmd-00.log"
+  },
+  {
+    "command": "cargo --version",
+    "exit": 0,
+    "log": "cmd-01.log"
+  },
+  {
+    "command": "uname -a",
+    "exit": 0,
+    "log": "cmd-02.log"
+  },
+  {
+    "command": "lscpu",
+    "exit": 1,
+    "log": "cmd-03.log"
+  },
+  {
+    "command": "git rev-parse HEAD",
+    "exit": 0,
+    "log": "cmd-04.log"
+  },
+  {
+    "command": "git branch --show-current",
+    "exit": 0,
+    "log": "cmd-05.log"
+  },
+  {
+    "command": "cargo build --workspace --locked",
+    "exit": 0,
+    "log": "cmd-06.log"
+  },
+  {
+    "command": "cargo build --release --workspace --locked",
+    "exit": 0,
+    "log": "cmd-07.log"
+  },
+  {
+    "command": "cargo test --workspace --locked",
+    "exit": 0,
+    "log": "cmd-08.log"
+  },
+  {
+    "command": "cargo fmt --all -- --check",
+    "exit": 0,
+    "log": "cmd-09.log"
+  },
+  {
+    "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "exit": 0,
+    "log": "cmd-10.log"
+  },
+  {
+    "command": "cargo audit",
+    "exit": 0,
+    "log": "cmd-11.log"
+  },
+  {
+    "command": "cargo audit --file fuzz/Cargo.lock",
+    "exit": 0,
+    "log": "cmd-12.log"
+  },
+  {
+    "command": "cargo test --release --workspace --locked",
+    "exit": 0,
+    "log": "cmd-13.log"
+  },
+  {
+    "command": "python scripts/verify.py",
+    "exit": 0,
+    "log": "cmd-14.log"
+  },
+  {
+    "command": "python scripts/phase13_project_conformance.py target/release/mn",
+    "exit": 0,
+    "log": "cmd-15.log"
+  },
+  {
+    "command": "python scripts/phase11_compat.py ../p13-base-target/release/mn target/release/mn",
+    "exit": 0,
+    "log": "cmd-16.log"
+  },
+  {
+    "command": "python scripts/phase12_diff.py target/release/mn",
+    "exit": 0,
+    "log": "cmd-17.log"
+  },
+  {
+    "command": "python scripts/check_matmul.py target/debug/mn target/release/mn --backend vm",
+    "exit": 0,
+    "log": "cmd-18.log"
+  },
+  {
+    "command": "python scripts/release/verify_docs.py target/release/mn",
+    "exit": 0,
+    "log": "cmd-19.log"
+  },
+  {
+    "command": "python scripts/verify_install.py",
+    "exit": 0,
+    "log": "cmd-20.log"
+  },
+  {
+    "command": "python scripts/release/inventory.py",
+    "exit": 0,
+    "log": "cmd-21.log"
+  },
+  {
+    "command": "python scripts/verify_reproducible.py",
+    "exit": 0,
+    "log": "cmd-22.log"
+  },
+  {
+    "command": "python scripts/release/build_binary.py x86_64-unknown-linux-gnu ../deliveries",
+    "exit": 0,
+    "log": "cmd-23.log"
+  },
+  {
+    "command": "python scripts/release/verify_binary.py ../deliveries/mn-0.2.0-dev.3-x86_64-unknown-linux-gnu.zip",
+    "exit": 0,
+    "log": "cmd-24.log"
+  }
+]

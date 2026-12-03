@@ -41,3 +41,10 @@ For a backend and supported profile, the observable result consists of validatio
 5. Public release needs named maintainers, verified names, reviewed bilingual terminology, release provenance and a supported-platform matrix. The [Phase 8 limitations](KNOWN_LIMITATIONS.md) remain applicable.
 
 **Traceability.** The original mandate covers design and implementation across sections 0–30. Its foundation and future requirements remain individually inventoried. The expansion contributes 50 workstreams and 620 item-level contracts. The integrated design reuses their identities, evidence and acceptance fields. Optional product brands and research areas have no effect on the foundation's executable grammar.
+
+## Phase 21.1 — OpenVINO inference
+
+Registered as a planned optional external model-inference backend under MACE.
+Expansion areas 7, 19, 34, 35, 36 and 39 share this integration. Implementation
+and per-device qualification are scheduled subject to dependency readiness.
+[Phase 21.1 contract and acceptance gates](PHASE_21_1_EXECUTION_PLAN.md).

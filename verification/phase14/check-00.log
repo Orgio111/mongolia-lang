@@ -1,0 +1,4 @@
+    Blocking waiting for file lock on package cache
+   Compiling mn-core v0.3.0-dev.1 (/workspace/scratch/b590b31c351d/p14/crates/mn-core)
+   Compiling mn-cli v0.3.0-dev.1 (/workspace/scratch/b590b31c351d/p14/crates/mn-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.63s

@@ -292,7 +292,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
         } else if source[i..].starts_with("->") {
             i += 2;
             TokenKind::Arrow
-        } else if "(){}[],:;=+-*/@<>".contains(c) {
+        } else if "(){}[],:;=+-*/@<>.?".contains(c) {
             i += c.len_utf8();
             TokenKind::Symbol(c)
         } else {

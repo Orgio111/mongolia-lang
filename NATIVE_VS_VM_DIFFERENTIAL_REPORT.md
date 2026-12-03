@@ -1,0 +1,7 @@
+# Native executable versus MNVM
+
+The suite builds a new ELF for every fixture with each native profile, runs it as a child and compares the full tuple (exit status, stdout bytes, stderr bytes) to source execution on MNVM. The oracle runs with the same diagnostic language. The 26 fixtures cover signed integer overflow including negation and division, zero division after prior output, IEEE infinities, NaNs, signed zero, cancellation sensitive to FMA, calls, imported Unicode traps, both nominal match arms, English and Mongolian matrices, rectangular kernels and seeded arithmetic. All 52 comparisons passed in local testing. Both profiles use strict arithmetic.
+
+The same suite checks shape rejection, unsupported source operations, missing tools, usage, linker errors, destination collisions, standalone execution and deterministic binary bytes for builds in independent directories. It checks DWARF source filenames and absence of LLVM/MLIR from runtime dependencies. The default bytecode artifact is independently executed and compared with the native executable on the same input. The Phase 16 runner suite still tests 23 modules, plus a separate explicit MIR branch test. General looping bytecode, uncommon FP environments, all possible source programs and other platforms remain outside this evidence.
+
+Reproduce with `python3 scripts/phase17_native.py target/native-install/bin/mn /usr/lib/llvm-19/bin` after following LINKER_INTEGRATION.md. The end-commit verification archive contains the exact command results.

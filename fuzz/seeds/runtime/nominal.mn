@@ -1,0 +1,10 @@
+struct Boxed<T>{value:T}
+enum Choice<T>{One(T),Two(T)}
+fn lift<T>(x:T)->Boxed<T>{return Boxed::new(x);}
+fn twice(n:i64)->i64{return n+n;}
+fn unused(n:i64)->i64{return n/0;}
+fn main(){
+    let r=lift(21);
+    let x=Choice::Two(r.value);
+    print(match x {Two(k)=>twice(k),One(n)=>unused(n)});
+}

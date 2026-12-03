@@ -1,0 +1,3 @@
+# Single-sequence KV cache
+
+Sequence.step appends one projected key and value before computing attention. Consequently position t attends to positions 0 through t inclusive. Independent requests own independent arrays; the runtime never pads or reuses a prefix across requests. The represented payload is 2 × 8 × 8 = 128 bytes per consumed token on the tested host. At 32 positions the payload reaches 4096 bytes. Python allocator capacity, transient scores, embeddings and object headers are additional costs. Tests check payload length, horizon rejection, and equality to a separately masked full-sequence computation at every position. The service only supports batches of size one.

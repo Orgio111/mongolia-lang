@@ -1,0 +1,2 @@
+crates/mn-cli/src/native/bridge.c:48:31: optimized: loop vectorized using 32 byte vectors
+crates/mn-cli/src/native/bridge.c:48:31: optimized: loop vectorized using 16 byte vectors

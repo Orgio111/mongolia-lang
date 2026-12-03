@@ -1,0 +1,11 @@
+4:	.type	four_columns_avx2, @function
+5:four_columns_avx2:
+23:	vmulpd	(%rsi,%rcx), %ymm0, %ymm0
+24:	vaddpd	%ymm0, %ymm1, %ymm1
+37:	.size	four_columns_avx2, .-four_columns_avx2
+125:	movq	__cpu_model@GOTPCREL(%rip), %rdx
+145:	mulpd	%xmm1, %xmm0
+146:	addpd	%xmm0, %xmm3
+148:	mulpd	%xmm1, %xmm0
+149:	addpd	%xmm0, %xmm2
+272:	jmp	four_columns_avx2

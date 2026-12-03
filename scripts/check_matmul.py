@@ -21,7 +21,7 @@ def product(left, right):
     return [[sum(x * y for x, y in zip(row, col)) for col in zip(*right)] for row in left]
 
 
-def compare(binaries, seed):
+def compare(binaries, seed, backend=None):
     rng = random.Random(seed)
     completed = 0
     with tempfile.TemporaryDirectory() as directory:
@@ -39,7 +39,7 @@ def compare(binaries, seed):
             path.write_text(source, encoding="utf-8")
             observations = []
             for binary in binaries:
-                run = subprocess.run([str(binary), "run", str(path)], capture_output=True,
+                run = subprocess.run([str(binary), "run", str(path), *(["--backend",backend] if backend else [])], capture_output=True,
                                      encoding="utf-8", timeout=10)
                 observations.append((run.returncode, run.stdout, run.stderr))
                 if valid:
@@ -58,5 +58,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs=2, type=Path, metavar="BINARY")
     parser.add_argument("--seed", type=int, default=20261118)
+    parser.add_argument("--backend",choices=("interpreter","vm"))
     args = parser.parse_args()
-    compare([path.resolve() for path in args.binaries], args.seed)
+    compare([path.resolve() for path in args.binaries], args.seed,args.backend)

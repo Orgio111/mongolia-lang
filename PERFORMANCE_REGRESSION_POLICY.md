@@ -1,0 +1,5 @@
+# CPU performance gates
+
+The local improvement gate requires a 4×4 row-major f64 ABI call to take at least 10% less time than the Phase 17 implementation on two separately seeded, CPU-pinned runs. Require the lower endpoint of each 95% bootstrap interval for the paired old/new speed ratio to exceed 1.10. Use identical source inputs, compiler flags and checksums. Before considering any timing, compare every admitted positive shape with a scalar oracle, including both input pointers referring to the same buffer. Also run the native differential suite.
+
+Flag a median slowdown above 10% for the other kernel sizes. For full programs, flag increases above 20% for compile time, 15% for execution time or peak RSS, and 5% for executable size against Phase 17 on the same host. These are investigation thresholds. Record workload, sample count and limitations even when there is no statistically resolved difference. Cut a public candidate only after independent controlled-host replication and disposition of outstanding regressions. Withhold cross-hardware performance claims until measured on those targets.

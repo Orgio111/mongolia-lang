@@ -1,0 +1,4 @@
+   Compiling mn-core v0.4.0-dev.1 (/workspace/scratch/b590b31c351d/p16/crates/mn-core)
+   Compiling mn-train v0.4.0-dev.1 (/workspace/scratch/b590b31c351d/p16/crates/mn-train)
+   Compiling mn-cli v0.4.0-dev.1 (/workspace/scratch/b590b31c351d/p16/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 2.87s

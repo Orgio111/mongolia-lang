@@ -1,0 +1,25 @@
+Linux 6.18.57 x86_64 GNU/Linux
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+binary: rustc
+commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+commit-date: 2026-11-09
+host: x86_64-unknown-linux-gnu
+release: 1.100.0
+LLVM version: 23.1.5
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+cc (Debian 14.2.0-19) 14.2.0
+GNU ld (GNU Binutils for Debian) 2.44
+ldd (Debian GLIBC 2.41-12+deb13u4) 2.41
+Debian LLVM version 19.1.7
+c99c610bb8a03bf15592b6fd8429c6995c7d6064d7286e70640614bbddfb435f  /tmp/mn17tools/usr/lib/llvm-19/bin/mlir-opt
+Debian LLVM version 19.1.7
+2451bff04e1291e56f273d364360f5e160c8f01f1b2fb2dacdb3eee8df346a96  /tmp/mn17tools/usr/lib/llvm-19/bin/mlir-translate
+Debian LLVM version 19.1.7
+6d32545b2590f82c9b2d5021b8c13236225b1241728ffb123f77956940f9f87a  /tmp/mn17tools/usr/lib/llvm-19/bin/opt
+Debian LLVM version 19.1.7
+757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790  /tmp/mn17tools/usr/lib/llvm-19/bin/llc
+9bf659b3f468ce49e4c2257470ad510a3019c55127ba0fa34287e488358ecb4b  /tmp/mlir-19-tools.deb
+0b1b7263f4f45e261099240fdbf00fc14b42b88410fd829e041bf83ea45866cb  /tmp/llvm-19.deb
+a23ecab8ff08f09ad8c80602c2c5df7f49e09c25905cb8975902e101bf72635f  /usr/bin/x86_64-linux-gnu-gcc-14
+d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b  /usr/bin/x86_64-linux-gnu-ld.bfd
+3523f50f635d2a1ea47518a392451f2854b92823ceaf1345fb806099dd1a3b8a  /lib/x86_64-linux-gnu/libLLVM.so.19.1

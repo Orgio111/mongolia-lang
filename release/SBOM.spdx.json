@@ -2,8 +2,18 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
+<<<<<<< Updated upstream
   "name": "mn-0.2.0-dev.1-cargo",
   "documentNamespace": "urn:mn:spdx:9bbd7f6bfe81747c47643dcb8e0958f8521477033d5b3a13664f6a74bd1c0829",
+=======
+<<<<<<< HEAD
+  "name": "mn-0.4.0-dev.3-cargo",
+  "documentNamespace": "urn:mn:spdx:929980eadaf835f5afd8165c9fe62c91860d85b24d802a9f14d3f1cf08f76831",
+=======
+  "name": "mn-0.2.0-dev.1-cargo",
+  "documentNamespace": "urn:mn:spdx:9bbd7f6bfe81747c47643dcb8e0958f8521477033d5b3a13664f6a74bd1c0829",
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -11,6 +21,7 @@
     ]
   },
   "documentDescribes": [
+<<<<<<< Updated upstream
     "SPDXRef-mn-cli-0.2.0-dev.1"
   ],
   "packages": [
@@ -18,6 +29,26 @@
       "SPDXID": "SPDXRef-mn-cli-0.2.0-dev.1",
       "name": "mn-cli",
       "versionInfo": "0.2.0-dev.1",
+=======
+<<<<<<< HEAD
+    "SPDXRef-mn-cli-0.4.0-dev.3",
+    "SPDXRef-mn-train-0.4.0-dev.3"
+  ],
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "name": "mn-cli",
+      "versionInfo": "0.4.0-dev.3",
+=======
+    "SPDXRef-mn-cli-0.2.0-dev.1"
+  ],
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-mn-cli-0.2.0-dev.1",
+      "name": "mn-cli",
+      "versionInfo": "0.2.0-dev.1",
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -25,9 +56,31 @@
       "licenseDeclared": "MIT OR Apache-2.0"
     },
     {
+<<<<<<< Updated upstream
       "SPDXID": "SPDXRef-mn-core-0.2.0-dev.1",
       "name": "mn-core",
       "versionInfo": "0.2.0-dev.1",
+=======
+<<<<<<< HEAD
+      "SPDXID": "SPDXRef-mn-core-0.4.0-dev.3",
+      "name": "mn-core",
+      "versionInfo": "0.4.0-dev.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-mn-train-0.4.0-dev.3",
+      "name": "mn-train",
+      "versionInfo": "0.4.0-dev.3",
+=======
+      "SPDXID": "SPDXRef-mn-core-0.2.0-dev.1",
+      "name": "mn-core",
+      "versionInfo": "0.2.0-dev.1",
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -101,24 +154,63 @@
   ],
   "relationships": [
     {
+<<<<<<< Updated upstream
       "spdxElementId": "SPDXRef-mn-cli-0.2.0-dev.1",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-core-0.2.0-dev.1"
     },
     {
       "spdxElementId": "SPDXRef-mn-core-0.2.0-dev.1",
+=======
+<<<<<<< HEAD
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",
+=======
+      "spdxElementId": "SPDXRef-mn-cli-0.2.0-dev.1",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.2.0-dev.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-core-0.2.0-dev.1",
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-ident-1.0.22"
     },
     {
+<<<<<<< Updated upstream
       "spdxElementId": "SPDXRef-mn-core-0.2.0-dev.1",
+=======
+<<<<<<< HEAD
+      "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",
+=======
+      "spdxElementId": "SPDXRef-mn-core-0.2.0-dev.1",
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-normalization-0.1.24"
     },
     {
+<<<<<<< Updated upstream
       "spdxElementId": "SPDXRef-mn-core-0.2.0-dev.1",
+=======
+<<<<<<< HEAD
+      "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",
+=======
+      "spdxElementId": "SPDXRef-mn-core-0.2.0-dev.1",
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-script-0.5.8"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-train-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
     },
     {
       "spdxElementId": "SPDXRef-unicode-normalization-0.1.24",

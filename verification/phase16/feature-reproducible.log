@@ -1,0 +1,48 @@
+   Compiling tinyvec v1.13.3
+   Compiling unicode-ident v1.0.22
+   Compiling unicode-script v0.5.8
+   Compiling unicode-normalization v0.1.24
+   Compiling mn-core v0.4.0-dev.1 (/tmp/tmpe_lnl8bm/tree-one/crates/mn-core)
+   Compiling mn-train v0.4.0-dev.1 (/tmp/tmpe_lnl8bm/tree-one/crates/mn-train)
+   Compiling mn-cli v0.4.0-dev.1 (/tmp/tmpe_lnl8bm/tree-one/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 4.33s
+   Compiling tinyvec v1.13.3
+   Compiling unicode-script v0.5.8
+   Compiling unicode-ident v1.0.22
+   Compiling unicode-normalization v0.1.24
+   Compiling mn-core v0.4.0-dev.1 (/tmp/tmpe_lnl8bm/longer-source-path-two/crates/mn-core)
+   Compiling mn-cli v0.4.0-dev.1 (/tmp/tmpe_lnl8bm/longer-source-path-two/crates/mn-cli)
+   Compiling mn-train v0.4.0-dev.1 (/tmp/tmpe_lnl8bm/longer-source-path-two/crates/mn-train)
+    Finished `release` profile [optimized] target(s) in 3.68s
+{
+  "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5\n",
+  "first": {
+    "mn": {
+      "bytes": 1624088,
+      "sha256": "b1a4b42e0c3fe28e92b07546aea76e7a52aba22299cea35075b67f307b508253"
+    },
+    "matmul.mlir": {
+      "bytes": 6361,
+      "sha256": "6d0c2c5467b59c1e2177676d0263c95cebb8523b825791f0d9f5c6c044fe2c6b"
+    },
+    "mn-train": {
+      "bytes": 1421264,
+      "sha256": "473cf78454cfb39dd2e8fbdad845ce806b38b8532fa1e9b6019f3581cfa2cc76"
+    }
+  },
+  "second": {
+    "mn": {
+      "bytes": 1624088,
+      "sha256": "b1a4b42e0c3fe28e92b07546aea76e7a52aba22299cea35075b67f307b508253"
+    },
+    "matmul.mlir": {
+      "bytes": 6361,
+      "sha256": "6d0c2c5467b59c1e2177676d0263c95cebb8523b825791f0d9f5c6c044fe2c6b"
+    },
+    "mn-train": {
+      "bytes": 1421264,
+      "sha256": "473cf78454cfb39dd2e8fbdad845ce806b38b8532fa1e9b6019f3581cfa2cc76"
+    }
+  },
+  "equal": true
+}

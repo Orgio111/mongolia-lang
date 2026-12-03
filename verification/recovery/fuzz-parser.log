@@ -1,0 +1,4 @@
+     Running `../rec-fuzz-target/x86_64-unknown-linux-gnu/release/parser -artifact_prefix=/workspace/scratch/b590b31c351d/mn-recovered/fuzz/artifacts/parser/ -runs=50000 -seed=20261119 -max_len=4096 -timeout=10 ../rec-corpus/parser fuzz/seeds/parser`
+#6	INITED cov: 828 ft: 1332 corp: 5/796b exec/s: 0 rss: 34Mb
+#50000	DONE   cov: 1474 ft: 4109 corp: 482/57Kb lim: 265 exec/s: 16666 rss: 220Mb
+Done 50000 runs in 3 second(s)

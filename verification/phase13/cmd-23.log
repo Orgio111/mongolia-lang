@@ -1,0 +1,15 @@
+   Compiling tinyvec v1.13.3
+   Compiling unicode-script v0.5.8
+   Compiling unicode-ident v1.0.22
+   Compiling unicode-normalization v0.1.24
+   Compiling mn-core v0.2.0-dev.3 (/tmp/tmpj8oxd8w1/one/crates/mn-core)
+   Compiling mn-cli v0.2.0-dev.3 (/tmp/tmpj8oxd8w1/one/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 4.03s
+   Compiling tinyvec v1.13.3
+   Compiling unicode-ident v1.0.22
+   Compiling unicode-script v0.5.8
+   Compiling unicode-normalization v0.1.24
+   Compiling mn-core v0.2.0-dev.3 (/tmp/tmpj8oxd8w1/independent-two/crates/mn-core)
+   Compiling mn-cli v0.2.0-dev.3 (/tmp/tmpj8oxd8w1/independent-two/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 3.70s
+e3c3ed95308671302b5050fcd8032b0b1de18a18f5e0a7ba4a4940e0a1daae7d  mn-0.2.0-dev.3-x86_64-unknown-linux-gnu.zip

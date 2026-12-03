@@ -1,0 +1,3 @@
+     Running `../rec-fuzz-target/x86_64-unknown-linux-gnu/release/bytecode -artifact_prefix=/workspace/scratch/b590b31c351d/p13-recovered/fuzz/artifacts/bytecode/ -runs=50000 -seed=20261119 -max_len=4096 -timeout=10 ../p13-corpus/bytecode fuzz/seeds/bytecode`
+#50000	DONE   cov: 878 ft: 2173 corp: 268/301Kb lim: 3095 exec/s: 16666 rss: 404Mb
+Done 50000 runs in 3 second(s)

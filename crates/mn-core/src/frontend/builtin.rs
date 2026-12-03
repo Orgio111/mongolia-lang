@@ -1,0 +1,88 @@
+//! Stable standard operation identifiers and type signatures, shared by the verifier and frontend.
+use super::{error, Error, Span, Type};
+use Type::*;
+pub const COLLECTION_LIMIT: usize = 4096;
+macro_rules! operations {
+    ($( $id:literal $op:ident $($name:literal)? ($n:literal) ),+ $(,)?)=>{
+        #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+        #[repr(u8)]
+        pub enum Builtin { $($op=$id),+ }
+        impl Builtin {
+            pub fn from_id(id:usize)->Option<Self>{Some(match id{$($id=>Self::$op,)+ _=>return None})}
+            pub fn named(name:&str)->Option<Self>{Some(match name{$($($name=>Self::$op,)?)+ _=>return None})}
+            pub fn arity(self)->usize{match self{$(Self::$op=>$n,)+}}
+        }
+    }
+}
+operations! {
+0 ArrayLiteral "" (0),
+1 Vector "std::collections::vector" (1),
+2 Push "std::collections::push" (2),
+3 Get "std::collections::get" (2),
+4 Length "std::collections::len" (1),
+5 Range "std::collections::range" (1),
+6 Fold "std::collections::sum" (1),
+7 MapNew "std::collections::map" (0),
+8 Put "std::collections::put" (3),
+9 Lookup "std::collections::lookup" (2),
+10 SetNew "std::collections::set" (0),
+11 Insert "std::collections::insert" (2),
+12 Contains "std::collections::contains" (2),
+13 SomeInt "std::error::some" (1),
+14 NoneInt "std::error::none" (0),
+15 Unwrap "std::error::unwrap_or" (2),
+16 OkInt "std::error::ok" (1),
+17 ErrInt "std::error::err" (1),
+18 IsOk "std::error::is_ok" (1),
+19 Recover "std::error::recover" (2),
+20 Chars "std::string::chars" (1),
+21 Bytes "std::string::bytes" (1),
+22 Transpose "std::tensor::transpose" (1),
+23 Sum "std::tensor::sum" (1),
+24 Rows "std::tensor::rows" (1),
+25 Cols "std::tensor::cols" (1),
+26 IsSome "std::error::is_some" (1),
+27 CheckedDiv "std::error::checked_div" (2),
+28 ErrorCode "std::error::code" (1),
+29 Assert "std::core::assert" (1),
+30 AdFill (2),
+31 AdCell (2)
+}
+impl Builtin {
+    pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
+        use Builtin::*;
+        let ty = match (self, args) {
+            (Assert, [Bool]) => Unit,
+            (ArrayLiteral, x) if x.len() <= COLLECTION_LIMIT && x.iter().all(|t| *t == I64) => {
+                Array(x.len())
+            }
+            (Vector, [Array(_)]) | (Push, [VectorI64, I64]) | (Range, [I64]) => VectorI64,
+            (Get, [VectorI64 | Array(_), I64])
+            | (Lookup, [MapI64, I64])
+            | (SomeInt, [I64])
+            | (NoneInt, []) => OptionI64,
+            (Length, [Array(_) | VectorI64 | MapI64 | SetI64])
+            | (Fold, [VectorI64 | Array(_)])
+            | (Recover, [ResultI64, I64])
+            | (Unwrap, [OptionI64, I64])
+            | (Bytes | Chars, [String])
+            | (Rows | Cols, [Tensor(..)]) => I64,
+            (MapNew, []) | (Put, [MapI64, I64, I64]) => MapI64,
+            (SetNew, []) | (Insert, [SetI64, I64]) => SetI64,
+            (Contains, [SetI64, I64]) | (IsOk, [ResultI64]) | (IsSome, [OptionI64]) => Bool,
+            (CheckedDiv, [I64, I64]) | (OkInt | ErrInt, [I64]) => ResultI64,
+            (ErrorCode, [ResultI64]) => OptionI64,
+            (Transpose, [Tensor(r, c)]) => Tensor(*c, *r),
+            (Sum, [Tensor(..)]) | (AdCell, [Tensor(..), I64]) => F64,
+            (AdFill, [Tensor(r, c), F64]) => Tensor(*r, *c),
+            _ => {
+                return Err(error(
+                    span,
+                    "E_TYPE",
+                    format!("invalid argument types for {self:?}"),
+                ))
+            }
+        };
+        Ok(ty)
+    }
+}

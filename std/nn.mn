@@ -1,0 +1,27 @@
+module std::nn;
+import std::tensor as t;
+
+pub fn dense(x: f64, w: f64, b: f64) -> f64 {
+    return w * x + b;
+}
+
+pub fn square(x: f64) -> f64 {
+    return x * x;
+}
+
+pub fn squared_error(prediction: f64, target: f64) -> f64 {
+    return square(prediction - target);
+}
+
+pub fn mlp(p: Tensor<f64,[7,1]>, x: f64) -> f64 {
+    let w0 = t::sum([[1.0,0.0,0.0,0.0,0.0,0.0,0.0]] @ p);
+    let b0 = t::sum([[0.0,1.0,0.0,0.0,0.0,0.0,0.0]] @ p);
+    let w1 = t::sum([[0.0,0.0,1.0,0.0,0.0,0.0,0.0]] @ p);
+    let b1 = t::sum([[0.0,0.0,0.0,1.0,0.0,0.0,0.0]] @ p);
+    let v0 = t::sum([[0.0,0.0,0.0,0.0,1.0,0.0,0.0]] @ p);
+    let v1 = t::sum([[0.0,0.0,0.0,0.0,0.0,1.0,0.0]] @ p);
+    let c  = t::sum([[0.0,0.0,0.0,0.0,0.0,0.0,1.0]] @ p);
+    let h0 = square(dense(x,w0,b0));
+    let h1 = square(dense(x,w1,b1));
+    return (v0*h0 + v1*h1) + c;
+}

@@ -1,5 +1,49 @@
+## Phase 25 qualification
+
+Phase 25 adds a qualification runner and a production SPDX consistency check. v1.0 remains on hold.
+
+## Phase 24 development
+
+Added the experimental MNLM 1 fixture and offline CPU generation API on the development branch. Compiler and bytecode formats retain their prior versions.
+
+# Development update
+
+## 0.4.0-dev.3 · Phase 18
+
+Native O0–O3 builds use LLVM optimization pipelines and verified strict matmul. The four-column kernel selects AVX2 on capable CPUs. Explicit contract-matmul enables fused accumulation for that artifact. Added numerical, dispatch, PGO, link and performance tests. No source grammar or bytecode format change.
+
+## 0.4.0-dev.2 · Phase 17
+
+Added CPU AOT build and profile selection on Linux x86-64 GNU, strict row-major matmul, source line tables, recoverable arithmetic traps and atomic executable creation. The bytecode format and default compiler commands retain their Phase 16 behavior.
+
+## 0.4.0-dev.1 · Phase 16
+
+Added optional verified MIR-to-MLIR emission for bounded CPU scalar, match and static matrix programs. The command uses mlir-opt 19.1.7. The existing source execution and bytecode formats retain their behavior.
+
+## 0.3.0-dev.2 · Phase 15
+
+Adds a binary64 CPU neural-network module and optional mn-train runner. The runner supports deterministic mini-batches, SGD, Adam and AdamW, bounded CSV input, forward-only evaluation and versioned checkpoints with optimizer state. Existing source syntax and the MNBC wire format are preserved.
+
+## 0.3.0-dev.1 · Phase 14
+
+Adds bilingual first-order AD, typed scalar and matrix derivative rules, bounded expansion and checked MNBC 3 tensor helpers. Prior image formats remain readable.
+
+## 0.2.0-dev.3 · Phase 13
+
+Adds local module graphs and re-exports, bounded generic functions and data, static unary traits, exhaustive binary-enum handlers, integer collections and propagation, sequence iteration, tensor transpose/reduction, Unicode string inspection, project build/test commands and effect summaries. MNBC 2 carries extension instructions. The writer retains MNBC 1 for the legacy subset. See PHASE_13_REPORT.md and V0.2.0_RELEASE_READINESS.md.
+
 # Changelog
 
+<<<<<<< Updated upstream
+=======
+<<<<<<< HEAD
+## 0.2.0-dev.2 · recovered Phase 12
+
+Adds verified typed MIR, MNBC 1, portable VM execution and opt-in backend selection. See PHASE_12_REPORT.md for the reconstruction and fresh local gates.
+
+=======
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
 ## 0.2.0-dev.1 · Phase 11
 
 Resolves functions and immutable locals to deterministic IDs, verifies typed HIR before execution and exposes a canonical dump on CheckedProgram. Both keyword sets support explicit numeric conversions. Adds an experimental axis-equality API for future tensor shape guards. See LANGUAGE_SPECIFICATION_UPDATE.md.
@@ -25,3 +69,15 @@ The [Phase 8 report](PHASE_8_REPORT.md) records the corrected v0.1.0 Linux candi
 Initial bilingual frontend, static checker, rank-2 f64 tensor interpreter, CLI, conformance tests,
 versioned specification and future architecture proposals. See BUILD_REPORT for verification.
 Not a stable ABI or production GPU/AI release.
+
+## Phase 20 development checkpoint
+
+Experimental CUDA worker adds MN_CUDA_DEVICE, MN_CUDA_BUDGET_BYTES, explicit launch stream, completion event and context ownership. See PHASE_20_REPORT.md.
+
+## Phase 21 development
+
+Experimental native WebGPU transpose preserves f64 storage bits. See WEBGPU_BACKEND_SPEC.md.
+
+## Phase 22 development
+
+Added standalone mn-lsp and instruction-level mn-debug. See EDITOR_EXTENSION_GUIDE.md.

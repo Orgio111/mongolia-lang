@@ -1,0 +1,7 @@
+seed=15003 batch=4 3 optimizers x 2 backends x 6 steps x 7 parameters
+max weight error=3.3306691e-16; initial batch max finite-difference error=1.2265544e-10
+sgd 6-step full-dataset MSE: 0.579450013591 -> 0.267812148714
+adam 6-step full-dataset MSE: 0.579450013591 -> 0.228693823982
+adamw 6-step full-dataset MSE: 0.579450013591 -> 0.228932942739
+24-step Adam full-dataset MSE: 0.579450013591 -> 0.0296568900058
+Full, split and cross-backend checkpoints agree byte for byte. Negative cases passed.

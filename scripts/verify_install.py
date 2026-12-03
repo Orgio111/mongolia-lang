@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Install the packaged CLI into a temporary directory and exercise its public commands."""
+from project_examples import verify_projects
 import json
 import os
 from pathlib import Path
@@ -32,7 +33,8 @@ def verify(binary, project, runner=()):
 
     cases = json.loads((ROOT / "verification/examples.json").read_text(encoding="utf-8"))
     files = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "examples").rglob("*.mn"))
-    if sorted(c["file"] for c in cases) != files:
+    projects=verify_projects(ROOT,binary,runner)
+    if sorted([c["file"] for c in cases]+list(projects)) != files:
         raise SystemExit("example inventory differs from the expected outputs")
     for case in cases:
         path = case["file"]
