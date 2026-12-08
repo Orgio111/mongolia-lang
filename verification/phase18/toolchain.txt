@@ -1,0 +1,21 @@
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+binary: rustc
+commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+commit-date: 2026-11-09
+host: x86_64-unknown-linux-gnu
+release: 1.100.0
+LLVM version: 23.1.5
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+gcc (Debian 14.2.0-19) 14.2.0
+ldd (Debian GLIBC 2.41-12+deb13u5) 2.41
+Debian LLVM version 19.1.7
+  Optimized build.
+  Default target: x86_64-pc-linux-gnu
+  Host CPU: znver4
+Debian clang version 19.1.7 (3+b1)
+Target: x86_64-pc-linux-gnu
+Thread model: posix
+InstalledDir: /tmp/mn18tools/usr/lib/llvm-19/bin
+Linux 6.18.57 x86_64
+model name	: AMD EPYC 9V74 80-Core Processor
+81ae3333374b83a114a634621b7cdf10c94660e3

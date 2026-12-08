@@ -1,0 +1,7 @@
+502a6627f6239d2cbe16bcba539648435a355592
+## phase-14-autodiff
+mn 0.3.0-dev.1
+2d31bfcd9cfe4f6312309daed4f62a81e6c800bec6d1bcbf7e76912a47f965ac  ../p14/target/release/mn
+seed=14003; 24 scalar and 6 tensor coordinates checked
+max absolute centered-difference error: scalar=3.18739e-09, tensor=2.00775e-10
+Analytic, duality, bilingual, module, backend, image and rejection checks passed.

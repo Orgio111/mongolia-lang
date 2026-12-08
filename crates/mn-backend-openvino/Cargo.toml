@@ -1,0 +1,13 @@
+[package]
+name = "mn-backend-openvino"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+sdk = []
+
+[[bin]]
+name = "mn-infer"
+path = "src/main.rs"
+required-features = ["sdk"]

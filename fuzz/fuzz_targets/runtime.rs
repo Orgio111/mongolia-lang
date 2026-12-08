@@ -10,6 +10,10 @@ fuzz_target!(|source: &str| {
                 assert!(source.get(e.span.start..e.span.end).is_some());
             }
             assert_eq!(result, checked.run());
+            let mir = checked.mir().unwrap();
+            for opt in [false, true] {
+                assert_eq!(result, mir.compile(opt).unwrap().run());
+            }
         }
     }
 });

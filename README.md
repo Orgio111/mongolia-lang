@@ -1,79 +1,32 @@
+<<<<<<< Updated upstream
 # Mongolia (.mn) — v0.2.0-dev.1 · Phase 11
 
 **Development branch.** Read [the Phase 11 report](PHASE_11_REPORT.md) and [language update](LANGUAGE_SPECIFICATION_UPDATE.md) for typed HIR, explicit numeric conversions and verification. Build this checkout with Cargo for the development compiler. The distribution information below refers to the stable Phase 10 candidate.
+=======
+<<<<<<< HEAD
+# Mongolia (.mn)
+=======
+# Mongolia (.mn) — v0.2.0-dev.1 · Phase 11
+>>>>>>> Stashed changes
 
-**Compiler v0.1.2 · language specification 0.1 revision 1 · architecture edition v3.0.** [Install mn](INSTALLATION_GUIDE.md), [start writing programs](docs/USER_GUIDE.md), or read the [platform results](PLATFORM_SUPPORT_MATRIX.md) and [release gate](RELEASE_READINESS.md).
+**Development branch.** Read [the Phase 11 report](PHASE_11_REPORT.md) and [language update](LANGUAGE_SPECIFICATION_UPDATE.md) for typed HIR, explicit numeric conversions and verification. Build this checkout with Cargo for the development compiler. The distribution information below refers to the stable Phase 10 candidate.
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
 
-The Phase 2 specification is in [SPEC.md](SPEC.md). The [acceptance matrix](docs/PHASE_2_ACCEPTANCE.md) connects each mandatory requirement to a test. [BUILD_REPORT.md](BUILD_REPORT.md) records the verification results for each foundation phase.
+On Linux x86-64 GNU hosts, the optional CPU backend compiles a bounded scalar and matrix subset to standalone ELF executables. Install the feature-enabled compiler and toolchain using [the native build guide](LINKER_INTEGRATION.md).
 
-Native AI. Native Performance.
+Mongolia 0.4.0-dev.3 is a bilingual, statically checked language for CPU scalar and rank-2 tensor programs. It includes a reference interpreter and a bytecode VM. The compiler supports first-order grad, JVP and VJP for pure scalar and matrix functions. See [the AD API](AD_API_REFERENCE.md) and [Phase 14 results](PHASE_14_REPORT.md). It also supports local modules, bounded scalar generics, static traits, nominal data types and a small host standard library.
 
-A working Rust reference interpreter and static checker for a small bilingual language.
-This is an engineering foundation, not a production AI compiler. AD, native code,
-GPU execution, borrowing, modules, packages and LSP are future designs only.
+## Build and run
 
-The [Phase 8 audit](PHASE_8_REPORT.md) links the requirements, corrections, verification transcripts and measured Linux baseline.
-
-The [v3.0 compatibility matrix](EXPANSION_V3_MATRIX.md) compares the universal expansion plan with the current compiler and links the evidence for each area.
-
-## Repository
-
-The workspace has two members. The CLI depends on the compiler library.
-
-| Location | Contents |
-|---|---|
-| crates/mn-cli | The mn binary, file loading, CLI diagnostics and end-to-end tests |
-| crates/mn-core | Lexer, parser, type and shape checker, interpreter, diagnostic catalog and conformance tests |
-| SPEC.md and grammar.ebnf | Executable v0.1 language rules |
-| examples | English, Mongolian and mixed programs. The negative subdirectory holds expected errors. |
-| verification/examples.json | Expected exit status, stdout and stderr for each executable example |
-| rfcs and docs | Architecture decisions, proposals, acceptance criteria and phase reports |
-
-[Монгол хэлээр эхлэх заавар](docs/GETTING_STARTED_MN.md) · [Contributor guide](CONTRIBUTING.md)
-
-The [Phase 7 future architecture](docs/PHASE_7_FUTURE_ARCHITECTURE.md) describes the HIR and VM migration, AD rules, backend contracts, ownership, package resolution and language tooling. The reference MLP fixture runs separately with Python 3.
-
-## Phase 10 source package
-
-Extract `mongolia-lang-0.1.2-source.zip` into a new directory. The top-level
-`mongolia-lang/` directory contains the complete Cargo workspace, both lockfiles
-(core and fuzz), both license texts, the executable examples, and earlier verification
-records. The Phase 1 design review is in docs/PHASE_1_ARCHITECTURE.md. SPEC.md
-defines current behavior. The files in examples/future have the .mn.proposal suffix.
-
-On Linux, verify the extracted file checksums from inside mongolia-lang with
-`sha256sum -c SHA256SUMS`. This checks every packaged file except the checksum
-list itself. The SHA-256 digest of the ZIP accompanies the download.
-
-## Build and install
-
-Install rustup (https://rustup.rs) and the native linker for your Rust host target.
-The workspace pins Rust 1.100.0 with rustfmt and Clippy. From the directory that
-contains the extracted mongolia-lang folder, run the following commands.
+From the extracted repository, with rustup and a native linker available:
 
 ```sh
-cd mongolia-lang
-cargo build --workspace --locked
-cargo test --workspace --locked
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo install --path crates/mn-cli --locked
-mn --version
-mn run examples/matmul.mn
-mn run examples/matmul_mn.mn
-mn check examples/negative/shape_mismatch.mn --lang mn
+cargo build --workspace --release --locked
+cargo run --locked -p mn-cli -- run examples/phase13/mongolian --backend vm
+cargo run --locked -p mn-cli -- test examples/phase13/english
 ```
 
-The final check intentionally fails. The toolchain is pinned in rust-toolchain.toml;
-initial build requires network access to download Rust and four locked registry crates.
-Cargo installs mn under its bin directory, which must be on PATH for the plain mn command.
-To run directly from the source tree, use `cargo run --locked -p mn-cli -- run examples/matmul.mn`.
-For an optimized local build use `cargo build --workspace --release --locked`. The binary
-is target/release/mn (mn.exe on Windows) with Cargo's default target directory.
-
-For the full developer checks run `python3 scripts/verify.py`. To exercise installation
-in an isolated temporary directory, run `python3 scripts/verify_install.py`. It checks
-the installed binary against each example's expected exit status, stdout and stderr.
+The first program prints 12 and a transposed matrix. The test project prints 42. Install the CLI using `cargo install --locked --path crates/mn-cli`.
 
 ```mn
 функц main() {
@@ -83,23 +36,20 @@ the installed binary against each example's expected exit status, stdout and std
 }
 ```
 
-Output: `[[19.0, 22.0], [43.0, 50.0]]`.
+The program prints `[[19.0, 22.0], [43.0, 50.0]]`. English and Mongolian keywords share token, name-resolution, type-checking and execution paths. Source execution defaults to the interpreter. Use `mn build FILE` to create a sibling bytecode image and `mn exec FILE.mnbc` to execute it.
 
-## Current surface
+## Where to look
 
-- `mn run FILE`, `mn check FILE`, `mn init [DIRECTORY]`, `mn --help`, `mn --version`.
-- `--lang en|mn` selects diagnostics. Mongolian catalog is a draft with English fallback details.
-- Types: `i64`, `f64`, `bool`, `string`, `()`, `Tensor<f64, [rows, cols]>`.
-- Immutable `let`, typed functions, calls, explicit return, print, rank-2 tensors.
-- Exact arithmetic types; no implicit integer-to-float conversion. Tensor cells must be f64.
-- NFC identifiers with XID characters; conservative Latin/Cyrillic security checks.
-- Whole-program validation before execution. All output buffered until successful completion.
+| Need | Reference |
+|---|---|
+| Syntax, APIs and CLI | [Language specification](LANGUAGE_SPECIFICATION.md), [standard library](STANDARD_LIBRARY_SPECIFICATION.md), [CLI](CLI_REFERENCE.md) |
+| Build or install | [Installation guide](INSTALLATION_GUIDE.md), [Монгол хэлээр эхлэх](docs/GETTING_STARTED_MN.md) |
+| Compiler and runtime | [Compiler architecture](COMPILER_ARCHITECTURE.md), [Phase 13 report](PHASE_13_REPORT.md) |
+| Results and release status | [Verification](TEST_VERIFICATION_REPORT.md), [performance](PERFORMANCE_COMPARISON.md), [release gate](V0.2.0_RELEASE_READINESS.md) |
+| Scope and evolution | [Known limitations](KNOWN_LIMITATIONS.md), [v3 architecture](UNIFIED_ARCHITECTURE.md), [Phase 16 results](PHASE_16_REPORT.md), [Phase 17 native results](PHASE_17_REPORT.md), [Phase 18 plan](PHASE_18_EXECUTION_PLAN.md) |
 
-Exit codes: 0 success; 1 source/type/runtime error; 2 usage or I/O failure.
-`check` does not evaluate arithmetic: `1 / 0` is well-typed but fails under `run`.
-Unsupported commands explicitly fail. `init` creates scaffolding; it does not resolve packages.
+The workspace contains mn-core, mn-cli and the optional CPU trainer mn-train. Build from source with `cargo build --release --workspace --locked`. For the training example, optimizer choices and checkpoint replay, see [CPU training](REPRODUCIBLE_TRAINING_EXAMPLE.md) and [release readiness](V0.3_RELEASE_READINESS.md). The std directory ships Mongolia sources embedded in the compiler. The v3.0 roadmap covers AD, native lowering, devices and further library development. The current release target remains in development. Project license is Apache-2.0 OR MIT.
 
-Read [SPEC.md](SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md),
-[ROADMAP.md](ROADMAP.md), [STATUS.md](STATUS.md), and [BUILD_REPORT.md](BUILD_REPORT.md).
-The public release gate remains open: see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
-No performance superiority is claimed. Project license: MIT OR Apache-2.0.
+The optional `mlir` Cargo feature enables `mn emit-mlir FILE` for a bounded CPU subset. See [toolchain setup](MLIR_TOOLCHAIN_MATRIX.md) and [supported MIR operations](MIR_TO_MLIR_LOWERING.md).
+
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.

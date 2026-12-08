@@ -26,4 +26,4 @@ Open examples/matmul.mn: A has two rows and two columns, B has two rows and two 
 - **Why is my name rejected?** Put Latin and Cyrillic in separate identifiers. E_CONFUSABLE can also flag similar names in separate scopes. Mixed-language keywords are supported in one file.
 - **Why does init return 2?** Choose a writable, trusted directory without an existing mn.toml or main.mn. Exit 2 also covers I/O and command usage. Exit 1 covers source or evaluation errors.
 - **Why is mn missing after installation?** Invoke the installed binary by its full path, then add its parent directory to PATH. Check OS/architecture and the binary SHA-256 if execution fails.
-- **Can mn build a native application or use a GPU?** The available commands are run, check, init, --help and --version. The shipped binary contains the CPU AST interpreter. Future examples carry a .proposal suffix.
+- **Can mn build a native application or use a GPU?** The development compiler supports native applications for a bounded CPU subset on Linux x86-64 GNU. See [the toolchain and build instructions](../LINKER_INTEGRATION.md). GPU code generation is planned.

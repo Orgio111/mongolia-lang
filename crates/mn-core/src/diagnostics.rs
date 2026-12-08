@@ -5,6 +5,9 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
     if lang != "mn" {
         return error.detail.clone();
     }
+    if error.code == "E_BYTECODE" {
+        return "Байткодын бүтэц, төрөл эсвэл хувилбар буруу байна".into();
+    }
     let detail = error.detail.as_str();
     if let Some(types) = detail
         .strip_prefix("cannot convert ")
@@ -15,9 +18,43 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
         }
     }
     let exact = match detail {
+<<<<<<< Updated upstream
         "value outside i64 conversion range" => {
             Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
         }
+=======
+<<<<<<< HEAD
+        "too many derivative specializations" => Some("Үүсгэх уламжлалын функцийн тоо хязгаараас хэтэрлээ"),
+        "higher-order differentiation is unsupported" => Some("Дээд эрэмбийн уламжлалыг энэ хувилбар дэмжихгүй"),
+        "AD requires an acyclic call graph" => Some("Уламжлал авах функцүүдийн дуудлага тойрог хамааралгүй байх ёстой"),
+        "AD cannot differentiate output" => Some("Хэвлэх үйлдэлтэй функцийн уламжлалыг авах боломжгүй"),
+        "AD requires straight-line control flow" => Some("Уламжлал авах функцийн зааврууд салаалал, давталтгүй дарааллаар гүйцэтгэгдэх ёстой"),
+        "operation has no derivative rule" => Some("Энэ үйлдлийн уламжлалын дүрэм тодорхойлогдоогүй"),
+        "AD requires real values" | "AD requires real parameter and return types"
+        | "differentiation requires f64 or a real matrix" | "AD requires real scalar or tensor types" => Some("Уламжлалын оролт ба гаралт нь бодит64 эсвэл бодит64 элементтэй тензор байна"),
+        "grad requires scalar output; use vjp with a seed" => Some("Уламжлал авах функц бодит64 утга буцаах ёстой. Тензор гаралтын хувьд хосшүргэгчид гаралтын жинг өгнө үү"),
+        "AD requires one named function" => Some("Уламжлал авах нэг функцийн нэр өгнө үү"),
+        "AD expansion visit limit exceeded" => Some("Уламжлалын тооцоог задлах алхмын хязгаар хэтэрлээ"),
+        "AD inline depth limit exceeded" => Some("Уламжлалын тооцоонд задлах функцийн дуудлагын гүн хэтэрлээ"),
+        "AD graph or primal cell limit exceeded" => Some("Уламжлалын графын зангилаа эсвэл хадгалах элементийн тоо хязгаараас хэтэрлээ"),
+        "derivative code or retained value budget exceeded" => Some("Уламжлалын код эсвэл хадгалах утгын хэмжээ хязгаараас хэтэрлээ"),
+        "row-major tensor index out of bounds" => Some("Тензорын мөрөөр тоолсон элементийн индекс хязгаараас хэтэрсэн"),
+        "AD target requires exactly one parameter" | "AD requires a unary function" => Some("Уламжлал авах функц нэг параметртэй байх ёстой"),
+        "expected grad(function)(input)" => Some("уламжлал(функцийн_нэр)(оролт) хэлбэрээр бичнэ үү"),
+        "value outside i64 conversion range" => {
+            Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
+        }
+        "VM instruction budget exceeded" => Some("Виртуал машины зааврын хязгаар хэтэрлээ"),
+        "VM tensor allocation budget exceeded" => {
+            Some("Тензорт санах ой хуваарилах хязгаар хэтэрлээ")
+        }
+        "VM live value limit exceeded" => Some("Виртуал машины утгын тоо хязгаараас хэтэрлээ"),
+=======
+        "value outside i64 conversion range" => {
+            Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
+        }
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
         "invalid typed HIR" => Some("Төрөлжсөн HIR-ийн бүтэц буруу байна"),
         "numeric operand required for conversion" => {
             Some("Хөрвүүлэхдээ бүхэл64 эсвэл бодит64 төрлийн утга хэрэглэнэ үү")
@@ -130,7 +167,20 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
     }
     // Preserve technical context for catalog entries that have not yet been translated.
     let category = match error.code {
+        "E_MODULE" => "Модулийг ачаалах боломжгүй",
+        "E_MODULE_CYCLE" => "Модулийн импорт тойрог хамааралтай",
+        "E_PRIVATE" => "Хувийн нэрд энэ модулиас хандах боломжгүй",
+        "E_TRAIT" => "Шинжийн тодорхойлолт эсвэл хэрэгжүүлэлт буруу",
+        "E_COHERENCE" => "Шинжийн хэрэгжүүлэлт давхардсан",
+        "E_EXHAUSTIVE" => "Тоочилтын бүх хувилбарыг тус бүр нэг удаа шалгана уу",
+        "E_GENERIC" => "Төрлийн аргументыг тодорхой заана уу",
+        "E_MLIR" => "Энэ программыг MLIR хэлбэрт хөрвүүлэх боломжгүй",
+        "E_AD" => "Энэ үйлдлийн уламжлалыг тооцох боломжгүй",
+        "E_AD_INDEX" => "Тензорын элементийн индекс хязгаараас хэтэрсэн",
+        "E_ASSERT" => "Шалгах нөхцөл биелсэнгүй",
         "E_LIMIT" => "Нөөцийн хязгаар хэтэрлээ",
+        "E_WEBGPU" => "WebGPU тооцооллын алдаа",
+        "E_CUDA" => "CUDA төхөөрөмж дээр тооцоолох үед алдаа гарлаа",
         "E_ALLOCATION" => "Санах ой хуваарилах алдаа",
         "E_SHAPE" => "Тензорын хэмжээсийн алдаа",
         "E_TYPE" => "Төрлийн алдаа",

@@ -1,0 +1,2 @@
+module std::core;
+pub fn identity<T>(value:T)->T { return value; }

@@ -1,0 +1,4 @@
+[
+  {"root":"examples/phase13/english","sources":["src/main.mn","src/lib/ops.mn","tests/double.mn"],"run":"12\n[[1.0], [2.0]]\n","test":"42\n"},
+  {"root":"examples/phase13/mongolian","sources":["src/main.mn","src/lib/ops.mn","tests/double.mn"],"run":"12\n[[1.0], [2.0]]\n","test":"42\n"}
+]

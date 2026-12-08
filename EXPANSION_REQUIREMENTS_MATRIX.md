@@ -1,3 +1,21 @@
+## Phase 25 qualification
+
+Phase 25 evidence touches areas 11, 35, 43, 45 and 47. Numerical and differential probes passed on a prior binary. Current-source conformance, release provenance and same-platform paired compiler measurements remain open. No expansion area is promoted to stable.
+
+# Phase 18 delta
+
+Areas 07, 08, 11, 17, 29 and 47 gain evidence for local Linux x86-64 LLVM optimization pipelines, strict baseline/AVX2 fixed-matrix kernels and numerical/performance comparisons. PGO and LTO have bridge-level experimental coverage. Broader adaptive optimization, CPU portability, general BLAS dispatch and hardware autotuning remain open. See CPU_OPTIMIZATION_SPECIFICATION.md and PERFORMANCE_COMPARISON.md.
+
+# Phase 16 delta to the 50-area register
+
+Phase 17 updates areas 06, 07, 11, 17, 43 and 47. Verified MIR can target a linked Linux x86-64 ELF for the admitted CPU subset. The target has VM differential tests and host measurements. These expansion areas remain partial. See PHASE_17_REPORT.md for the specific scope.
+
+Area 07 now has a locally verified MIR-to-MLIR CPU subset. Areas 06 and 11 gain an independent execution comparison for the admitted MIR programs. Area 47 gains same-host frontend, emission and conversion measurements. These areas remain partial. The admitted operations, host and benchmark corpus are specified in PHASE_16_REPORT.md. The historical baseline tables below retain their original audit dates and scope.
+
+# Phase 13 delta to the 50-area register
+
+Areas 02 and 03 now include scalar specialization, unary traits, nominal products/sums, exhaustive binary matches and bounded iteration. Area 05 includes integer Option/Result and propagation bindings. Areas 06 and 11 include cross-version image tests and mandatory MNBC 2 verification. Area 29 includes rank-2 transpose and reduction. Area 43 includes local multi-file build/test. Area 34 gains primal operation/effect metadata. Each area remains partial; no area gains native, GPU or AD execution. Tests and phase scope are in PHASE_13_REPORT.md. The complete historical 50-area and 620-item registers follow.
+
 # Expansion requirements and traceability
 
 The integration covers v1.0 prompt sections 0–30 and its 25 deliverables, the separately supplied engineering-quality checklist, v3.0 sections I–XII, and the complete Phase 8 source/evidence package. No input is outstanding. SPEC.md governs execution. The expansion plan's execution rules govern how a proposal advances to implementation. Its universal performance objective is subject to capability-specific evidence.
@@ -70,3 +88,10 @@ Each row below joins to item rows by the two-digit area ID. Within an area the s
 **Coverage check.** 50 unique areas and 620 unique (area, item) pairs. At area level 16 are partial, 13 planned, 14 missing, and 7 require research. At item level 12 are implemented and verified, 34 partial, 122 planned, 331 missing and 121 require research. No item currently uses implemented-but-unverified. These are counts of unequal units. They give no percentage estimate of project completion.
 
 **Promotion rule.** The owning team attaches its RFC, version, target, linked test and measured outcome to the item. A change to a parent area needs a review of every child and the support declaration. An experiment remains scoped to its specific fixture until the public acceptance gate passes.
+
+## Phase 21.1 — OpenVINO inference
+
+Registered as a planned optional external model-inference backend under MACE.
+Expansion areas 7, 19, 34, 35, 36 and 39 share this integration. Implementation
+and per-device qualification are scheduled subject to dependency readiness.
+[Phase 21.1 contract and acceptance gates](PHASE_21_1_EXECUTION_PLAN.md).

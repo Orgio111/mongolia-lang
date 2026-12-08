@@ -1,0 +1,180 @@
+   Compiling mn-core v0.2.0-dev.3 (/workspace/scratch/b590b31c351d/p13-recovered/crates/mn-core)
+   Compiling mn-cli v0.2.0-dev.3 (/workspace/scratch/b590b31c351d/p13-recovered/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 3.63s
+     Running unittests src/main.rs (target/release/build/mn-cli/7426819a4ce5fa1f/out/mn-7426819a4ce5fa1f)
+
+running 1 test
+test scaffold::tests::init_rolls_back_only_files_it_created_and_allows_retry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/release/build/mn-cli/df47ea882a8ca9c2/out/cli-df47ea882a8ca9c2)
+
+running 15 tests
+test diagnostic_unicode_line_separator_is_inert ... ok
+test invalid_utf8 ... ok
+test init_rejects_unknown_options_without_creating_a_directory ... ok
+test long_unicode_diagnostics_keep_real_column_and_bound_the_excerpt ... ok
+test unsupported_command ... ok
+test init_refuses_dangling_source_without_creating_manifest ... ok
+test init_preserves_existing_files ... ok
+test diagnostic_excerpt_keeps_control_characters_inert ... ok
+test utf8_program_loads_from_a_non_utf8_path ... ok
+test acceptance_a_b_c_e ... ok
+test input_errors_report_the_byte_offset_and_limit_in_mongolian ... ok
+test shape_error_prevents_output ... ok
+test negative_programs ... ok
+test validation_is_not_execution ... ok
+test partial_utf8_sequences_preserve_offset_and_exit_status ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/phase12.rs (target/release/build/mn-cli/65436e014e2f6ae9/out/phase12-65436e014e2f6ae9)
+
+running 1 test
+test artifact_lifecycle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/phase13.rs (target/release/build/mn-cli/a3694d27f3797e80/out/phase13-a3694d27f3797e80)
+
+running 2 tests
+test module_import_disallows_symlinks ... ok
+test library_project_visibility_and_artifact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/release/build/mn-core/7f124a6f51bf4b30/out/mn_core-7f124a6f51bf4b30)
+
+running 37 tests
+test engine::checker::hir_tests::phase11_stage_times ... ignored, release timing probe
+test diagnostics::tests::shape_catalog_keeps_evidence ... ok
+test engine::machine::tests::back_edge_spends_fuel ... ok
+test engine::checker::hir_tests::original_spans_survive_nfc_and_lowering ... ok
+test engine::checker::hir_tests::verifier_rejects_invalid_hir ... ok
+test engine::machine::tests::cfg_and_boolean_ops ... ok
+test engine::machine::tests::corrupt_mir_destination_is_rejected ... ok
+test engine::machine::tests::verifier_requires_valid_types_locals_and_edges ... ok
+test engine::tests::allocation_size_overflow_is_rejected ... ok
+test engine::tests::arithmetic ... ok
+test engine::tensor::tests::buffer_allocator_defends_the_final_reservation_boundary ... ok
+test engine::machine::tests::extension_verifier_checks_shapes_layouts_and_propagation ... ok
+test engine::machine::tests::truncated_and_mutated_wire ... ok
+test engine::tests::float_division_is_ieee ... ok
+test engine::tests::errors ... ok
+test engine::tests::functions ... ok
+test engine::tests::matmul ... ok
+test engine::tests::checked_integers ... ok
+test engine::tests::differential_small_matrices ... ok
+test engine::tests::invalid_shapes ... ok
+test engine::tests::mixed ... ok
+test frontend::parser::bench_tests::stage_measurements ... ignored, measurement, run via scripts/phase8_benchmark.py
+test engine::tests::validate_unused_functions ... ok
+test frontend::project::timings::phase13_stage_samples ... ignored, isolated stage measurements; run in release mode
+test engine::tests::recursion_is_bounded ... ok
+test engine::tests::bilingual ... ok
+test engine::tests::tensor_identity_and_shape_properties ... ok
+test frontend::tests::confusable_collision ... ok
+test frontend::tests::malformed ... ok
+test frontend::tests::nfc ... ok
+test frontend::tests::mixed_identifier_rejected ... ok
+test frontend::tests::depth_limit ... ok
+test frontend::tests::bilingual ... ok
+test frontend::tests::unicode_spans ... ok
+test frontend::tests::precedence ... ok
+test frontend::tests::type_and_call ... ok
+test engine::tests::integer_arithmetic_matches_checked_reference ... ok
+
+test result: ok. 34 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/checked_program.rs (target/release/build/mn-core/5314edb1ff1ee973/out/checked_program-5314edb1ff1ee973)
+
+running 3 tests
+test checker_rejects_invalid_annotation_in_an_externally_assembled_ast ... ok
+test checked_handle_reuses_code_and_resets_execution_state ... ok
+test tensor_print_budget_includes_delimiters_and_final_newline ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/phase11.rs (target/release/build/mn-core/f388b76a78192167/out/phase11-f388b76a78192167)
+
+running 5 tests
+test frame_initialization_and_separate_namespaces ... ok
+test canonical_function_ids_slots_and_nfc ... ok
+test explicit_cast_boundaries_and_errors ... ok
+test symbolic_and_dynamic_axes_require_identity ... ok
+test generated_bilingual_casts_and_tensor_types ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/phase12.rs (target/release/build/mn-core/7b4085ec719fad1e/out/phase12-7b4085ec719fad1e)
+
+running 4 tests
+test dispatch_reduction_and_cleanup ... ok
+test errors_depth_nan_zero_and_outputs ... ok
+test transaction_output_and_local_copy_limits ... ok
+test generated_bilingual_calls_and_matrices ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/phase13.rs (target/release/build/mn-core/263f44edc10ccbfb/out/phase13-263f44edc10ccbfb)
+
+running 12 tests
+test effects_follow_calls_including_cycles ... ok
+test collection_values_are_immutable_checked_and_ordered ... ok
+test iteration_order_scope_and_callback_effects ... ok
+test new_wire_format_limits_and_old_wire_compatibility ... ok
+test module_diagnostics_and_diamond ... ok
+test private_edges_and_reexported_types ... ok
+test propagate_returns_before_later_effects ... ok
+test bilingual_nominal_hir ... ok
+test traits_modules_and_type_inference ... ok
+test nominal_module_access_and_exhaustive_dispatch ... ok
+test standard_tensor_and_string ... ok
+test generated_vectors_and_fold_agree_with_integer_oracle ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/phase2.rs (target/release/build/mn-core/42c813b288275b2c/out/phase2-42c813b288275b2c)
+
+running 10 tests
+test all_proposed_keyword_aliases_share_canonical_tokens ... ok
+test large_tensor_annotation_fails_in_semantic_validation ... ok
+test forward_calls_and_argument_effect_order ... ok
+test lexical_rules_and_normalized_scope ... ok
+test minimum_integer_and_left_associativity ... ok
+test negation_and_subtraction_have_distinct_domains ... ok
+test strings_returned_from_a_call_keep_their_values ... ok
+test tensor_dimensions_and_result_capacity ... ok
+test exact_source_and_token_caps ... ok
+test exact_work_and_output_caps ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/stabilization.rs (target/release/build/mn-core/1ec722ff9747a4bc/out/stabilization-1ec722ff9747a4bc)
+
+running 6 tests
+test externally_supplied_nonfinite_literals_are_rejected ... ok
+test mongolian_limits_and_confusable_messages_identify_the_problem ... ok
+test padded_minimum_has_the_same_integer_value ... ok
+test rectangular_matmul_preserves_contraction_order ... ok
+test return_mismatch_labels_the_returned_expression ... ok
+test script_checks_use_normalized_unicode_scripts ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stress.rs (target/release/build/mn-core/7352f03760247486/out/stress-7352f03760247486)
+
+running 3 tests
+test bilingual_diagnostic_catalog_matches_golden_files ... ok
+test arbitrary_unicode_does_not_panic_and_spans_are_boundaries ... ok
+test mutate_valid_programs_without_panics_or_invalid_spans ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests mn_core
+
+running 1 test
+test crates/mn-core/src/engine.rs - engine::CheckedProgram (line 37) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

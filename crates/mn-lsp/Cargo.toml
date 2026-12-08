@@ -1,0 +1,9 @@
+[package]
+name = "mn-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+mn-core = { path = "../mn-core" }
+serde_json = "=1.0.145"
+lsp-server = "=0.7.9"

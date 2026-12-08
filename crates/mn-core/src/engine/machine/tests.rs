@@ -1,0 +1,328 @@
+use super::*;
+fn image(blocks: Vec<Vec<Op>>) -> Module<Inst> {
+    Module {
+        entry: 0,
+        constants: vec![Literal::Int(5), Literal::Int(6), Literal::Bool(true)],
+        functions: vec![Function {
+            params: vec![],
+            result: Type::Unit,
+            blocks: blocks
+                .into_iter()
+                .map(|b| {
+                    b.into_iter()
+                        .map(|op| Inst {
+                            op,
+                            span: Span::default(),
+                        })
+                        .collect()
+                })
+                .collect(),
+        }],
+    }
+}
+#[test]
+fn cfg_and_boolean_ops() {
+    use Op::*;
+    for (cmp, want) in [(Lt, "5\n"), (Eq, "6\n")] {
+        let m = image(vec![
+            vec![
+                Const(0),
+                Bind,
+                Local(0),
+                Const(1),
+                cmp,
+                Const(2),
+                And,
+                Not,
+                Branch(1, 2),
+            ],
+            vec![Const(1), Print, Jump(3)],
+            vec![Const(0), Print, Jump(3)],
+            vec![UnitReturn],
+        ]);
+        let bytes = Mir::from_ops(m)
+            .unwrap()
+            .compile(true)
+            .unwrap()
+            .encode()
+            .unwrap();
+        let e = Executable::decode(&bytes).unwrap();
+        let mut trace = Vec::new();
+        let (out, stats) = e
+            .execute_traced(Limits::default(), |f, b, i, _| trace.push((f, b, i)))
+            .unwrap();
+        assert_eq!(out, want);
+        assert_eq!(trace.len(), stats.instructions);
+        assert_eq!(trace.last(), Some(&(0, 3, 0)));
+    }
+}
+#[test]
+fn verifier_requires_valid_types_locals_and_edges() {
+    use Op::*;
+    for blocks in [
+        vec![vec![]],
+        vec![vec![Jump(1)]],
+        vec![vec![Const(0), Branch(0, 0)]],
+        vec![vec![Print, UnitReturn]],
+        vec![vec![Local(0), Drop, UnitReturn]],
+        vec![
+            vec![Const(0), Bind, Jump(1)],
+            vec![Local(0), Print, UnitReturn],
+        ],
+        vec![vec![Call(1, 0), Drop, UnitReturn]],
+        vec![vec![Const(99), Drop, UnitReturn]],
+        vec![vec![Const(0), Return]],
+        vec![vec![Const(0), UnitReturn]],
+        vec![vec![Const(2), Neg, Print, UnitReturn]],
+        vec![vec![Jump(0), UnitReturn]],
+        vec![vec![Tensor(usize::MAX, 2), Drop, UnitReturn]],
+        vec![vec![Enter(MAX_DEPTH + 1), UnitReturn]],
+    ] {
+        assert!(Executable::new(image(blocks)).is_err());
+    }
+}
+#[test]
+fn back_edge_spends_fuel() {
+    let e = Executable::new(image(vec![vec![Op::Jump(0)]])).unwrap();
+    let t = e
+        .execute(Limits {
+            instructions: 3,
+            ..Limits::default()
+        })
+        .unwrap_err();
+    assert_eq!(t.error.code, "E_LIMIT");
+    assert_eq!(t.frames, [(0, 0, 0)]);
+}
+#[test]
+fn truncated_and_mutated_wire() {
+    let wire = Executable::new(image(vec![vec![Op::UnitReturn]]))
+        .unwrap()
+        .encode()
+        .unwrap();
+    for i in 0..wire.len() {
+        assert!(Executable::decode(&wire[..i]).is_err());
+    }
+    for i in [0, 4, 5, 6, 10, wire.len() - 1] {
+        let mut b = wire.clone();
+        b[i] = 255;
+        assert!(Executable::decode(&b).is_err());
+    }
+    let mut b = wire.clone();
+    b.push(0);
+    assert!(Executable::decode(&b).is_err());
+    for i in 0..wire.len() {
+        for bit in 0..8 {
+            let mut b = wire.clone();
+            b[i] ^= 1 << bit;
+            if let Ok(e) = Executable::decode(&b) {
+                assert_eq!(e.encode().unwrap(), b);
+            }
+        }
+    }
+}
+#[test]
+fn corrupt_mir_destination_is_rejected() {
+    let mut m = Mir::from_ops(image(vec![vec![Op::Const(0), Op::Print, Op::UnitReturn]])).unwrap();
+    m.0.functions[0].blocks[0][0].output = Some((0, Type::Bool));
+    assert!(m.compile(true).is_err());
+}
+
+#[test]
+fn extension_verifier_checks_shapes_layouts_and_propagation() {
+    use Op::*;
+    let invalid = [
+        vec![Builtin(usize::MAX, 0), Drop, UnitReturn],
+        vec![Builtin(1, 0), Drop, UnitReturn],
+        vec![Const(0), Builtin(0, 2), Drop, UnitReturn],
+        vec![Const(0), Data(99, 0), Drop, UnitReturn],
+        vec![Const(0), Data(0, usize::MAX), Drop, UnitReturn],
+        vec![Const(0), Data(0, 1), Drop, UnitReturn],
+        vec![Const(0), Data(1, 1), Case(8, 9, 0), Drop, UnitReturn],
+        vec![Const(0), TryBind, UnitReturn],
+    ];
+    for body in invalid {
+        assert!(Mir::from_ops(image(vec![body])).is_err());
+    }
+}
+
+fn derivative_image(index: i64) -> Module<Inst> {
+    use crate::frontend::Builtin::{AdCell, AdFill};
+    use Op::*;
+    let mut module = image(vec![vec![
+        Const(0),
+        Const(0),
+        Tensor(1, 2),
+        Const(1),
+        Builtin(AdFill as usize, 2),
+        Const(2),
+        Builtin(AdCell as usize, 2),
+        Print,
+        UnitReturn,
+    ]]);
+    module.constants = vec![
+        Literal::Float(1.0_f64.to_bits()),
+        Literal::Float((-0.0_f64).to_bits()),
+        Literal::Int(index),
+    ];
+    module
+}
+
+#[test]
+fn derivative_wire_roundtrip_preserves_fill_bits_and_charges_allocations() {
+    let wire = Executable::new(derivative_image(1))
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert_eq!(&wire[..6], b"MNBC\x03\x00");
+    for legacy in [1, 2] {
+        let mut bytes = wire.clone();
+        bytes[4] = legacy;
+        assert!(Executable::decode(&bytes).is_err());
+    }
+    let exe = Executable::decode(&wire).unwrap();
+    assert_eq!(exe.encode().unwrap(), wire);
+    let (result, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(result, "-0.0\n");
+    assert_eq!(stats.tensor_bytes, 32);
+    assert_eq!(
+        exe.execute(Limits {
+            tensor_bytes: 31,
+            ..Limits::default()
+        })
+        .unwrap_err()
+        .error
+        .code,
+        "E_LIMIT"
+    );
+}
+
+#[test]
+fn derivative_cell_bounds_and_verifier_rejections() {
+    use crate::frontend::Builtin::{AdCell, AdFill};
+    for index in [-1, 2, i64::MAX] {
+        let e = Executable::new(derivative_image(index))
+            .unwrap()
+            .run()
+            .unwrap_err();
+        assert_eq!(e.code, "E_AD_INDEX");
+    }
+    for wrong in [
+        Op::Builtin(AdFill as usize, 1),
+        Op::Builtin(AdCell as usize, 2),
+        Op::Builtin(99, 2),
+    ] {
+        let mut module = derivative_image(0);
+        module.functions[0].blocks[0][4].op = wrong;
+        // External bytecode goes through decode and complete type verification.
+        let raw = Executable(module).encode().unwrap();
+        assert!(Executable::decode(&raw).is_err());
+    }
+    for name in [
+        "AdFill",
+        "AdCell",
+        "std::tensor::AdFill",
+        "std::tensor::AdCell",
+    ] {
+        assert!(crate::frontend::Builtin::named(name).is_none());
+    }
+}
+
+#[cfg(feature = "mlir")]
+#[test]
+fn mlir_cfg_targets_and_budget_are_checked() {
+    use Op::*;
+    let mir = Mir::from_ops(image(vec![
+        vec![Const(2), Branch(1, 2)],
+        vec![Jump(3)],
+        vec![Const(1), Print, Jump(3)],
+        vec![UnitReturn],
+    ]))
+    .unwrap();
+    let text = mir.mlir(|_| ("case.mn".into(), 1, 1)).unwrap();
+    assert!(
+        text.contains("cf.cond_br") && text.contains("^bb1, ^bb2") && text.contains("cf.br ^bb3")
+    );
+    assert_eq!(mir.compile(false).unwrap().run().unwrap(), "");
+    let backward = Mir::from_ops(image(vec![vec![Jump(0)]])).unwrap();
+    assert_eq!(
+        backward.mlir(|_| unreachable!()).unwrap_err().code,
+        "E_MLIR"
+    );
+    let mut too_large = vec![Statement; 512];
+    too_large.push(UnitReturn);
+    let huge = Mir::from_ops(image(vec![too_large])).unwrap();
+    assert_eq!(huge.mlir(|_| unreachable!()).unwrap_err().code, "E_MLIR");
+}
+
+#[cfg(feature = "mlir")]
+#[test]
+fn mlir_emission_requires_consistent_mir() {
+    let mut mir =
+        Mir::from_ops(image(vec![vec![Op::Const(0), Op::Print, Op::UnitReturn]])).unwrap();
+    mir.0.functions[0].blocks[0][0].output = None;
+    assert_eq!(mir.mlir(|_| unreachable!()).unwrap_err().code, "E_BYTECODE");
+}
+
+/// The source frontend currently expresses match as Case. These fixtures additionally
+/// exercise the explicit forward block edges of hand-constructed, verified MIR.
+#[cfg(feature = "mlir")]
+#[test]
+#[ignore = "requires the pinned MLIR tools and the conformance runtime library"]
+fn mlir_cfg_runner_differential() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    use Op::*;
+    let tool_dir = std::path::PathBuf::from(std::env::var_os("MN_MLIR_TOOLS").unwrap());
+    let runtime = std::env::var("MN_MLIR_RUNNER_LIB").unwrap();
+    let pipe = |cmd: &mut Command, input: &[u8]| {
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success());
+        result.stdout
+    };
+    for comparison in [Eq, Lt] {
+        let mir = Mir::from_ops(image(vec![
+            vec![
+                Const(0),
+                Const(1),
+                comparison,
+                Const(2),
+                And,
+                Not,
+                Branch(1, 2),
+            ],
+            vec![Const(0), Print, Jump(3)],
+            vec![Const(1), Print, Jump(3)],
+            vec![UnitReturn],
+        ]))
+        .unwrap();
+        let expected = mir.compile(false).unwrap().run().unwrap();
+        let raw = mir.mlir(|_| ("cfg.mn".into(), 1, 1)).unwrap();
+        let llvm = pipe(
+            Command::new(tool_dir.join("mlir-opt")).args([
+                "--verify-each",
+                "--convert-scf-to-cf",
+                "--convert-arith-to-llvm",
+                "--convert-func-to-llvm",
+                "--convert-cf-to-llvm",
+                "--reconcile-unrealized-casts",
+            ]),
+            raw.as_bytes(),
+        );
+        let output = pipe(
+            Command::new(tool_dir.join("mlir-cpu-runner")).args([
+                "-e",
+                "mn_entry",
+                "-entry-point-result=void",
+                &format!("-shared-libs={runtime}"),
+            ]),
+            &llvm,
+        );
+        assert_eq!(output, expected.as_bytes());
+    }
+}

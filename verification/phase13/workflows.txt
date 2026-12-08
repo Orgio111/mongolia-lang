@@ -1,0 +1,10 @@
+Additional executed workflows (root of Phase 13 checkout unless specified)
+Parent checkout: CARGO_TARGET_DIR=../p13-base-target cargo test --locked --workspace ; cargo build --release --workspace --locked with same target ; python3 scripts/recovery_bench.py ../p13-base-target. Exit 0; baseline.log.
+python scripts/phase13_wire_compat.py ../p13-base-target/release/mn target/release/mn : exit 0; wire-compat.log.
+python scripts/phase13_benchmark.py ../p13-base-target/release/mn target/release/mn : exit 0; paired.json.
+python scripts/recovery_bench.py ../p13-base-target : exit 0; parent-vm.csv.
+python scripts/recovery_bench.py target : exit 0; candidate-vm.csv.
+cargo test -p mn-core --release --locked phase13_stage_samples -- --ignored --nocapture : exit 0; stages.log.
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/phase8_benchmark.py : exit 0; phase8-benchmark.json.
+For each target in cross-results.txt: cargo check --locked --workspace --all-targets --target TARGET. Exits and compiler logs alongside.
+For each target in fuzz-exits.txt: CARGO_NET_OFFLINE=true ASAN_OPTIONS=detect_leaks=0 CARGO_TARGET_DIR=../rec-fuzz-target cargo +nightly-2026-11-12 fuzz run TARGET ../p13-corpus/TARGET fuzz/seeds/TARGET -- -runs=50000 -seed=20261119 -max_len=4096 -timeout=10. Per-target exits and terminal results alongside. Corpus directories are writable and may be initialized empty for a new campaign.

@@ -11,7 +11,7 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+TARGETS = ("x86_64-unknown-linux-gnu","x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
            "x86_64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-apple-darwin")
 
 
@@ -24,6 +24,7 @@ def build(folder, target):
     for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
         shutil.copy2(ROOT / name, folder / name)
     shutil.copytree(ROOT / "crates", folder / "crates")
+    shutil.copytree(ROOT / "std", folder / "std")
     home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
     env = dict(os.environ, CARGO_TARGET_DIR=str(folder / "target"), SOURCE_DATE_EPOCH="0",
                CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true")
@@ -65,6 +66,7 @@ def main():
         files["notices/musl/COPYRIGHT"] = (ROOT/"release/MUSL-COPYRIGHT").read_bytes()
     inputs = [ROOT/n for n in ("Cargo.toml","Cargo.lock","rust-toolchain.toml")]
     inputs += sorted(p for p in (ROOT/"crates").rglob("*") if p.is_file())
+    inputs += sorted((ROOT/"std").glob("*.mn"))
     files["BUILD.json"] = (json.dumps(dict(version=version,target=args.target,binary=f"bin/{name}",
         bytes=len(data),sha256=sha(data), independent_builds=2,command=cmd,
         rustc=subprocess.check_output(["rustc","-vV"],cwd=ROOT,text=True).strip(),

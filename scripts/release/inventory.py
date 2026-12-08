@@ -64,7 +64,7 @@ def main():
     sbom = dict(spdxVersion="SPDX-2.3", dataLicense="CC0-1.0", SPDXID="SPDXRef-DOCUMENT",
                 name=f"mn-{version}-cargo", documentNamespace=f"urn:mn:spdx:{lock_hash}",
                 creationInfo=dict(created="2026-11-18T00:00:00Z", creators=["Tool: Mongolia release inventory 1"]),
-                documentDescribes=[f"SPDXRef-mn-cli-{version}"], packages=sorted(packages,key=lambda x:x["name"]),
+                documentDescribes=[f"SPDXRef-mn-cli-{version}", f"SPDXRef-mn-train-{version}"], packages=sorted(packages,key=lambda x:x["name"]),
                 relationships=sorted(links,key=lambda x:(x["spdxElementId"],x["relatedSpdxElement"])))
     write_json(OUT / "SBOM.spdx.json", sbom)
     write_json(OUT / "dependency-inventory.json", dict(sorted(inventory.items())))

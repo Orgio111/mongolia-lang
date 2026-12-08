@@ -10,3 +10,5 @@
 *.yml text eol=lf
 *.json text eol=lf
 release/third-party/** -text
+fuzz/seeds/bytecode/** -text
+verification/recovery/*.log whitespace=-blank-at-eof

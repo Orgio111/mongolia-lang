@@ -7,3 +7,6 @@ license.workspace = true
 unicode-ident.workspace = true
 unicode-normalization.workspace = true
 unicode-script.workspace = true
+
+[features]
+mlir = []

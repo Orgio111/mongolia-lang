@@ -1,0 +1,1 @@
+import std::error as e;fn g()->Result<i64,i64>{let n=e::checked_div(23,0)?;return e::ok(n);}fn main(){print(g());}

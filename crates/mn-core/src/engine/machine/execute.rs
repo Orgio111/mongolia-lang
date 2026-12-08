@@ -1,0 +1,369 @@
+use super::*;
+use crate::engine::{
+    tensor::allocate,
+    values::{self, Fuel, Value},
+    MAX_STEPS,
+};
+use std::borrow::Cow;
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub instructions: usize,
+    pub tensor_bytes: usize,
+    pub live_values: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            instructions: 4 * MAX_STEPS,
+            tensor_bytes: 32 * 1024 * 1024,
+            live_values: 250_000,
+        }
+    }
+}
+#[derive(Default, Debug)]
+pub struct Statistics {
+    pub instructions: usize,
+    pub tensor_bytes: usize,
+    pub peak_frames: usize,
+    pub peak_values: usize,
+}
+#[derive(Debug)]
+pub struct Trap {
+    pub error: Error,
+    pub frames: Vec<(usize, usize, usize)>,
+}
+struct Frame<'a> {
+    id: usize,
+    block: usize,
+    pc: usize,
+    depth: usize,
+    suspended: usize,
+    iteration: Option<(std::rc::Rc<Vec<i64>>, usize)>,
+    locals: Vec<Value<'a>>,
+    stack: Vec<Value<'a>>,
+}
+impl<'a> Frame<'a> {
+    fn new(id: usize, depth: usize, suspended: usize, locals: Vec<Value<'a>>) -> Self {
+        Self {
+            id,
+            block: 0,
+            pc: 0,
+            depth,
+            suspended,
+            iteration: None,
+            locals,
+            stack: Vec::new(),
+        }
+    }
+    fn pop(&mut self) -> Result<Value<'a>, Error> {
+        self.stack
+            .pop()
+            .ok_or_else(|| invalid("operand stack underflow"))
+    }
+    fn jump(&mut self, b: usize, params: usize) {
+        self.block = b;
+        self.pc = 0;
+        self.locals.truncate(params);
+    }
+}
+fn charge_tensor(stats: &mut Statistics, n: usize, limits: Limits, s: &Span) -> Result<(), Error> {
+    stats.tensor_bytes = n
+        .checked_mul(8)
+        .and_then(|v| stats.tensor_bytes.checked_add(v))
+        .filter(|&v| v <= limits.tensor_bytes)
+        .ok_or_else(|| error(s, "E_LIMIT", "VM tensor allocation budget exceeded"))?;
+    Ok(())
+}
+fn constant(k: &Literal) -> Value<'_> {
+    match k {
+        Literal::Int(x) => Value::Int(*x),
+        Literal::Float(x) => Value::Float(f64::from_bits(*x)),
+        Literal::Bool(x) => Value::Bool(*x),
+        Literal::Text(s) => Value::Str(Cow::Borrowed(s)),
+    }
+}
+impl Executable {
+    pub fn run(&self) -> Result<String, Error> {
+        self.execute(Limits::default())
+            .map(|(s, _)| s)
+            .map_err(|t| t.error)
+    }
+    pub fn execute(&self, limits: Limits) -> Result<(String, Statistics), Trap> {
+        self.execute_traced(limits, |_, _, _, _| {})
+    }
+    pub fn execute_traced(
+        &self,
+        limits: Limits,
+        trace: impl FnMut(usize, usize, usize, Span),
+    ) -> Result<(String, Statistics), Trap> {
+        self.execute_on(limits, trace, None)
+    }
+    pub fn run_cuda(&self, worker: &std::path::Path) -> Result<String, Error> {
+        self.execute_on(
+            Limits::default(),
+            |_, _, _, _| {},
+            Some(crate::engine::device::Worker::Cuda(worker)),
+        )
+        .map(|(text, _)| text)
+        .map_err(|trap| trap.error)
+    }
+    pub fn run_webgpu(&self, worker: &std::path::Path) -> Result<String, Error> {
+        self.execute_on(
+            Limits::default(),
+            |_, _, _, _| {},
+            Some(crate::engine::device::Worker::WebGpu(worker)),
+        )
+        .map(|(text, _)| text)
+        .map_err(|trap| trap.error)
+    }
+    fn execute_on(
+        &self,
+        limits: Limits,
+        mut trace: impl FnMut(usize, usize, usize, Span),
+        worker: Option<crate::engine::device::Worker<'_>>,
+    ) -> Result<(String, Statistics), Trap> {
+        let m = &self.0;
+        let mut frames = vec![Frame::new(m.entry, 0, 0, Vec::new())];
+        let mut output = String::new();
+        let mut stats = Statistics::default();
+        let mut fuel = Fuel(MAX_STEPS - 1);
+        let result = (|| -> Result<(), Error> {
+            while let Some(f) = frames.last_mut() {
+                let func = &m.functions[f.id];
+                let i = &func.blocks[f.block][f.pc];
+                let span = &i.span;
+                f.pc += 1;
+                let live = f.suspended
+                    + f.locals.len()
+                    + f.stack.len()
+                    + usize::from(f.iteration.is_some());
+                let needed = match i.op {
+                    Op::Builtin(_, 0) | Op::Const(_) | Op::EnterConst(..) | Op::Local(_) => {
+                        live + 1
+                    }
+                    Op::UnitReturn if f.depth != 0 => f.suspended + 1,
+                    _ => live,
+                };
+                if needed > limits.live_values {
+                    return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
+                }
+                stats.peak_values = stats.peak_values.max(live);
+                if stats.instructions >= limits.instructions {
+                    return Err(error(span, "E_LIMIT", "VM instruction budget exceeded"));
+                }
+                stats.instructions += 1;
+                trace(f.id, f.block, f.pc - 1, *span);
+                if let Op::Enter(d) | Op::EnterConst(d, _) = i.op {
+                    if f.depth + 1 + d > MAX_DEPTH {
+                        return Err(error(span, "E_LIMIT", "evaluation depth exceeded"));
+                    }
+                    fuel.tick(1, span)?;
+                }
+                use Op::*;
+                match i.op {
+                    Statement => fuel.tick(1, span)?,
+                    Enter(_) => {}
+                    Const(k) | EnterConst(_, k) => f.stack.push(constant(&m.constants[k])),
+                    Local(k) => {
+                        let v = &f.locals[k];
+                        if let Value::Tensor { data, .. } = v {
+                            charge_tensor(&mut stats, data.len(), limits, span)?;
+                        }
+                        f.stack.push(values::read(v, &mut fuel, span)?);
+                    }
+                    Each(id) => {
+                        let v = f.pop()?;
+                        let (data, index) = match (f.iteration.take(), v) {
+                            (None, Value::Seq(data)) => (data, 0),
+                            (Some(state), Value::Unit) => state,
+                            _ => return Err(invalid("invalid iteration continuation")),
+                        };
+                        if let Some(&x) = data.get(index) {
+                            let depth = f.depth + 1;
+                            if depth >= MAX_DEPTH {
+                                return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                            }
+                            fuel.tick(1, span)?;
+                            let suspended = f.suspended + f.locals.len() + 1;
+                            if suspended + 1 > limits.live_values {
+                                return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
+                            }
+                            f.iteration = Some((data, index + 1));
+                            f.pc -= 1;
+                            frames.push(Frame::new(id, depth, suspended, vec![Value::Int(x)]));
+                        }
+                    }
+                    TryBind => match values::propagate(f.pop()?)? {
+                        std::ops::ControlFlow::Continue(v) => f.locals.push(v),
+                        std::ops::ControlFlow::Break(v) => {
+                            frames.pop();
+                            if let Some(p) = frames.last_mut() {
+                                p.stack.push(v);
+                            }
+                        }
+                    },
+                    Bind => {
+                        let v = f.pop()?;
+                        f.locals.push(v);
+                    }
+                    Drop => {
+                        f.pop()?;
+                    }
+                    Print => f.pop()?.print_line(&mut output, span)?,
+                    Neg | I64 | F64 => {
+                        let v = f.pop()?;
+                        let x = match i.op {
+                            I64 => values::cast(&Type::I64, v, span)?,
+                            F64 => values::cast(&Type::F64, v, span)?,
+                            _ => values::negate(v, span)?,
+                        };
+                        f.stack.push(x);
+                    }
+                    Add | Sub | Mul | Div | Matmul => {
+                        let b = f.pop()?;
+                        let a = f.pop()?;
+                        if let (Value::Tensor { rows, cols, .. }, Value::Tensor { cols: n, .. }) =
+                            (&a, &b)
+                        {
+                            charge_tensor(
+                                &mut stats,
+                                area(*rows, if i.op == Matmul { *n } else { *cols }, span)?,
+                                limits,
+                                span,
+                            )?;
+                        }
+                        f.stack.push(values::binary_on(
+                            i.op.symbol().ok_or_else(|| invalid("invalid arithmetic"))?,
+                            a,
+                            b,
+                            &mut fuel,
+                            span,
+                            worker,
+                        )?);
+                    }
+                    Data(id, _) => {
+                        let op = crate::frontend::DataOp::decode(id)
+                            .ok_or_else(|| invalid("unknown data operation"))?;
+                        let v = f.pop()?;
+                        f.stack.push(values::data(op, v, &mut fuel, span)?);
+                    }
+                    Builtin(id, n) => {
+                        let start = f
+                            .stack
+                            .len()
+                            .checked_sub(n)
+                            .ok_or_else(|| invalid("invalid builtin arity"))?;
+                        let args = &f.stack[start..];
+                        let op = crate::frontend::Builtin::from_id(id)
+                            .ok_or_else(|| invalid("unknown builtin"))?;
+                        use crate::frontend::Builtin::{AdFill, Transpose};
+                        if let (Transpose, [Value::Tensor { data, .. }])
+                        | (AdFill, [Value::Tensor { data, .. }, Value::Float(_)]) = (op, args)
+                        {
+                            charge_tensor(&mut stats, data.len(), limits, span)?;
+                        }
+                        let value =
+                            crate::engine::builtins::apply_on(op, args, &mut fuel, span, worker)?;
+                        f.stack.truncate(start);
+                        f.stack.push(value);
+                    }
+                    Tensor(rows, cols) => {
+                        let n = area(rows, cols, span)?;
+                        charge_tensor(&mut stats, n, limits, span)?;
+                        let mut data = allocate(n, span)?;
+                        for cell in data.iter_mut().rev() {
+                            if let Value::Float(x) = f.pop()? {
+                                *cell = x;
+                            } else {
+                                return Err(invalid("invalid tensor cell"));
+                            }
+                        }
+                        f.stack.push(Value::Tensor { rows, cols, data });
+                    }
+                    Call(id, d) | Case(id, _, d) => {
+                        let id = if let Case(_, second, _) = i.op {
+                            let v = f.pop()?;
+                            let (arm, payload) = values::select(v, &mut fuel, span)?;
+                            f.stack.push(payload);
+                            if arm == 0 {
+                                id
+                            } else {
+                                second
+                            }
+                        } else {
+                            id
+                        };
+                        let depth = f.depth + 2 + d;
+                        if depth >= MAX_DEPTH {
+                            return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                        }
+                        fuel.tick(1, span)?;
+                        let argc = m.functions[id].params.len();
+                        let args = f.stack.split_off(f.stack.len() - argc);
+                        frames.push(Frame::new(id, depth, live - argc, args));
+                    }
+                    Eq | Lt | And => {
+                        let b = f.pop()?;
+                        let a = f.pop()?;
+                        let x = match (a, b) {
+                            (Value::Int(x), Value::Int(y)) => {
+                                if i.op == Eq {
+                                    x == y
+                                } else {
+                                    x < y
+                                }
+                            }
+                            (Value::Float(x), Value::Float(y)) => {
+                                if i.op == Eq {
+                                    x == y
+                                } else {
+                                    x < y
+                                }
+                            }
+                            (Value::Bool(x), Value::Bool(y)) => x && y,
+                            _ => return Err(invalid("invalid comparison")),
+                        };
+                        f.stack.push(Value::Bool(x));
+                    }
+                    Not => {
+                        if let Value::Bool(x) = f.pop()? {
+                            f.stack.push(Value::Bool(!x));
+                        } else {
+                            return Err(invalid("invalid boolean operand"));
+                        }
+                    }
+                    Jump(b) => f.jump(b, func.params.len()),
+                    Branch(y, n) => {
+                        if let Value::Bool(x) = f.pop()? {
+                            f.jump(if x { y } else { n }, func.params.len());
+                        } else {
+                            return Err(invalid("invalid branch condition"));
+                        }
+                    }
+                    Return | UnitReturn => {
+                        let v = if i.op == Return {
+                            f.pop()?
+                        } else {
+                            Value::Unit
+                        };
+                        frames.pop();
+                        if let Some(parent) = frames.last_mut() {
+                            parent.stack.push(v);
+                        }
+                    }
+                }
+                stats.peak_frames = stats.peak_frames.max(frames.len()).max(1);
+            }
+            Ok(())
+        })();
+        result.map_err(|error| Trap {
+            error,
+            frames: frames
+                .iter()
+                .rev()
+                .map(|f| (f.id, f.block, f.pc.saturating_sub(1)))
+                .collect(),
+        })?;
+        Ok((output, stats))
+    }
+}

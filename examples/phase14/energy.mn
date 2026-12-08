@@ -1,0 +1,14 @@
+// Phase 14 · v0.3 development
+import std::tensor as t;
+
+fn energy(x: Tensor<f64,[1,2]>) -> f64 {
+    return t::sum(x * x);
+}
+
+fn main() {
+    let x = [[3.0,4.0]];
+    print(energy(x));
+    print(grad(energy)(x));
+    print(jvp(energy)(x, [[2.0,1.0]]));
+    print(vjp(energy)(x, 0.5));
+}

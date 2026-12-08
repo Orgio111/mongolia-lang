@@ -1,9 +1,18 @@
 [workspace]
-members = ["crates/mn-core", "crates/mn-cli"]
+members = ["crates/mn-core", "crates/mn-cli", "crates/mn-train", "crates/mn-backend-openvino", "crates/mn-lsp"]
+default-members = ["crates/mn-core", "crates/mn-cli", "crates/mn-train"]
 resolver = "2"
 
 [workspace.package]
+<<<<<<< Updated upstream
 version = "0.2.0-dev.1"
+=======
+<<<<<<< HEAD
+version = "0.4.0-dev.3"
+=======
+version = "0.2.0-dev.1"
+>>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
+>>>>>>> Stashed changes
 edition = "2021"
 license = "MIT OR Apache-2.0"
 

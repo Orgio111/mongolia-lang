@@ -26,6 +26,18 @@ jobs:
       - run: python -X utf8 scripts/verify.py
       - if: runner.os == 'Linux'
         run: python scripts/release/verify_docs.py target/release/mn
+      - run: python -X utf8 scripts/phase13_project_conformance.py target/release/mn
+        if: runner.os != 'Windows'
+      - run: python -X utf8 scripts/phase13_project_conformance.py target/release/mn.exe
+        if: runner.os == 'Windows'
+      - run: python -X utf8 scripts/phase14_gradients.py target/release/mn
+        if: runner.os != 'Windows'
+      - run: python -X utf8 scripts/phase14_gradients.py target/release/mn.exe
+        if: runner.os == 'Windows'
+      - run: python -X utf8 scripts/phase15_training.py target/release/mn-train
+        if: runner.os != 'Windows'
+      - run: python -X utf8 scripts/phase15_training.py target/release/mn-train.exe
+        if: runner.os == 'Windows'
       - run: cargo test --release --workspace --locked
       - run: python -X utf8 scripts/verify_install.py
       - if: runner.os == 'Linux'
@@ -48,8 +60,28 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
           ASAN_OPTIONS: detect_leaks=1
         run: |
-          for t in lexer parser runtime; do
+          for t in lexer parser runtime bytecode project; do
             mkdir -p "fuzz/corpus/$t"
             cargo +nightly-2026-11-12 fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -runs=50000 -seed=20261118 -max_len=4096 -timeout=10
           done
           git diff --exit-code -- fuzz/Cargo.lock
+  mlir-conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y mlir-19-tools llvm-19
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo build --locked --release -p mn-cli --features mlir
+      - run: python3 scripts/phase16_mlir.py target/release/mn /usr/lib/llvm-19/bin
+      - run: python3 scripts/phase17_native.py target/release/mn /usr/lib/llvm-19/bin --all-levels
+      - run: python3 scripts/phase18_kernel_check.py
+      - name: Compare explicit MIR branch paths
+        env:
+          MN_MLIR_TOOLS: /usr/lib/llvm-19/bin
+          MN_MLIR_RUNNER_LIB: /tmp/libmn16_runner.so
+        run: |
+          rustc --edition=2021 --crate-type=cdylib -O tools/mlir/runner.rs -o "$MN_MLIR_RUNNER_LIB"
+          cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored

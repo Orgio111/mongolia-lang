@@ -1,0 +1,2 @@
+# CPU tensor contract
+Tensor<f64,[M,N]> retains checked positive static dimensions and owned contiguous row-major storage. Operators +, -, *, / require equal shapes. Matrix multiplication contracts matching inner dimensions in increasing index order. std::tensor supplies zeros2, ones2 and identity2 for 2×2 matrices; transpose returns an owned N×M copy, sum reduces in row-major order from positive zero, rows and cols return i64. Element type remains f64. Broadcasting, zero-copy views, arbitrary reshape and generic dtypes remain proposals.

@@ -8,3 +8,6 @@ name = "mn"
 path = "src/main.rs"
 [dependencies]
 mn-core = { path = "../mn-core" }
+
+[features]
+mlir = ["mn-core/mlir"]

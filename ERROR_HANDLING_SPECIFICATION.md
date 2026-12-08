@@ -1,0 +1,4 @@
+# Recoverable values
+Option<i64> represents either an integer or absence. Result<i64,i64> represents an integer success or integer error code. The error library provides constructors, fallback and predicates. Both fallback arguments evaluate eagerly in source order. Runtime validation, fuel and allocation errors still propagate to the host and discard buffered output. General expression-level propagation, arbitrary payloads and matching directly on Option/Result require further work.
+
+A propagation binding has the form let name = expression?; with an optional i64 annotation. Its expression must have the enclosing function's Option<i64> or Result<i64,i64> return type. Some and Ok bind their integer value and continue; None and Err immediately return from that function. Both backends evaluate the operand exactly once.

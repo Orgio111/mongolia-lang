@@ -1,0 +1,3 @@
+     Running `../rec-fuzz-target/x86_64-unknown-linux-gnu/release/project -artifact_prefix=/workspace/scratch/b590b31c351d/p13-recovered/fuzz/artifacts/project/ -runs=50000 -seed=20261119 -max_len=4096 -timeout=10 ../p13-corpus/project fuzz/seeds/project`
+#50000	DONE   cov: 4199 ft: 10199 corp: 715/91Kb lim: 295 exec/s: 6250 rss: 459Mb
+Done 50000 runs in 8 second(s)

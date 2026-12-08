@@ -1,0 +1,5 @@
+module std::math;
+trait Square { fn square(x:Self)->Self; }
+impl Square for i64 { fn square(x:i64)->i64 { return x*x; } }
+impl Square for f64 { fn square(x:f64)->f64 { return x*x; } }
+pub fn square<T:Square>(x:T)->T { return Square::square(x); }

@@ -1,0 +1,3 @@
+seed=14003; 24 scalar and 6 tensor coordinates checked
+max absolute centered-difference error: scalar=3.18739e-09, tensor=2.00775e-10
+Analytic, duality, bilingual, module, backend, image and rejection checks passed.

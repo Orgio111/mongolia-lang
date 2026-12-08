@@ -1,0 +1,4 @@
+     Running `../rec-fuzz-target/x86_64-unknown-linux-gnu/release/lexer -artifact_prefix=/workspace/scratch/b590b31c351d/mn-recovered/fuzz/artifacts/lexer/ -runs=50000 -seed=20261119 -max_len=4096 -timeout=10 ../rec-corpus/lexer fuzz/seeds/lexer`
+#5	INITED cov: 494 ft: 822 corp: 4/327b exec/s: 0 rss: 33Mb
+#50000	DONE   cov: 882 ft: 3412 corp: 473/29Kb lim: 128 exec/s: 25000 rss: 222Mb
+Done 50000 runs in 2 second(s)
