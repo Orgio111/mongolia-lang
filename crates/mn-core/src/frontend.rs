@@ -77,15 +77,13 @@ mod tests {
     #[test]
     fn precedence() {
         let p = parse("fn main() { print(1 + 2 * 3); }").unwrap();
-        if let Stmt::Print(Expr {
-            kind: ExprKind::Binary('+', _, r),
-            ..
-        }) = &p[0].body[0]
-        {
-            assert!(matches!(r.kind, ExprKind::Binary('*', _, _)));
-        } else {
-            panic!("unexpected AST");
-        }
+        assert!(matches!(
+            &p[0].body[0],
+            Stmt::Print(Expr {
+                kind: ExprKind::Binary('+', _, right),
+                ..
+            }) if matches!(right.kind, ExprKind::Binary('*', _, _))
+        ));
     }
     #[test]
     fn type_and_call() {

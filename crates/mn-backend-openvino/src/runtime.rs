@@ -1,5 +1,59 @@
 use std::ffi::{c_char, CStr, CString};
+use std::sync::{Condvar, Mutex, OnceLock};
+
 const LIMIT: usize = 1_000_000;
+pub const MAX_CONCURRENT_REQUESTS: usize = 4;
+
+struct RequestLimiter {
+    active: Mutex<usize>,
+    available: Condvar,
+}
+
+impl RequestLimiter {
+    fn new() -> Self {
+        Self {
+            active: Mutex::new(0),
+            available: Condvar::new(),
+        }
+    }
+
+    fn acquire(&self) -> RequestPermit<'_> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *active >= MAX_CONCURRENT_REQUESTS {
+            active = self
+                .available
+                .wait(active)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        *active += 1;
+        RequestPermit { limiter: self }
+    }
+}
+
+struct RequestPermit<'a> {
+    limiter: &'a RequestLimiter,
+}
+
+impl Drop for RequestPermit<'_> {
+    fn drop(&mut self) {
+        let mut active = self
+            .limiter
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active -= 1;
+        self.limiter.available.notify_one();
+    }
+}
+
+static REQUEST_LIMITER: OnceLock<RequestLimiter> = OnceLock::new();
+
+fn request_limiter() -> &'static RequestLimiter {
+    REQUEST_LIMITER.get_or_init(RequestLimiter::new)
+}
 unsafe extern "C" {
     fn mn_ov_devices(out: *mut c_char, cap: usize, error: *mut c_char) -> i32;
     fn mn_ov_run(
@@ -65,6 +119,7 @@ pub fn infer(
     }
     let string = |s: &str| CString::new(s).map_err(|_| "embedded NUL".to_string());
     let (path, device, cache) = (string(path)?, string(device)?, string(cache)?);
+    let _permit = request_limiter().acquire();
     let mut out = vec![0.; LIMIT];
     let mut dims = [0; 8];
     let mut written = 0;
@@ -110,4 +165,30 @@ pub fn submit(
     std::thread::Builder::new()
         .name("mn-openvino".into())
         .spawn(move || infer(&path, &device, &cache, &input.shape, &input.data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    #[test]
+    fn request_limit_blocks_after_bound() {
+        let limiter = Arc::new(RequestLimiter::new());
+        let mut permits = (0..MAX_CONCURRENT_REQUESTS)
+            .map(|_| limiter.acquire())
+            .collect::<Vec<_>>();
+        let (sender, receiver) = mpsc::channel();
+        let waiting = Arc::clone(&limiter);
+        let thread = std::thread::spawn(move || {
+            let _permit = waiting.acquire();
+            sender.send(()).expect("test receiver remains alive");
+        });
+
+        assert!(receiver.recv_timeout(Duration::from_millis(50)).is_err());
+        permits.pop();
+        assert!(receiver.recv_timeout(Duration::from_secs(1)).is_ok());
+        thread.join().expect("request waiter should finish");
+    }
 }

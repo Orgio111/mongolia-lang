@@ -1,6 +1,6 @@
 ## Phase 25 qualification
 
-Cargo, exact-source native binaries and target hardware were unavailable for Phase 25. See V1_RELEASE_READINESS.md for the unresolved gates.
+Historical Phase 25 snapshot: Cargo, exact-source native binaries and target hardware were unavailable in that run. Current local toolchain, build, advisory, cross-target compile, and OpenVINO evidence is recorded in `C01_BUILD_VERIFICATION.md` and `RELEASE_QUALIFICATION.md`. Hosted CI, target runtime, signing/provenance, and physical device gates remain open.
 
 ## Phase 24 development
 
@@ -10,7 +10,7 @@ Eight-token untrained fixture; one sequence per call; host-side decoder; coopera
 
 Phase 18 performance evidence is local to one virtualized Linux AMD x86-64 host. AVX2 fallback has forced-path coverage. Non-AVX2 hardware, ARM, controlled thermal conditions, hardware counters and hosted CI remain outstanding. PGO, LTO and object reuse are isolated experiments. The opt-in fused numerical mode is specific to native matmul.
 
-The Phase 17 native CPU target admits the Phase 16 acyclic subset only. It requires the pinned LLVM tools, Rust and a C linker to build. Execution currently has local Linux x86-64 GNU evidence. Standalone apps embed diagnostic excerpts in the selected language. General loops, strings, collection builtins, training, cross-compilation, static libc, shared-library output and GPU kernels are outside this target.
+The Phase 17 native CPU target admits the Phase 16 acyclic subset only. It requires the pinned LLVM tools, Rust and a C linker to build. Execution has local Linux x86-64 GNU evidence; current pinned cross-target checks are compile-only. Standalone apps embed diagnostic excerpts in the selected language. General loops, strings, collection builtins, training, static libc, shared-library output and GPU kernels are outside this target.
 
 - **Generics and traits.** One scalar type parameter ranges over i64, f64, bool and string. Bounds identify a locally owned unary trait. Eager specialization checks and emits admitted variants, including unused ones. Multiple independent parameters, nested generic storage, generic tensor dtypes, source-level shape/const generics, blanket implementations, defaults, associated types and trait objects remain future work.
 - **Composite data.** A record has one scalar payload. A binary enum has two variants with the same scalar payload type. Match arms invoke unary named handlers. General multi-field structs, arbitrary algebraic layouts, tuples, receiver-method syntax, recursive types and general match expressions remain open.

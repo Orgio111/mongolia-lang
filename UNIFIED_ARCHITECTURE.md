@@ -38,7 +38,6 @@ Standard modules define portable value/error semantics. Platform adapters own ve
 
 ## Phase 21.1 — OpenVINO inference
 
-Registered as a planned optional external model-inference backend under MACE.
-Expansion areas 7, 19, 34, 35, 36 and 39 share this integration. Implementation
-and per-device qualification are scheduled subject to dependency readiness.
+Implemented as an optional external model-inference backend under MACE in `crates/mn-backend-openvino/`.
+Local OpenVINO 2025.4.0 Linux x86-64 SDK/model conformance and CPU/GPU enumeration pass. The adapter caps in-process requests at four and its blocking-bound test passes. Expansion areas 7, 19, 34, 35, 36 and 39 still require physical GPU/NPU, cancellation, persistent-session, cache-concurrency, and distributed-service qualification.
 [Phase 21.1 contract and acceptance gates](PHASE_21_1_EXECUTION_PLAN.md).

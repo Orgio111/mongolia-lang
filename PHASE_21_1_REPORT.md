@@ -33,6 +33,8 @@ drivers are bundled. Keep pinned wheel LICENSE and licensing notices with any
 future redistributions and audit all transitive components before release.
 
 Remaining gates: GPU/NPU hardware, calibrated multi-device MACE ranking, persistent
-model sessions, cancellation, bounded service concurrency, remote tensors,
-GenAI model validation, cache corruption/concurrency tests and release SBOM.
-No release or completed-phase push is warranted.
+model sessions, cancellation, remote tensors, GenAI model validation, cache
+corruption/concurrency tests and release SBOM. The current adapter now bounds
+in-process requests at four; `request_limit_blocks_after_bound` passes. This does
+not qualify distributed service concurrency or cancellation. No release or
+completed-phase push is warranted.

@@ -92,7 +92,15 @@ impl Sources {
         }
         self.bytes = base + text.len() + 1;
         self.files.push((base, path.into(), text));
-        let source = &self.files.last().expect("registered source").2;
+        let source = &self
+            .files
+            .last()
+            .ok_or_else(|| Error {
+                span: Span::default(),
+                code: "E_INTERNAL",
+                detail: "source registration failed".into(),
+            })?
+            .2;
         let mut tokens = cached.unwrap_or_else(|| lex(source)).map_err(|mut e| {
             e.span.start += base;
             e.span.end += base;
@@ -533,18 +541,28 @@ mod derivative_resolution {
     fn calls(source: &str, lib: &str) -> Result<Vec<String>, Error> {
         let mut sources = Sources::default();
         let program = sources.parse(source.into(), |_| Ok(lib.into()))?;
-        let main = program.iter().find(|f| f.name == "main").unwrap();
-        Ok(main
-            .body
+        let main = program
+            .iter()
+            .find(|f| f.name == "main")
+            .ok_or_else(|| Error {
+                span: Span::default(),
+                code: "E_INTERNAL",
+                detail: "main function missing from parsed program".into(),
+            })?;
+        main.body
             .iter()
             .map(|s| match s {
                 Stmt::Print(Expr {
                     kind: ExprKind::Call(name, _),
                     ..
-                }) => name.clone(),
-                _ => panic!("expected a call inside print"),
+                }) => Ok(name.clone()),
+                _ => Err(Error {
+                    span: Span::default(),
+                    code: "E_INTERNAL",
+                    detail: "expected a call inside print".into(),
+                }),
             })
-            .collect())
+            .collect()
     }
 
     #[test]

@@ -66,10 +66,10 @@
       "commit": "0fc48bc",
       "component": "mn-backend-openvino",
       "root_cause": "Historical local environment lacked the pinned OpenVINO C SDK.",
-      "remediation": "Qualified OpenVINO 2025.4.0 C SDK, built the Rust bridge, enumerated CPU/GPU, and ran ONNX/IR static, dynamic, quantized, invalid-input, unavailable-NPU, and cache conformance.",
+      "remediation": "Qualified OpenVINO 2025.4.0 C SDK, built the Rust bridge, enumerated CPU/GPU, ran ONNX/IR static, dynamic, quantized, invalid-input, unavailable-NPU, and cache conformance, and added a four-request in-process limiter.",
       "evidence": ["tools/openvino/conformance.py", "scripts/security/check_native_environment.py", "PHASE_21_1_REPORT.md"],
       "test_result": "PASS: OpenVINO 2025.4.0; conformance completed with ONNX 1.19.1 and NumPy 2.2.6; CPU/GPU enumerated",
-      "residual_risk": "GPU/NPU-specific numerical and service-concurrency qualification remains separate.",
+      "residual_risk": "Physical GPU/NPU numerical execution, cancellation, persistent sessions, cache corruption/concurrency, and distributed service qualification remain separate; in-process request limiting is covered by a unit test.",
       "closure": "closed"
     },
     {
@@ -82,11 +82,11 @@
       "verification": "HISTORICAL",
       "commit": "1a3f631",
       "component": "GitHub Actions and release targets",
-      "root_cause": "User requested skipping hosted CI billing/rerun; local host has only x86_64 Linux target.",
-      "remediation": "Pinned workflow actions and added local static workflow validation.",
+      "root_cause": "User requested skipping hosted CI billing/rerun; local target runtime execution is unavailable for the full matrix.",
+      "remediation": "Pinned workflow actions, added local static workflow validation, and ran pinned compile-only checks for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64.",
       "evidence": [".github/workflows", "scripts/security/check_workflows.py"],
-      "test_result": "NOT EXECUTED: hosted runs intentionally skipped; cross targets unavailable",
-      "residual_risk": "Windows, macOS, ARM, and hosted runner behavior remain unverified.",
+      "test_result": "NOT EXECUTED: hosted runs and target runtime/archive qualification skipped; local cross-target cargo check passed",
+      "residual_risk": "Windows, macOS, ARM, WASM runtime, archive, and hosted runner behavior remain unverified.",
       "closure": "open"
     }
   ]
