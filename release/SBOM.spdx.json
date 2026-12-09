@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mn-0.4.0-dev.3-cargo",
-  "documentNamespace": "urn:mn:spdx:0e9f03b50f48ff77c3e43d8494ca9a23ec8bf87e2b9e41e6be9932d723d6b4cf",
+  "documentNamespace": "urn:mn:spdx:11d36ed276d3ffcbab5c926436cdb0131f59be3f3bc46bbd4f8bc2f4a3800041",
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -194,22 +194,6 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-ryu-1.0.23",
-      "name": "ryu",
-      "versionInfo": "1.0.23",
-      "downloadLocation": "https://static.crates.io/crates/ryu/ryu-1.0.23.crate",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "licenseDeclared": "Apache-2.0 OR BSL-1.0",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-        }
-      ]
-    },
-    {
       "SPDXID": "SPDXRef-serde-1.0.230",
       "name": "serde",
       "versionInfo": "1.0.230",
@@ -258,10 +242,10 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-serde_json-1.0.145",
+      "SPDXID": "SPDXRef-serde_json-1.0.157",
       "name": "serde_json",
-      "versionInfo": "1.0.145",
-      "downloadLocation": "https://static.crates.io/crates/serde_json/serde_json-1.0.145.crate",
+      "versionInfo": "1.0.157",
+      "downloadLocation": "https://static.crates.io/crates/serde_json/serde_json-1.0.157.crate",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
       "copyrightText": "NOASSERTION",
@@ -269,7 +253,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c"
+          "checksumValue": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         }
       ]
     },
@@ -352,6 +336,22 @@
           "checksumValue": "383ad40bb927465ec0ce7720e033cb4ca06912855fc35db31b5755d0de75b1ee"
         }
       ]
+    },
+    {
+      "SPDXID": "SPDXRef-zmij-1.0.23",
+      "name": "zmij",
+      "versionInfo": "1.0.23",
+      "downloadLocation": "https://static.crates.io/crates/zmij/zmij-1.0.23.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+        }
+      ]
     }
   ],
   "relationships": [
@@ -383,7 +383,7 @@
     {
       "spdxElementId": "SPDXRef-lsp-server-0.7.9",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-serde_json-1.0.145"
+      "relatedSpdxElement": "SPDXRef-serde_json-1.0.157"
     },
     {
       "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
@@ -423,7 +423,7 @@
     {
       "spdxElementId": "SPDXRef-mn-lsp-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-serde_json-1.0.145"
+      "relatedSpdxElement": "SPDXRef-serde_json-1.0.157"
     },
     {
       "spdxElementId": "SPDXRef-mn-train-0.4.0-dev.3",
@@ -466,29 +466,29 @@
       "relatedSpdxElement": "SPDXRef-syn-3.0.10"
     },
     {
-      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "spdxElementId": "SPDXRef-serde_json-1.0.157",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-itoa-1.0.19"
     },
     {
-      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "spdxElementId": "SPDXRef-serde_json-1.0.157",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-memchr-2.8.3"
     },
     {
-      "spdxElementId": "SPDXRef-serde_json-1.0.145",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-ryu-1.0.23"
-    },
-    {
-      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "spdxElementId": "SPDXRef-serde_json-1.0.157",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-serde-1.0.230"
     },
     {
-      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "spdxElementId": "SPDXRef-serde_json-1.0.157",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-serde_core-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_json-1.0.157",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-zmij-1.0.23"
     },
     {
       "spdxElementId": "SPDXRef-syn-3.0.10",

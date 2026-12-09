@@ -1,14 +1,14 @@
 # Mongolia-lang current security remediation
 
-Date: 2026-12-09
+Date: 2026-12-10
 
-Scope: current `main` source at `95a71f7434083198910a448170dd06f32cdc6463`, plus local remediation changes. Historical audit statements are not treated as current evidence unless rechecked.
+Scope: current local remediation branch, with prior `main` commit `0449c0da53a9318f18229f0dc28f11f0fdcdbb0d` as baseline. Historical audit statements are not treated as current evidence unless rechecked.
 
 ## Status
 
 Release gate: **HOLD**.
 
-The local default workspace and `.mn` conformance checks pass. Public release remains blocked by the hosted billing lock, unsigned release artifacts, missing hosted provenance, and unexecuted native-platform/leak qualification. The previously observed yanked `serde` versions were updated to `1.0.230` in the lockfile and release inventory.
+The local default workspace, `.mn` conformance checks, advisory scans, Miri, ASan stress, bounded fuzzing, LSP protocol regression, workflow policy, and SBOM checks pass. Public release remains blocked by unsigned artifacts, missing hosted provenance, unavailable OpenVINO/MLIR toolchains, unexecuted cross-platform qualification, and intentionally skipped hosted CI. The previously observed yanked `serde` versions remain updated to `1.0.230`; `serde_json` was updated from advisory-affected `1.0.145` to `1.0.157`.
 
 ## Fixed and verified in this change
 
@@ -29,13 +29,26 @@ The local default workspace and `.mn` conformance checks pass. Public release re
 - The initial verification reported yanked `serde`, `serde_core`, and `serde_derive` `1.0.229` packages. Cargo updated the lockfile to `1.0.230`; the current locked dependency tree has no `1.0.229` reference, and the local inventory was regenerated. No blind lockfile rewrite was made.
 - `lsp-server` `0.7.9` parsed untrusted `Content-Length` into an unchecked `Vec` resize. The production `mn-lsp` path no longer calls that stdio parser. The local cap is 8 MiB per frame, 8 KiB total headers, and 4 KiB per header line. This is an availability hardening measure, not a remote-code-execution claim.
 - Signing and hosted provenance remain open. Existing signing script is not invoked by distribution workflow and no release key was used here.
+- `serde_json 1.0.145` was found by `cargo-audit` with three advisories and updated to `1.0.157`; both root and fuzz lockfile advisory scans now return zero findings.
+- Five fuzz targets completed bounded 5,000-run campaigns without a crash artifact. This is bounded local evidence, not exhaustive fuzz qualification.
+- Miri completed `mn-core` library tests: 50 passed, 3 ignored. ASan stress completed 3 tests.
+- Process-level LSP protocol regression passed for UTF-8, UTF-16, diagnostics, formatting, and shutdown.
+- Native/OpenVINO and MLIR execution remain blocked by missing local SDK/tool binaries. No hardware qualification is claimed.
 
 ## Validation
 
 Executed with nightly toolchain, empty `RUSTC_WRAPPER`, and writable Cargo cache where needed:
 
 - `cargo fmt --all -- --check`
+- `cargo test --workspace --locked` -> passed
 - `cargo test -p mn-lsp --locked` -> 4 passed
+- `cargo +nightly miri test -p mn-core --lib` -> 50 passed, 3 ignored
+- Nightly ASan `mn-core` stress test -> 3 passed
+- Five `cargo +nightly fuzz run` targets -> 5,000 runs each, no crash artifact
+- `cargo-audit 0.22.1` on `Cargo.lock` and `fuzz/Cargo.lock` -> 0 advisories
+- `python3 scripts/phase22_protocol.py target/debug/mn-lsp` -> passed
+- `python3 scripts/security/check_workflows.py` -> passed
+- `python3 scripts/security/check_native_environment.py` -> blocked statuses recorded
 - `cargo check -p mn-lsp --offline`
 - `scripts/release/inventory.py` -> 28 registry hashes/licenses, 23 production packages, 39 notices
 - `scripts/release/check_sbom.py` -> production identities and archive digests agree
@@ -45,8 +58,8 @@ Executed with nightly toolchain, empty `RUSTC_WRAPPER`, and writable Cargo cache
 - JSON parsing for generated release inventories passed
 - `git diff --check` passed
 
-Release audit tools, fuzzing, Miri, sanitizer, hosted CI, native OpenVINO SDK execution, signing/provenance, and multi-platform release qualification remain separate gates and must not be inferred from this report.
+Hosted CI, native OpenVINO SDK execution, MLIR tool execution, signing/provenance, and multi-platform release qualification remain separate gates and must not be inferred from this report. See `SECURITY_TEST_MATRIX.md`, `REMEDIATION_MATRIX.md`, `RELEASE_QUALIFICATION.md`, and `FINDINGS_REGISTER.json`.
 
 ## Release recommendation
 
-**HOLD** until dependency yanks are reviewed, hosted billing is fixed and workflows are rerun, release artifacts receive authorized signing/provenance, and required native/platform/leak evidence is collected.
+**HOLD** until authorized artifact signing/provenance, hosted CI evidence, required native/MLIR evidence, and cross-platform qualification are collected. Hosted billing/CI rerun was intentionally skipped by user request.
