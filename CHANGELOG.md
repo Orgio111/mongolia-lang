@@ -34,16 +34,10 @@ Adds local module graphs and re-exports, bounded generic functions and data, sta
 
 # Changelog
 
-<<<<<<< Updated upstream
-=======
-<<<<<<< HEAD
 ## 0.2.0-dev.2 · recovered Phase 12
 
 Adds verified typed MIR, MNBC 1, portable VM execution and opt-in backend selection. See PHASE_12_REPORT.md for the reconstruction and fresh local gates.
 
-=======
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
 ## 0.2.0-dev.1 · Phase 11
 
 Resolves functions and immutable locals to deterministic IDs, verifies typed HIR before execution and exposes a canonical dump on CheckedProgram. Both keyword sets support explicit numeric conversions. Adds an experimental axis-equality API for future tensor shape guards. See LANGUAGE_SPECIFICATION_UPDATE.md.

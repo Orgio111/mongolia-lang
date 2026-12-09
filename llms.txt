@@ -1,12 +1,4 @@
-<<<<<<< Updated upstream
-# Mongolia (.mn), 0.2.0-dev.1 development compiler
-=======
-<<<<<<< HEAD
 # Mongolia (.mn), 0.4.0-dev.3 development compiler
-=======
-# Mongolia (.mn), 0.2.0-dev.1 development compiler
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
 
 Compiler: mn. Native AI. Native Performance. This tagline is a mission, not a benchmark.
 Read SPEC.md, grammar.ebnf, ARCHITECTURE.md, STATUS.md and BUILD_REPORT.md before generating code.
@@ -20,16 +12,7 @@ Bindings are immutable. Arithmetic is exact-type i64 or f64; integer overflow tr
 Tensor cells must be f64, rectangular and nonempty; static rank two only.
 Tensor<f64,[M,N]> uses positive integer dimensions. A[M,K] @ B[K,N] -> C[M,N].
 Explicit i64(e) and f64(e), including their Mongolian aliases, accept numeric operands. See LANGUAGE_SPECIFICATION_UPDATE.md.
-<<<<<<< Updated upstream
-=======
-<<<<<<< HEAD
 Use local explicit imports for std::core, math, tensor, collections, string and error. STANDARD_LIBRARY_SPECIFICATION.md lists the functions and the required qualifiers. Generic functions accept one scalar parameter, structs one scalar field, and enums two same-payload variants. Checked integer sequences support named iteration callbacks. Registry dependencies, unrestricted generics, higher-order AD and GPUs are future work.
-=======
->>>>>>> Stashed changes
-No implicit scalar conversions, broadcasting, control flow, dynamic shapes, native AD, GPU,
-FFI, imports, package management, ownership checking or standard library module APIs yet.
-print is the implemented output primitive. Future documents are not executable specifications.
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
 
 Valid source:
 fn add(a: i64, b: i64) -> i64 { return a + b; }

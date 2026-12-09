@@ -2,7 +2,6 @@
 use crate::frontend::{Error, Function, Span};
 use std::collections::HashMap;
 
-<<<<<<< HEAD
 mod autodiff;
 mod builtins;
 pub(crate) mod checker;
@@ -10,13 +9,6 @@ mod device;
 pub mod effects;
 mod hir;
 pub mod machine;
-=======
-mod checker;
-mod hir;
-<<<<<<< Updated upstream
-=======
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
 mod runtime;
 mod tensor;
 mod values;
@@ -53,16 +45,8 @@ type Signatures<'a> = HashMap<&'a str, (usize, &'a Function)>;
 /// ```
 pub struct CheckedProgram<'a> {
     signatures: Signatures<'a>,
-<<<<<<< Updated upstream
-    hir: hir::Module<'a>,
-=======
-<<<<<<< HEAD
     derivatives: HashMap<String, Function>,
     hir: hir::Module,
-=======
-    hir: hir::Module<'a>,
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
 }
 
 impl CheckedProgram<'_> {

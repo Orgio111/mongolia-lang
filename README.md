@@ -1,16 +1,4 @@
-<<<<<<< Updated upstream
-# Mongolia (.mn) — v0.2.0-dev.1 · Phase 11
-
-**Development branch.** Read [the Phase 11 report](PHASE_11_REPORT.md) and [language update](LANGUAGE_SPECIFICATION_UPDATE.md) for typed HIR, explicit numeric conversions and verification. Build this checkout with Cargo for the development compiler. The distribution information below refers to the stable Phase 10 candidate.
-=======
-<<<<<<< HEAD
 # Mongolia (.mn)
-=======
-# Mongolia (.mn) — v0.2.0-dev.1 · Phase 11
->>>>>>> Stashed changes
-
-**Development branch.** Read [the Phase 11 report](PHASE_11_REPORT.md) and [language update](LANGUAGE_SPECIFICATION_UPDATE.md) for typed HIR, explicit numeric conversions and verification. Build this checkout with Cargo for the development compiler. The distribution information below refers to the stable Phase 10 candidate.
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
 
 On Linux x86-64 GNU hosts, the optional CPU backend compiles a bounded scalar and matrix subset to standalone ELF executables. Install the feature-enabled compiler and toolchain using [the native build guide](LINKER_INTEGRATION.md).
 

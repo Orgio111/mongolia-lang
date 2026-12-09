@@ -18,12 +18,6 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
         }
     }
     let exact = match detail {
-<<<<<<< Updated upstream
-        "value outside i64 conversion range" => {
-            Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
-        }
-=======
-<<<<<<< HEAD
         "too many derivative specializations" => Some("Үүсгэх уламжлалын функцийн тоо хязгаараас хэтэрлээ"),
         "higher-order differentiation is unsupported" => Some("Дээд эрэмбийн уламжлалыг энэ хувилбар дэмжихгүй"),
         "AD requires an acyclic call graph" => Some("Уламжлал авах функцүүдийн дуудлага тойрог хамааралгүй байх ёстой"),
@@ -49,12 +43,6 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
             Some("Тензорт санах ой хуваарилах хязгаар хэтэрлээ")
         }
         "VM live value limit exceeded" => Some("Виртуал машины утгын тоо хязгаараас хэтэрлээ"),
-=======
-        "value outside i64 conversion range" => {
-            Some("Утга бүхэл64 төрөлд хөрвүүлэх хязгаараас хэтэрсэн")
-        }
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
         "invalid typed HIR" => Some("Төрөлжсөн HIR-ийн бүтэц буруу байна"),
         "numeric operand required for conversion" => {
             Some("Хөрвүүлэхдээ бүхэл64 эсвэл бодит64 төрлийн утга хэрэглэнэ үү")

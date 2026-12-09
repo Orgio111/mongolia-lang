@@ -71,15 +71,7 @@ dependencies = [
 
 [[package]]
 name = "mn-core"
-<<<<<<< Updated upstream
-version = "0.2.0-dev.1"
-=======
-<<<<<<< HEAD
 version = "0.4.0-dev.3"
-=======
-version = "0.2.0-dev.1"
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
 dependencies = [
  "unicode-ident",
  "unicode-normalization",

@@ -338,9 +338,6 @@ impl Parser {
                 self.expect(')')?;
                 ExprKind::Cast(if s == "i64" { Type::I64 } else { Type::F64 }, Box::new(x))
             }
-<<<<<<< Updated upstream
-=======
-<<<<<<< HEAD
             TokenKind::Word(s)
                 if matches!(s.as_str(), "match" | "тохируулах")
                     && matches!(self.current().kind, TokenKind::Word(_)) =>
@@ -360,20 +357,6 @@ impl Parser {
                         self.expect(':')?;
                         handler.push_str("::");
                         handler.push_str(&self.ident()?);
-=======
->>>>>>> Stashed changes
-            TokenKind::Word(s) if !reserved(&s) => {
-                if self.symbol('(') {
-                    let mut args = Vec::new();
-                    if !self.symbol(')') {
-                        loop {
-                            args.push(self.expr(0)?);
-                            if self.symbol(')') {
-                                break;
-                            }
-                            self.expect(',')?;
-                        }
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
                     }
                     self.expect('(')?;
                     let arg = self.ident()?;

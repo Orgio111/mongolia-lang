@@ -76,9 +76,6 @@
     "exit_code": 0,
     "stdout": "[[6.0]]\n",
     "stderr": ""
-<<<<<<< Updated upstream
-=======
-<<<<<<< HEAD
   },
   {
     "file": "examples/phase13/nominal.mn",
@@ -109,8 +106,5 @@
     "exit_code": 0,
     "stdout": "20.0\n4.0\n[[32.0], [16.0], [64.0], [32.0], [16.0], [64.0], [4.0]]\n",
     "stderr": ""
-=======
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
   }
 ]

@@ -44,16 +44,8 @@ impl<'ast> Machine<'_, 'ast> {
         if depth >= MAX_DEPTH {
             return Err(error(span, "E_LIMIT", "call depth exceeded"));
         }
-<<<<<<< HEAD
         self.fuel.tick(1, span)?;
         let function = self
-=======
-        self.tick(1, span)?;
-        let &(_, function) = self
-<<<<<<< Updated upstream
-=======
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
->>>>>>> Stashed changes
             .signatures
             .get(name)
             .map(|&(_, f)| f)
@@ -130,63 +122,8 @@ impl<'ast> Machine<'_, 'ast> {
                     .ok_or_else(|| error(&expr.span, "E_NAME", "binding unavailable"))?;
                 values::read(value, &mut self.fuel, &expr.span)
             }
-<<<<<<< HEAD
             ExprKind::Cast(to, x) => values::cast(to, self.eval(x, env, depth + 1)?, &expr.span),
             ExprKind::Neg(x) => values::negate(self.eval(x, env, depth + 1)?, &expr.span),
-=======
-            ExprKind::Cast(to, x) => {
-                use crate::frontend::Type;
-                match (to, self.eval(x, env, depth + 1)?) {
-                    (Type::I64, v @ Value::Int(_)) | (Type::F64, v @ Value::Float(_)) => Ok(v),
-                    (Type::F64, Value::Int(v)) => Ok(Value::Float(v as f64)),
-                    (Type::I64, Value::Float(v))
-                        if (-9223372036854775808.0..9223372036854775808.0).contains(&v) =>
-                    {
-                        Ok(Value::Int(v as i64))
-                    }
-                    (Type::I64, Value::Float(_)) => Err(error(
-                        &expr.span,
-                        "E_CAST_RANGE",
-                        "value outside i64 conversion range",
-                    )),
-                    _ => Err(error(
-                        &expr.span,
-                        "E_CAST",
-                        "numeric operand required for conversion",
-                    )),
-                }
-            }
-            ExprKind::Cast(to, x) => {
-                use crate::frontend::Type;
-                match (to, self.eval(x, env, depth + 1)?) {
-                    (Type::I64, v @ Value::Int(_)) | (Type::F64, v @ Value::Float(_)) => Ok(v),
-                    (Type::F64, Value::Int(v)) => Ok(Value::Float(v as f64)),
-                    (Type::I64, Value::Float(v))
-                        if (-9223372036854775808.0..9223372036854775808.0).contains(&v) =>
-                    {
-                        Ok(Value::Int(v as i64))
-                    }
-                    (Type::I64, Value::Float(_)) => Err(error(
-                        &expr.span,
-                        "E_CAST_RANGE",
-                        "value outside i64 conversion range",
-                    )),
-                    _ => Err(error(
-                        &expr.span,
-                        "E_CAST",
-                        "numeric operand required for conversion",
-                    )),
-                }
-            }
-            ExprKind::Neg(value) => match self.eval(value, env, depth + 1)? {
-                Value::Int(v) => v
-                    .checked_neg()
-                    .map(Value::Int)
-                    .ok_or_else(|| error(&expr.span, "E_OVERFLOW", "integer negation overflow")),
-                Value::Float(v) => Ok(Value::Float(-v)),
-                _ => Err(error(&expr.span, "E_TYPE", "invalid negation")),
-            },
->>>>>>> 5eef5308bfb3846067873443bfd2537afb9974fe
             ExprKind::Call(name, args) => {
                 let mut values = Vec::new();
                 values
