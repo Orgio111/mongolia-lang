@@ -20,6 +20,20 @@
       "fuzz/Cargo.lock"
     ]
   },
+  "crossbeam-channel@0.5.17": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "crossbeam-utils@0.8.23": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
   "find-msvc-tools@0.1.15": {
     "license": "MIT OR Apache-2.0",
     "sha256": "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48",
@@ -32,6 +46,13 @@
     "sha256": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099",
     "locks": [
       "fuzz/Cargo.lock"
+    ]
+  },
+  "itoa@1.0.19": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+    "locks": [
+      "Cargo.lock"
     ]
   },
   "jobserver@0.1.35": {
@@ -55,6 +76,41 @@
       "fuzz/Cargo.lock"
     ]
   },
+  "log@0.4.35": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "lsp-server@0.7.9": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "7d6ada348dbc2703cbe7637b2dda05cff84d3da2819c24abcb305dd613e0ba2e",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "memchr@2.8.3": {
+    "license": "Unlicense OR MIT",
+    "sha256": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "proc-macro2@1.0.107": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "quote@1.0.47": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
   "r-efi@6.0.0": {
     "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
     "sha256": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf",
@@ -62,11 +118,53 @@
       "fuzz/Cargo.lock"
     ]
   },
+  "ryu@1.0.23": {
+    "license": "Apache-2.0 OR BSL-1.0",
+    "sha256": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "serde@1.0.230": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "serde_core@1.0.230": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "serde_derive@1.0.230": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
+  "serde_json@1.0.145": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c",
+    "locks": [
+      "Cargo.lock"
+    ]
+  },
   "shlex@2.0.1": {
     "license": "MIT OR Apache-2.0",
     "sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
     "locks": [
       "fuzz/Cargo.lock"
+    ]
+  },
+  "syn@3.0.10": {
+    "license": "MIT OR Apache-2.0",
+    "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+    "locks": [
+      "Cargo.lock"
     ]
   },
   "tinyvec@1.13.3": {

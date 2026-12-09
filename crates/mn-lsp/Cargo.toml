@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 [dependencies]
+crossbeam-channel = "=0.5.17"
 mn-core = { path = "../mn-core" }
 serde_json = "=1.0.145"
 lsp-server = "=0.7.9"

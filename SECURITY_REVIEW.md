@@ -1,6 +1,6 @@
 ## Phase 25 qualification
 
-The committed production SBOM omits 16 lockfile identities. See V1_SECURITY_AUDIT.md.
+Historical Phase 25 evidence recorded that the committed production SBOM omitted 16 lockfile identities. The current remediation regenerates the SBOM and inventory from both locked workspaces; see SECURITY_REMEDIATION_2026-12-09.md and V1_SECURITY_AUDIT.md for historical context.
 
 ## Phase 24 development
 

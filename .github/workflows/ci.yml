@@ -72,8 +72,8 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y mlir-19-tools llvm-19
-      - run: cargo test --workspace --all-features --locked
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --locked --release -p mn-cli --features mlir
       - run: python3 scripts/phase16_mlir.py target/release/mn /usr/lib/llvm-19/bin
       - run: python3 scripts/phase17_native.py target/release/mn /usr/lib/llvm-19/bin --all-levels

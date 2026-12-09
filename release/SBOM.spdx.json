@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mn-0.4.0-dev.3-cargo",
-  "documentNamespace": "urn:mn:spdx:929980eadaf835f5afd8165c9fe62c91860d85b24d802a9f14d3f1cf08f76831",
+  "documentNamespace": "urn:mn:spdx:0e9f03b50f48ff77c3e43d8494ca9a23ec8bf87e2b9e41e6be9932d723d6b4cf",
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -15,6 +15,112 @@
     "SPDXRef-mn-train-0.4.0-dev.3"
   ],
   "packages": [
+    {
+      "SPDXID": "SPDXRef-crossbeam-channel-0.5.17",
+      "name": "crossbeam-channel",
+      "versionInfo": "0.5.17",
+      "downloadLocation": "https://static.crates.io/crates/crossbeam-channel/crossbeam-channel-0.5.17.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crossbeam-utils-0.8.23",
+      "name": "crossbeam-utils",
+      "versionInfo": "0.8.23",
+      "downloadLocation": "https://static.crates.io/crates/crossbeam-utils/crossbeam-utils-0.8.23.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-itoa-1.0.19",
+      "name": "itoa",
+      "versionInfo": "1.0.19",
+      "downloadLocation": "https://static.crates.io/crates/itoa/itoa-1.0.19.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-log-0.4.35",
+      "name": "log",
+      "versionInfo": "0.4.35",
+      "downloadLocation": "https://static.crates.io/crates/log/log-0.4.35.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-lsp-server-0.7.9",
+      "name": "lsp-server",
+      "versionInfo": "0.7.9",
+      "downloadLocation": "https://static.crates.io/crates/lsp-server/lsp-server-0.7.9.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "7d6ada348dbc2703cbe7637b2dda05cff84d3da2819c24abcb305dd613e0ba2e"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-memchr-2.8.3",
+      "name": "memchr",
+      "versionInfo": "2.8.3",
+      "downloadLocation": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "Unlicense OR MIT",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-mn-backend-openvino-0.4.0-dev.3",
+      "name": "mn-backend-openvino",
+      "versionInfo": "0.4.0-dev.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
     {
       "SPDXID": "SPDXRef-mn-cli-0.4.0-dev.3",
       "name": "mn-cli",
@@ -36,6 +142,16 @@
       "licenseDeclared": "MIT OR Apache-2.0"
     },
     {
+      "SPDXID": "SPDXRef-mn-lsp-0.4.0-dev.3",
+      "name": "mn-lsp",
+      "versionInfo": "0.4.0-dev.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
       "SPDXID": "SPDXRef-mn-train-0.4.0-dev.3",
       "name": "mn-train",
       "versionInfo": "0.4.0-dev.3",
@@ -44,6 +160,134 @@
       "licenseConcluded": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-proc-macro2-1.0.107",
+      "name": "proc-macro2",
+      "versionInfo": "1.0.107",
+      "downloadLocation": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-quote-1.0.47",
+      "name": "quote",
+      "versionInfo": "1.0.47",
+      "downloadLocation": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-ryu-1.0.23",
+      "name": "ryu",
+      "versionInfo": "1.0.23",
+      "downloadLocation": "https://static.crates.io/crates/ryu/ryu-1.0.23.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0 OR BSL-1.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-serde-1.0.230",
+      "name": "serde",
+      "versionInfo": "1.0.230",
+      "downloadLocation": "https://static.crates.io/crates/serde/serde-1.0.230.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-serde_core-1.0.230",
+      "name": "serde_core",
+      "versionInfo": "1.0.230",
+      "downloadLocation": "https://static.crates.io/crates/serde_core/serde_core-1.0.230.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-serde_derive-1.0.230",
+      "name": "serde_derive",
+      "versionInfo": "1.0.230",
+      "downloadLocation": "https://static.crates.io/crates/serde_derive/serde_derive-1.0.230.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-serde_json-1.0.145",
+      "name": "serde_json",
+      "versionInfo": "1.0.145",
+      "downloadLocation": "https://static.crates.io/crates/serde_json/serde_json-1.0.145.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-syn-3.0.10",
+      "name": "syn",
+      "versionInfo": "3.0.10",
+      "downloadLocation": "https://static.crates.io/crates/syn/syn-3.0.10.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-tinyvec-1.13.3",
@@ -112,6 +356,36 @@
   ],
   "relationships": [
     {
+      "spdxElementId": "SPDXRef-crossbeam-channel-0.5.17",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crossbeam-utils-0.8.23"
+    },
+    {
+      "spdxElementId": "SPDXRef-lsp-server-0.7.9",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crossbeam-channel-0.5.17"
+    },
+    {
+      "spdxElementId": "SPDXRef-lsp-server-0.7.9",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-log-0.4.35"
+    },
+    {
+      "spdxElementId": "SPDXRef-lsp-server-0.7.9",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-lsp-server-0.7.9",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde_derive-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-lsp-server-0.7.9",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde_json-1.0.145"
+    },
+    {
       "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
@@ -132,9 +406,104 @@
       "relatedSpdxElement": "SPDXRef-unicode-script-0.5.8"
     },
     {
+      "spdxElementId": "SPDXRef-mn-lsp-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crossbeam-channel-0.5.17"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-lsp-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-lsp-server-0.7.9"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-lsp-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-lsp-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde_json-1.0.145"
+    },
+    {
       "spdxElementId": "SPDXRef-mn-train-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-proc-macro2-1.0.107",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-unicode-ident-1.0.22"
+    },
+    {
+      "spdxElementId": "SPDXRef-quote-1.0.47",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-proc-macro2-1.0.107"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde-1.0.230",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde_core-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_core-1.0.230",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde_derive-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_derive-1.0.230",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-proc-macro2-1.0.107"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_derive-1.0.230",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-quote-1.0.47"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_derive-1.0.230",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-syn-3.0.10"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-itoa-1.0.19"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-memchr-2.8.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-ryu-1.0.23"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-serde_json-1.0.145",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-serde_core-1.0.230"
+    },
+    {
+      "spdxElementId": "SPDXRef-syn-3.0.10",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-proc-macro2-1.0.107"
+    },
+    {
+      "spdxElementId": "SPDXRef-syn-3.0.10",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-quote-1.0.47"
+    },
+    {
+      "spdxElementId": "SPDXRef-syn-3.0.10",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-unicode-ident-1.0.22"
     },
     {
       "spdxElementId": "SPDXRef-unicode-normalization-0.1.24",
