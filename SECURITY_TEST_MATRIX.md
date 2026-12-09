@@ -20,9 +20,9 @@ Status values are evidence states, not forecasts. `PASS` means command executed 
 | Fuzz targets | `cargo +nightly fuzz run`, 5,000 runs each | PASS | lexer, parser, runtime, bytecode, project; no crash found in bounded runs |
 | Fuzz workspace compile | `cargo +nightly check --manifest-path fuzz/Cargo.toml --locked` | PASS | Harness compilation |
 | Workflow static policy | `scripts/security/check_workflows.py` | PASS | SHA pins, permissions, checkout credentials |
-| Native environment | `scripts/security/check_native_environment.py` | BLOCKED | OpenVINO SDK and MLIR tools absent |
-| OpenVINO FFI execution | OpenVINO SDK test suite | BLOCKED | `OPENVINO_ROOT` unavailable |
-| MLIR upstream conformance | `phase16_mlir.py`, `phase17_native.py` | NOT EXECUTED | `mlir-opt` unavailable |
+| Native environment | `scripts/security/check_native_environment.py` with local SDK/tool paths | PASS | OpenVINO 2025.4.0 C SDK and LLVM/MLIR 19.1.7 verified on x86_64 Linux |
+| OpenVINO FFI execution | `tools/openvino/conformance.py target/release/mn-infer` | PASS | Static/dynamic/int8 ONNX and IR, invalid inputs, unavailable NPU, and cache checks passed; CPU/GPU enumerated |
+| MLIR upstream conformance | `phase16_mlir.py`, `phase17_native.py`, `phase18_kernel_check.py`, ignored differential test | PASS | LLVM/MLIR 19.1.7; 23 modules, 27 native cases x 4 levels, 3,322 kernel cases, differential test passed |
 | Cross-platform release | distribution matrix | NOT EXECUTED | Only x86_64 Linux target installed locally |
 | Artifact signature | `sign.sh` / `verify_provenance.py` | NOT EXECUTED | No authorized signing key/signature supplied |
 | Hosted CI | GitHub Actions | NOT EXECUTED | User requested skip; historical billing lock remains |
@@ -31,4 +31,4 @@ Status values are evidence states, not forecasts. `PASS` means command executed 
 
 `RELEASE GATE: HOLD`.
 
-Open blockers: authorized artifact signature/provenance, hosted CI evidence, OpenVINO/native qualification, MLIR qualification, and cross-platform release execution.
+Open blockers: authorized artifact signature/provenance, hosted CI evidence, and cross-platform release execution. OpenVINO and MLIR local qualification gates now pass on x86_64 Linux.

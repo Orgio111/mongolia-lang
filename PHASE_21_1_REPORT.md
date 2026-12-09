@@ -2,7 +2,7 @@
 
 Base e88d85d6ae07d67ee52f4330bd54b17d56431817. Optional mn-backend-openvino
 uses a bounded C bridge against the OpenVINO 2025.4.0 Linux x86-64 C SDK.
-On the Intel Xeon Platinum 8573C, the C API enumerated CPU only.
+The historical host checkpoint enumerated CPU only; the current local host enumerated CPU and GPU.
 Single-input/single-output f32 tensors use copied buffers, bounded shape specialization,
 one owned background request with start_async/wait, and upstream optional compilation caching.
 Auto selection currently admits the measured CPU lane only. Never retry after submission.
@@ -16,13 +16,14 @@ Set MN_OV_CACHE to a private cache directory to enable the upstream cache.
 Run tools/openvino/conformance.py with the release binary as its argument and
 onnx 1.19.1 plus OpenVINO 2025.4.0 on the Python path.
 
-Conformance passed for static Add, two dynamic batch sizes and quantize/dequantize
+Current local conformance passed for static Add, two dynamic batch sizes and quantize/dequantize
 in both ONNX and IR, compared with ONNX ReferenceEvaluator. Dtype at public ports
 is f32; this Q/DQ test does not establish use of an integer hardware kernel.
 Missing models, invalid extents, wrong shapes and unavailable NPU returned errors.
-Local cached model compilation produced an artifact and consistent results.
+Local cached model compilation produced an artifact and consistent results. The run used
+OpenVINO 2025.4.0, ONNX 1.19.1, and NumPy 2.2.6 on 2026-12-10.
 Release-process timing in milliseconds, one cold and five subsequent runs:
-cold process ms 45.568 warm process ms [37.418, 33.331, 42.648, 37.497, 34.874] median 37.418
+cold process ms 51.396 warm process ms [48.887, 46.149, 45.299, 44.822, 46.942] median 46.149
 
 SDK-free locked workspace debug and release builds, workspace tests, format and
 Clippy passed. Feature-enabled release build and Clippy passed. The optional GenAI

@@ -8,7 +8,7 @@ Scope: current local remediation branch, with prior `main` commit `0449c0da53a93
 
 Release gate: **HOLD**.
 
-The local default workspace, `.mn` conformance checks, advisory scans, Miri, ASan stress, bounded fuzzing, LSP protocol regression, workflow policy, and SBOM checks pass. Public release remains blocked by unsigned artifacts, missing hosted provenance, unavailable OpenVINO/MLIR toolchains, unexecuted cross-platform qualification, and intentionally skipped hosted CI. The previously observed yanked `serde` versions remain updated to `1.0.230`; `serde_json` was updated from advisory-affected `1.0.145` to `1.0.157`.
+The local default workspace, `.mn` conformance checks, advisory scans, Miri, ASan stress, bounded fuzzing, LSP protocol regression, workflow policy, SBOM checks, OpenVINO native conformance, and MLIR native conformance pass. Public release remains blocked by unsigned artifacts, missing hosted provenance, unexecuted cross-platform qualification, and intentionally skipped hosted CI. The previously observed yanked `serde` versions remain updated to `1.0.230`; `serde_json` was updated from advisory-affected `1.0.145` to `1.0.157`.
 
 ## Fixed and verified in this change
 
@@ -18,6 +18,7 @@ The local default workspace, `.mn` conformance checks, advisory scans, Miri, ASa
 | LSP framing | Replaced `lsp-server::Connection::stdio()` transport with bounded local framing. `Content-Length` is checked before allocation; headers and frames have caps. Reader/writer queues are bounded. | `crates/mn-lsp/src/main.rs`; `cargo test -p mn-lsp --locked`: 4 passed. |
 | LSP regression | Added oversized-frame and valid-frame parser tests. | `rejects_oversized_frame_before_allocation`, `reads_valid_frame`. |
 | MLIR CI | Default workspace test/clippy no longer enable optional OpenVINO SDK through `--all-features`; explicit MLIR build remains. | `.github/workflows/ci.yml`. |
+| Native qualification | Qualified OpenVINO 2025.4.0 C SDK and LLVM/MLIR 19.1.7 locally on x86_64 Linux. | `tools/openvino/conformance.py`; `scripts/phase16_mlir.py`; `scripts/phase17_native.py`; `scripts/phase18_kernel_check.py`. |
 | Distribution trigger | Trigger pattern now includes current `v0.4.0-dev.*` development releases. `version.py` still requires exact tag identity. | `.github/workflows/distribution.yml`, `scripts/release/version.py`. |
 | Legacy CI | Pinned checkout, disabled persisted credentials, set read-only permissions, and enabled locked workspace build/test. | `.github/workflows/rust.yml`. |
 
@@ -33,7 +34,7 @@ The local default workspace, `.mn` conformance checks, advisory scans, Miri, ASa
 - Five fuzz targets completed bounded 5,000-run campaigns without a crash artifact. This is bounded local evidence, not exhaustive fuzz qualification.
 - Miri completed `mn-core` library tests: 50 passed, 3 ignored. ASan stress completed 3 tests.
 - Process-level LSP protocol regression passed for UTF-8, UTF-16, diagnostics, formatting, and shutdown.
-- Native/OpenVINO and MLIR execution remain blocked by missing local SDK/tool binaries. No hardware qualification is claimed.
+- Native/OpenVINO and MLIR execution passed on local x86_64 Linux. OpenVINO conformance enumerated CPU/GPU and passed ONNX/IR, dynamic shape, quantized, invalid-input, unavailable-NPU, and cache checks. GPU/NPU-specific numerical and service-concurrency qualification remains out of scope.
 
 ## Validation
 
@@ -48,7 +49,7 @@ Executed with nightly toolchain, empty `RUSTC_WRAPPER`, and writable Cargo cache
 - `cargo-audit 0.22.1` on `Cargo.lock` and `fuzz/Cargo.lock` -> 0 advisories
 - `python3 scripts/phase22_protocol.py target/debug/mn-lsp` -> passed
 - `python3 scripts/security/check_workflows.py` -> passed
-- `python3 scripts/security/check_native_environment.py` -> blocked statuses recorded
+- `OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/root/openvino MN_MLIR_TOOLS=/tmp/mn-llvm-19.1.7/bin python3 scripts/security/check_native_environment.py` -> PASS
 - `cargo check -p mn-lsp --offline`
 - `scripts/release/inventory.py` -> 28 registry hashes/licenses, 23 production packages, 39 notices
 - `scripts/release/check_sbom.py` -> production identities and archive digests agree
@@ -56,10 +57,15 @@ Executed with nightly toolchain, empty `RUSTC_WRAPPER`, and writable Cargo cache
 - `scripts/verify_install.py` -> installed CLI checks and all current `.mn` examples passed
 - `cargo tree --workspace --locked --offline` -> current locked dependency tree has no `serde 1.0.229` reference
 - JSON parsing for generated release inventories passed
+- `tools/openvino/conformance.py target/release/mn-infer` -> PASS; OpenVINO 2025.4.0, ONNX 1.19.1, NumPy 2.2.6; CPU/GPU enumerated
+- `scripts/phase16_mlir.py target/release/mn /tmp/mn-llvm-19.1.7/bin` -> PASS; 23 deterministic modules
+- `scripts/phase17_native.py target/release/mn /tmp/mn-llvm-19.1.7/bin --all-levels` -> PASS; 27 cases x 4 profiles
+- `scripts/phase18_kernel_check.py` -> PASS; 3,322 shape/input cases per optimization/dispatch lane
+- `cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored` -> 1 passed
 - `git diff --check` passed
 
-Hosted CI, native OpenVINO SDK execution, MLIR tool execution, signing/provenance, and multi-platform release qualification remain separate gates and must not be inferred from this report. See `SECURITY_TEST_MATRIX.md`, `REMEDIATION_MATRIX.md`, `RELEASE_QUALIFICATION.md`, and `FINDINGS_REGISTER.json`.
+Hosted CI, signing/provenance, and multi-platform release qualification remain separate gates and must not be inferred from this report. Native OpenVINO and MLIR evidence now covers the local x86_64 Linux lane only. See `SECURITY_TEST_MATRIX.md`, `REMEDIATION_MATRIX.md`, `RELEASE_QUALIFICATION.md`, and `FINDINGS_REGISTER.json`.
 
 ## Release recommendation
 
-**HOLD** until authorized artifact signing/provenance, hosted CI evidence, required native/MLIR evidence, and cross-platform qualification are collected. Hosted billing/CI rerun was intentionally skipped by user request.
+**HOLD** until authorized artifact signing/provenance, hosted CI evidence, and cross-platform qualification are collected. Hosted billing/CI rerun was intentionally skipped by user request.

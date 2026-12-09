@@ -18,8 +18,8 @@ Current source is a development release. This document records local evidence an
 | ASan stress | PASS | 3 tests |
 | LSP transport regression | PASS | unit plus `scripts/phase22_protocol.py` |
 | Workflow policy | PASS | `scripts/security/check_workflows.py` |
-| Native OpenVINO | BLOCKED | SDK/header/library unavailable |
-| MLIR | BLOCKED | `mlir-opt` unavailable |
+| Native OpenVINO | PASS | OpenVINO 2025.4.0 C SDK build, `mn-infer devices` (`CPU`, `GPU`), and `tools/openvino/conformance.py` passed |
+| MLIR | PASS | LLVM/MLIR 19.1.7; phase16, phase17 `--all-levels`, phase18 kernel checks, and ignored differential test passed |
 | Cross-platform archives | NOT EXECUTED | non-Linux targets not installed |
 | Artifact signing | NOT EXECUTED | no authorized key supplied |
 | Hosted CI | NOT EXECUTED | intentionally skipped per user request |
@@ -28,4 +28,4 @@ Current source is a development release. This document records local evidence an
 
 `RELEASE GATE: HOLD`.
 
-Local compiler and `.mn` regression evidence is strong for the default Linux workspace. It is not evidence for unexecuted hosted, native, signed, or cross-platform gates.
+Local compiler, `.mn`, native OpenVINO, and MLIR regression evidence is strong for x86_64 Linux. It is not evidence for unexecuted hosted CI, signed provenance, or cross-platform gates.

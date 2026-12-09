@@ -9,8 +9,8 @@ Date: 2026-12-10
 | LSP untrusted framing | Bounded headers, frame size, queues, and regression tests | `crates/mn-lsp/src/main.rs` | FIXED AND VERIFIED |
 | CI action mutability | Pin existing actions to full commit SHA; read-only permissions; no checkout credentials | `check_workflows.py` | FIXED AND VERIFIED |
 | VXN-017 artifact provenance | Add archive metadata/checksum/signature verification without fabricating signatures | `verify_provenance.py` | PARTIAL, SIGNING OPEN |
-| VXN-025/026/027 native OpenVINO | Record missing SDK and keep FFI qualification blocked | `check_native_environment.py` | BLOCKED |
-| VXN-030 hosted/cross-platform evidence | Keep workflow matrix and report skipped execution honestly | `SECURITY_TEST_MATRIX.md` | NOT EXECUTED |
+| VXN-025/026/027 native OpenVINO | Build against OpenVINO 2025.4.0 C SDK; run device, model, shape, error, and cache conformance | `tools/openvino/conformance.py`, `mn-infer devices` | FIXED AND VERIFIED locally; GPU/NPU-specific limits remain |
+| VXN-030 hosted/cross-platform evidence | Keep workflow matrix and report skipped execution honestly; local native gates are separate | `SECURITY_TEST_MATRIX.md` | NOT EXECUTED for hosted/cross-platform |
 
 Historical audit IDs not listed here were not reconstructed without source evidence. They remain historical or unverified, not confirmed current vulnerabilities.
 
