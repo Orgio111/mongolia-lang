@@ -1,7 +1,7 @@
 # Compiler Completion Matrix
 
 **Phase baseline:** C04 accepted bounded subset
-**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **C04 decision:** `C04_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 

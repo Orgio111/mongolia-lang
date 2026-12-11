@@ -2,7 +2,7 @@
 
 **Status:** COMPLETED / ACCEPTED FOR BOUNDED SUBSET
 **Depends on:** C01 local bounded baseline
-**Verification:** branch `security-remediation-20261209`, HEAD `8fb30456542294745f40af203c5a13b196bf0a25`; C02 implementation is committed
+**Verification:** branch `security-remediation-20261209`, HEAD `6d900212632096c6d5134ef5f5fce5fd30c4d76e`; C02 implementation and bounded qualification are committed
 
 ## 1. Objective
 

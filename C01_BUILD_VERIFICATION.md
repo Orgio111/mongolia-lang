@@ -1,6 +1,6 @@
 # C01 Build Verification
 
-**Verification baseline HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Branch:** `security-remediation-20261209`
 **Date:** 2026-12-11
 **Environment:** Linux x86-64, CachyOS, glibc 2.44, pinned Rust `1.100.0` (`rustc 1.100.0`, `cargo 1.100.0`); commands used isolated HOME/Cargo config to avoid user-global nightly-only flags

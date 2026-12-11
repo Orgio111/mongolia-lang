@@ -2,7 +2,7 @@
 
 **Decision:** ACCEPTED FOR BOUNDED DEVELOPMENT SUBSET
 **Branch:** `security-remediation-20261209`
-**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Working state:** C02 implementation committed; current remediation documentation/checker edits pending commit
 
 ## Accepted scope

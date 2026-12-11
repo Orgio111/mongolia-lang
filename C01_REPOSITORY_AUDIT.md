@@ -7,7 +7,7 @@
 **Repository:** `Orgio111/mongolia-lang`
 **Remote:** `git@github.com:Orgio111/mongolia-lang.git`
 **Branch:** `security-remediation-20261209`
-**Verification baseline HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Verification HEAD subject:** `Complete bounded compiler phases C02-C04`
 
 ## Current remediation note

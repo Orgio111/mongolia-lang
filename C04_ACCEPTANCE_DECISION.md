@@ -2,8 +2,8 @@
 
 **Decision:** ACCEPTED FOR BOUNDED DEVELOPMENT SUBSET
 **Branch:** `security-remediation-20261209`
-**Working state:** C04 implementation committed; current remediation documentation/checker edits pending commit
-**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Working state:** C04 implementation and bounded qualification committed
+**Verification HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Release gate:** `HOLD`
 
 ## Accepted scope

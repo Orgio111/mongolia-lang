@@ -1,6 +1,6 @@
 # C01 Security Findings and Residual Risks
 
-**Verification baseline:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification baseline:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Assessment type:** Defensive repository and compiler baseline review
 **Important:** These are evidence-based residual risks and qualification gaps. They are not all confirmed exploitable vulnerabilities, and no new VXN identifier or CVSS score is assigned by C01.
 

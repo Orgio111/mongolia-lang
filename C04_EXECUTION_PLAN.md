@@ -2,7 +2,7 @@
 
 **Status:** Executed as a bounded development phase
 **Branch:** `security-remediation-20261209`
-**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Release gate:** `HOLD`
 
 ## Scope

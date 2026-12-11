@@ -1,7 +1,7 @@
 # C01 Recovery Report
 
 **Repository:** `Orgio111/mongolia-lang`
-**Verification baseline HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Branch:** `security-remediation-20261209`
 **Date:** 2026-12-11
 
@@ -19,7 +19,7 @@ The recovery does not mean the universal compiler mandate is complete. It establ
 
 | Action | Result | Evidence |
 |---|---|---|
-| Capture branch and exact HEAD | PASS | `security-remediation-20261209`, `8fb30456542294745f40af203c5a13b196bf0a25` |
+| Capture branch and exact HEAD | PASS | `security-remediation-20261209`, `6d900212632096c6d5134ef5f5fce5fd30c4d76e` |
 | Check initial worktree | PASS | Worktree was clean before C01 report generation |
 | Parse locked workspace metadata | PASS | Five workspace packages; three default members |
 | Validate Cargo lock usage | PASS | Locked debug/release builds and tests completed |

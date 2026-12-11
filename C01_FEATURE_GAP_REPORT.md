@@ -1,6 +1,6 @@
 # C01 Feature Gap Report
 
-**Verification baseline:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification baseline:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Purpose:** Compare the universal compiler mandate with actual source evidence without starting C02.
 
 ## Current remediation note
