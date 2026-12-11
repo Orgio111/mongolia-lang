@@ -1,34 +1,77 @@
-use std::{env, path::PathBuf, process::Command};
-fn main() {
+use std::{env, fs, path::PathBuf, process::Command};
+
+fn run() -> Result<(), String> {
     println!("cargo:rerun-if-env-changed=OPENVINO_ROOT");
     println!("cargo:rerun-if-changed=bridge.c");
     if env::var_os("CARGO_FEATURE_SDK").is_none() {
-        return;
+        return Ok(());
     }
-    let sdk = PathBuf::from(
-        env::var_os("OPENVINO_ROOT")
-            .expect("set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory"),
-    );
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+
+    let sdk = env::var_os("OPENVINO_ROOT")
+        .map(PathBuf::from)
+        .ok_or_else(|| "set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory".to_string())?;
+    let include = sdk.join("include");
+    let header = include.join("openvino/c/openvino.h");
     let lib = sdk.join("libs");
+    let library = lib.join("libopenvino_c.so.2540");
+    let out = env::var_os("OUT_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| "Cargo did not provide OUT_DIR".to_string())?;
+    let manifest = env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| "Cargo did not provide CARGO_MANIFEST_DIR".to_string())?;
+    let bridge = manifest.join("bridge.c");
     let obj = out.join("bridge.o");
-    assert!(Command::new("cc")
-        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-O2", "-c", "bridge.c", "-I"])
-        .arg(sdk.join("include"))
+    let archive = out.join("libmn_ov.a");
+
+    for (label, path) in [
+        ("OpenVINO header", &header),
+        ("OpenVINO C library", &library),
+    ] {
+        if !path.is_file() {
+            return Err(format!("{label} not found: {}", path.display()));
+        }
+    }
+
+    let cc_status = Command::new("cc")
+        .args([
+            "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-O2", "-c",
+        ])
+        .arg(&bridge)
+        .arg("-I")
+        .arg(&include)
         .arg("-o")
         .arg(&obj)
         .status()
-        .unwrap()
-        .success());
-    assert!(Command::new("ar")
+        .map_err(|error| format!("failed to start cc: {error}"))?;
+    if !cc_status.success() {
+        return Err(format!("cc failed with status {cc_status}"));
+    }
+
+    let ar_status = Command::new("ar")
         .arg("rcs")
-        .arg(out.join("libmn_ov.a"))
-        .arg(obj)
+        .arg(&archive)
+        .arg(&obj)
         .status()
-        .unwrap()
-        .success());
+        .map_err(|error| format!("failed to start ar: {error}"))?;
+    if !ar_status.success() {
+        return Err(format!("ar failed with status {ar_status}"));
+    }
+    if !archive.is_file() {
+        return Err(format!("ar did not create {}", archive.display()));
+    }
+
     println!("cargo:rustc-link-search=native={}", lib.display());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=mn_ov");
     println!("cargo:rustc-link-lib=dylib:+verbatim=libopenvino_c.so.2540");
+    let _ = fs::metadata(&archive).map_err(|error| format!("archive metadata failed: {error}"))?;
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("mn-backend-openvino build error: {error}");
+        std::process::exit(1);
+    }
 }

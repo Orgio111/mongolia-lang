@@ -1,21 +1,39 @@
-(* Mongolia 0.2.0-dev.1 subset. Keywords include canonical Mongolian aliases in SPEC.md.
-   Identifier normalization/XID, number ranges and static shape constraints are semantic rules. *)
+(* Mongolia 0.4.0-dev.3 bounded C04 subset. Keywords include canonical Mongolian aliases in SPEC.md.
+   Identifier normalization/XID, number ranges, static shape constraints, nominal field limits, generic
+   specialization limits, and resource limits are semantic rules. A function has at most two generic
+   scalar parameters. while/loop, assignment, closures, ownership, mixed-field records, and native
+   C03/C04 lowering remain unsupported. *)
 unit = { function } ;
-function = FN, identifier, "(", [ parameter, { ",", parameter } ], ")",
-           [ "->", type ], "{", { statement }, "}" ;
+function = FN, identifier, [ "<", generic_parameter, { ",", generic_parameter }, ">" ],
+           "(", [ parameter, { ",", parameter } ], ")", [ "->", type ], block ;
+generic_parameter = identifier, [ ":", identifier ] ;
 parameter = identifier, ":", type ;
 type = I64 | F64 | BOOL | STRING | "(", ")"
-     | TENSOR, "<", F64, ",", "[", integer, ",", integer, "]", ">" ;
+     | TENSOR, "<", F64, ",", "[", integer, ",", integer, "]", ">"
+     | ARRAY, "<", I64, ",", integer, ">" | VECTOR, "<", I64, ">"
+     | nominal_type ;
+nominal_type = identifier, "<", scalar_type, ">" ;
+scalar_type = I64 | F64 | BOOL | STRING ;
+block = "{", { statement }, "}" ;
 statement = LET, identifier, [ ":", type ], "=", expression, ";"
           | RETURN, [ expression ], ";"
           | PRINT, "(", expression, ")", ";"
+          | IF, expression, block, [ ELSE, block ]
+          | FOR, identifier, IN, expression, block
+          | BREAK, ";"
+          | CONTINUE, ";"
           | expression, ";" ;
-expression = product, { ("+" | "-"), product } ;
+expression = equality ;
+equality = sum, { "==", sum } ;
+sum = product, { ("+" | "-"), product } ;
 product = prefix, { ("*" | "/" | "@"), prefix } ;
 prefix = "-", prefix | primary ;
 primary = integer | float | TRUE | FALSE | string
-        | identifier, [ "(", [ expression, { ",", expression } ], ")" ]
-        | (I64 | F64), "(", expression, ")" | "(", expression, ")" | tensor ;
+        | identifier, [ "<", scalar_type, { ",", scalar_type }, ">" ],
+          [ "(", [ expression, { ",", expression } ], ")" ]
+        | (I64 | F64), "(", expression, ")" | "(", expression, ")" | tensor
+        | array ;
+array = "[", [ expression, { ",", expression } ], "]" ;
 tensor = "[", row, { ",", row }, "]" ;
 row = "[", expression, { ",", expression }, "]" ;
 integer = digit, { digit } ;
@@ -23,7 +41,7 @@ float = digit, { digit }, ".", digit, { digit } ;
 digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 identifier = xid_start_or_underscore, { xid_continue_or_underscore } ;
 string = '"', { string_character | escape }, '"' ;
-escape = "\", ("\" | '"' | "n" | "r" | "t") ;
+escape = "\\", ("\\" | '"' | "n" | "r" | "t") ;
 (* Quoted strings denote literal characters. Backslash is ordinary inside EBNF quotes.
    The parser consumes the entire token stream. Trivia is discarded before parsing.
    identifier excludes all reserved spellings after NFC and alias canonicalization. *)
@@ -31,12 +49,20 @@ FN = "fn" | "функц" ;
 LET = "let" | "хувьсагч" ;
 RETURN = "return" | "буцаах" ;
 PRINT = "print" | "хэвлэх" ;
+IF = "if" | "хэрэв" ;
+ELSE = "else" | "үгүйбол" ;
+FOR = "for" | "бүр" ;
+IN = "in" | "дотор" ;
+BREAK = "break" | "зогсох" ;
+CONTINUE = "continue" | "үргэлжлэх" ;
 TRUE = "true" | "үнэн" ;
 FALSE = "false" | "худал" ;
 I64 = "i64" | "бүхэл64" ;
 F64 = "f64" | "бодит64" ;
 BOOL = "bool" | "логик" ;
 STRING = "string" | "мөр" ;
+ARRAY = "Array" ;
+VECTOR = "Vec" ;
 TENSOR = "Tensor" | "Тензор" ;
 xid_start_or_underscore = "_" | ? Unicode XID_Start ? ;
 xid_continue_or_underscore = "_" | ? Unicode XID_Continue ? ;

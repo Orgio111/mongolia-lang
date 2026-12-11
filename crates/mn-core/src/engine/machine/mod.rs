@@ -1,7 +1,7 @@
 //! Checked temporary windows in MIR and a verified stack machine image.
 use super::{area, checker, error, hir, CheckedProgram, MAX_DEPTH};
 use crate::frontend::{Error, Span, Type, MAX_SOURCE_BYTES};
-use std::{fmt::Write, ops::Range};
+use std::{collections::VecDeque, fmt::Write, ops::Range};
 mod codec;
 mod execute;
 mod lower;
@@ -35,7 +35,9 @@ enum Op {
     Const(usize),
     Local(usize),
     Bind,
+    BindAt(usize),
     TryBind,
+    TryBindAt(usize),
     Each(usize),
     Drop,
     Print,
@@ -59,14 +61,24 @@ enum Op {
     UnitReturn,
     EnterConst(usize, usize),
     Case(usize, usize, usize),
-    Data(usize, usize),
+    Data(usize, usize, usize),
     Builtin(usize, usize),
+    ForEnter(usize, usize, usize),
+    ForNext(usize, usize, usize),
+    ClearIter,
+    Unreachable,
 }
 impl Op {
     fn terminal(self) -> bool {
         matches!(
             self,
-            Self::Jump(_) | Self::Branch(..) | Self::Return | Self::UnitReturn
+            Self::Jump(_)
+                | Self::Branch(..)
+                | Self::Return
+                | Self::UnitReturn
+                | Self::ForEnter(..)
+                | Self::ForNext(..)
+                | Self::Unreachable
         )
     }
     fn symbol(self) -> Option<char> {
@@ -222,12 +234,21 @@ fn verify<T: Instruction>(
         if f.blocks.is_empty() {
             return Err(invalid("function without entry block"));
         }
+        // Verify definite local initialization along every reachable CFG path before
+        // checking types. A type discovered in one branch must not make a local look
+        // initialized in a sibling branch.
+        verify_definite_locals(f)?;
+
+        // Verify blocks in construction order while carrying local slot types.
+        // Structured lowering assigns stable absolute slots, so branches may leave
+        // holes until a later BindAt/ForEnter initializes them.
+        let mut function_locals_types: Vec<Option<Type>> = Vec::new();
         for (bi, b) in f.blocks.iter().enumerate() {
             if b.is_empty() {
-                return Err(invalid("empty basic block"));
+                return Err(invalid("empty block"));
             }
             let mut stack: Vec<Type> = Vec::new();
-            let mut locals = Vec::new();
+            let mut locals = function_locals_types.clone();
             for (pc, line) in b.iter().enumerate() {
                 let i = line.instruction();
                 let fail = || {
@@ -245,11 +266,13 @@ fn verify<T: Instruction>(
                 }
                 use Op::*;
                 let count = match i.op {
-                    Print | Drop | Bind | TryBind | Neg | I64 | F64 | Return | Branch(..) | Not => {
-                        1
-                    }
+                    Print | Drop | Bind | BindAt(_) | TryBind | TryBindAt(_) | Neg | I64 | F64
+                    | Return | Branch(..) | Not => 1,
+                    ClearIter | Unreachable => 0,
                     Eq | Lt | And | Add | Sub | Div | Mul | Matmul => 2,
-                    Each(_) | Case(..) | Data(..) => 1,
+                    Each(_) | Case(..) | ForEnter(..) => 1,
+                    Data(_, _, n) => n,
+                    ForNext(..) => 0,
                     Builtin(_, n) => n,
                     Tensor(r, c) => area(r, c, &i.span)?,
                     Call(id, d) if d <= MAX_DEPTH => {
@@ -264,14 +287,14 @@ fn verify<T: Instruction>(
                 let output = match i.op {
                     Enter(d) | EnterConst(d, _) if d > MAX_DEPTH => return Err(fail()),
                     Const(k) | EnterConst(_, k) => Some(m.constants.get(k).ok_or_else(fail)?.ty()),
-                    Local(k) => Some(
-                        if k < f.params.len() {
-                            &f.params[k]
-                        } else {
-                            locals.get(k - f.params.len()).ok_or_else(fail)?
-                        }
-                        .clone(),
-                    ),
+                    Local(k) => Some(if k < f.params.len() {
+                        f.params[k].clone()
+                    } else {
+                        locals
+                            .get(k - f.params.len())
+                            .and_then(Clone::clone)
+                            .ok_or_else(fail)?
+                    }),
                     Case(a, b, d) if d <= MAX_DEPTH => {
                         let Type::Data(layout) = args[0] else {
                             return Err(fail());
@@ -287,16 +310,14 @@ fn verify<T: Instruction>(
                         }
                         Some(l.result.clone())
                     }
-                    Data(id, t) => Some(
-                        crate::frontend::DataOp::decode(id)
+                    Data(id, t, _) => {
+                        let layout = crate::frontend::DataType::decode(t).ok_or_else(fail)?;
+                        let result = crate::frontend::DataOp::decode(id)
                             .ok_or_else(fail)?
-                            .result(
-                                crate::frontend::DataType::decode(t).ok_or_else(fail)?,
-                                &args[0],
-                                i.span,
-                            )
-                            .map_err(|_| fail())?,
-                    ),
+                            .result(layout, args, i.span)
+                            .map_err(|_| fail())?;
+                        Some(result)
+                    }
                     Builtin(id, _) => Some(
                         crate::frontend::Builtin::from_id(id)
                             .ok_or_else(fail)?
@@ -317,11 +338,32 @@ fn verify<T: Instruction>(
                             && args[0] == f.result
                             && matches!(f.result, Type::OptionI64 | Type::ResultI64) =>
                     {
-                        locals.push(Type::I64);
+                        locals.push(Some(Type::I64));
+                        None
+                    }
+                    TryBindAt(slot)
+                        if start == 0
+                            && args[0] == f.result
+                            && matches!(f.result, Type::OptionI64 | Type::ResultI64)
+                            && slot >= f.params.len() =>
+                    {
+                        let index = slot - f.params.len();
+                        if locals.len() <= index {
+                            locals.resize(index + 1, None);
+                        }
+                        locals[index] = Some(Type::I64);
                         None
                     }
                     Bind => {
-                        locals.push(args[0].clone());
+                        locals.push(Some(args[0].clone()));
+                        None
+                    }
+                    BindAt(slot) if start == 0 && slot >= f.params.len() => {
+                        let index = slot - f.params.len();
+                        if locals.len() <= index {
+                            locals.resize(index + 1, None);
+                        }
+                        locals[index] = Some(args[0].clone());
                         None
                     }
                     Neg | I64 | F64 if matches!(args[0], Type::I64 | Type::F64) => {
@@ -337,7 +379,13 @@ fn verify<T: Instruction>(
                     Tensor(r, c) if args.iter().all(|t| *t == Type::F64) => {
                         Some(Type::Tensor(r, c))
                     }
-                    Eq | Lt if args[0] == args[1] && matches!(args[0], Type::I64 | Type::F64) => {
+                    Eq | Lt
+                        if args[0] == args[1]
+                            && matches!(
+                                args[0],
+                                Type::I64 | Type::F64 | Type::Bool | Type::String
+                            ) =>
+                    {
                         Some(Type::Bool)
                     }
                     Not | And if args.iter().all(|t| *t == Type::Bool) => Some(Type::Bool),
@@ -347,6 +395,41 @@ fn verify<T: Instruction>(
                         &args[1],
                         &i.span,
                     )?),
+                    ForEnter(binder, body, exit)
+                        if start == 0
+                            && matches!(args[0], Type::Array(_) | Type::VectorI64)
+                            && binder >= f.params.len()
+                            && body < f.blocks.len()
+                            && exit < f.blocks.len()
+                            && {
+                                let index = binder - f.params.len();
+                                if locals.len() <= index {
+                                    locals.resize(index + 1, None);
+                                }
+                                match &locals[index] {
+                                    Some(Type::I64) | None => {
+                                        locals[index] = Some(Type::I64);
+                                        true
+                                    }
+                                    _ => false,
+                                }
+                            } =>
+                    {
+                        None
+                    }
+                    ForNext(binder, body, exit)
+                        if start == 0
+                            && binder >= f.params.len()
+                            && body < f.blocks.len()
+                            && exit < f.blocks.len()
+                            && {
+                                let index = binder - f.params.len();
+                                locals.get(index) == Some(&Some(Type::I64))
+                            } =>
+                    {
+                        None
+                    }
+                    ClearIter | Unreachable if start == 0 => None,
                     Branch(y, n)
                         if y < f.blocks.len()
                             && n < f.blocks.len()
@@ -366,10 +449,204 @@ fn verify<T: Instruction>(
                 if let Some(t) = output {
                     stack.push(t);
                 }
+                if locals.len() > function_locals_types.len() {
+                    function_locals_types.resize(locals.len(), None);
+                }
+                for (slot, ty) in locals.iter().enumerate() {
+                    if ty.is_some() {
+                        if function_locals_types[slot].is_some()
+                            && function_locals_types[slot] != *ty
+                        {
+                            return Err(fail());
+                        }
+                        function_locals_types[slot] = ty.clone();
+                    }
+                }
             }
         }
     }
     Ok(())
 }
+
+#[derive(Clone)]
+struct LocalState {
+    initialized: Vec<bool>,
+    length: Option<usize>,
+}
+
+impl LocalState {
+    fn initialize(&mut self, slot: usize) -> Result<(), Error> {
+        if slot >= self.initialized.len() {
+            return Err(invalid("local slot exceeds verifier limit"));
+        }
+        self.initialized[slot] = true;
+        self.length = self.length.map(|length| length.max(slot + 1));
+        Ok(())
+    }
+}
+
+fn merge_local_state(current: &mut Option<LocalState>, incoming: LocalState) -> bool {
+    let Some(current) = current else {
+        *current = Some(incoming);
+        return true;
+    };
+    let mut changed = false;
+    for (initialized, incoming) in current
+        .initialized
+        .iter_mut()
+        .zip(incoming.initialized.iter().copied())
+    {
+        let merged = *initialized && incoming;
+        if *initialized != merged {
+            *initialized = merged;
+            changed = true;
+        }
+    }
+    let length = (current.length == incoming.length)
+        .then_some(current.length)
+        .flatten();
+    if current.length != length {
+        current.length = length;
+        changed = true;
+    }
+    changed
+}
+
+fn enqueue_local_state(
+    incoming: &mut [Option<LocalState>],
+    queue: &mut VecDeque<usize>,
+    target: usize,
+    state: LocalState,
+) -> Result<(), Error> {
+    let slot = incoming
+        .get_mut(target)
+        .ok_or_else(|| invalid("invalid control-flow target"))?;
+    if merge_local_state(slot, state) {
+        queue.push_back(target);
+    }
+    Ok(())
+}
+
+/// Check local reads against definite initialization on every reachable CFG path.
+///
+/// The type verifier records local types in construction order, which is enough for
+/// well-formed straight-line MIR but is not a definite-initialization proof across
+/// branches. This pass keeps that proof separate and intersects states at joins.
+fn verify_definite_locals<T: Instruction>(f: &Function<T>) -> Result<(), Error> {
+    if f.params.len() > MAX_ITEMS || f.blocks.len() > MAX_ITEMS {
+        return Err(invalid("function exceeds verifier limit"));
+    }
+
+    let mut local_count = f.params.len();
+    let mut implicit_slots = 0usize;
+    for block in &f.blocks {
+        if block.is_empty() {
+            return Err(invalid("empty block"));
+        }
+        for line in block {
+            match line.instruction().op {
+                Op::Bind | Op::TryBind => {
+                    implicit_slots = implicit_slots
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("local slot count overflow"))?;
+                }
+                Op::Local(slot)
+                | Op::BindAt(slot)
+                | Op::TryBindAt(slot)
+                | Op::ForEnter(slot, ..)
+                | Op::ForNext(slot, ..) => {
+                    let end = slot
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("local slot overflow"))?;
+                    local_count = local_count.max(end);
+                }
+                _ => {}
+            }
+        }
+    }
+    local_count = local_count
+        .checked_add(implicit_slots)
+        .filter(|count| *count <= MAX_ITEMS)
+        .ok_or_else(|| invalid("local slot count exceeds verifier limit"))?;
+
+    let mut initial = LocalState {
+        initialized: vec![false; local_count],
+        length: Some(f.params.len()),
+    };
+    for initialized in initial.initialized.iter_mut().take(f.params.len()) {
+        *initialized = true;
+    }
+
+    let mut incoming = vec![None; f.blocks.len()];
+    let mut queue = VecDeque::new();
+    incoming[0] = Some(initial);
+    queue.push_back(0);
+
+    while let Some(block_id) = queue.pop_front() {
+        let mut state = incoming[block_id]
+            .clone()
+            .ok_or_else(|| invalid("missing CFG state"))?;
+        let block = &f.blocks[block_id];
+        for (pc, line) in block.iter().enumerate() {
+            let i = line.instruction();
+            if i.op.terminal() != (pc + 1 == block.len()) {
+                return Err(invalid("invalid block terminator"));
+            }
+            match i.op {
+                Op::Local(slot) => {
+                    if !state.initialized.get(slot).copied().unwrap_or(false) {
+                        return Err(invalid("read of uninitialized local"));
+                    }
+                }
+                Op::Bind | Op::TryBind => {
+                    let slot = state
+                        .length
+                        .ok_or_else(|| invalid("ambiguous implicit local slot"))?;
+                    state.initialize(slot)?;
+                    state.length = Some(
+                        slot.checked_add(1)
+                            .ok_or_else(|| invalid("local slot overflow"))?,
+                    );
+                }
+                Op::BindAt(slot) | Op::TryBindAt(slot) => {
+                    if slot < f.params.len() {
+                        return Err(invalid("binding cannot overwrite a parameter"));
+                    }
+                    state.initialize(slot)?;
+                }
+                Op::ForEnter(binder, body, exit) => {
+                    if binder < f.params.len() {
+                        return Err(invalid("loop binder cannot overwrite a parameter"));
+                    }
+                    let mut body_state = state.clone();
+                    body_state.initialize(binder)?;
+                    enqueue_local_state(&mut incoming, &mut queue, body, body_state)?;
+                    enqueue_local_state(&mut incoming, &mut queue, exit, state.clone())?;
+                }
+                Op::ForNext(binder, body, exit) => {
+                    if !state.initialized.get(binder).copied().unwrap_or(false) {
+                        return Err(invalid("loop binder is uninitialized"));
+                    }
+                    enqueue_local_state(&mut incoming, &mut queue, body, state.clone())?;
+                    enqueue_local_state(&mut incoming, &mut queue, exit, state.clone())?;
+                }
+                Op::Jump(target) => {
+                    enqueue_local_state(&mut incoming, &mut queue, target, state.clone())?;
+                }
+                Op::Branch(yes, no) => {
+                    enqueue_local_state(&mut incoming, &mut queue, yes, state.clone())?;
+                    enqueue_local_state(&mut incoming, &mut queue, no, state.clone())?;
+                }
+                Op::Return | Op::UnitReturn | Op::Unreachable => {}
+                _ => {}
+            }
+            if i.op.terminal() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

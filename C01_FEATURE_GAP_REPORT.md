@@ -1,7 +1,11 @@
 # C01 Feature Gap Report
 
-**Baseline:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Historical baseline before current remediation:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
 **Purpose:** Compare the universal compiler mandate with actual source evidence without starting C02.
+
+## Current remediation note
+
+This gap report compares the completion mandate with source evidence. Historical optional OpenVINO/MLIR and advisory results cited below are not current-environment PASS results. Current remediation has verified the default workspace and source-level boundaries; OpenVINO SDK execution, MLIR execution, and cargo-audit are unavailable in the current environment.
 
 ## 1. Summary
 
@@ -16,7 +20,7 @@ The first implementation gap that should be specified before coding is C02 langu
 | Foundation | Global Cargo config injects nightly-only flags into stable commands | User-global `/home/arajim/.cargo/config.toml`; pinned commands under isolated config pass | Local environment hazard, repository pin verified | Keep CI/release environments free of incompatible global flags |
 | Foundation | Optional OpenVINO SDK is not installed system-wide | `mn-backend-openvino/build.rs` requires `OPENVINO_ROOT` | Environment-dependent blocker, not default source defect | Document/install SDK in backend CI or keep feature disabled |
 | Foundation | Optional `mlir-opt` is not available on an unconfigured PATH | `mn-cli/src/mlir.rs` requires version `19.1.7` | Environment-dependent blocker, not default source defect | Install/select verified LLVM/MLIR tools through `MN_MLIR_TOOLS` |
-| Foundation | Dependency advisory scan | `cargo-audit 0.22.1` scanned root and fuzz lockfiles with zero findings | Verified local gate | Keep pinned tool in hosted scheduled/release jobs |
+| Foundation | Dependency advisory scan | `cargo-audit` is not installed in current environment; prior 0.22.1 scan is historical | NOT_EXECUTED current gate | Install/use reviewed tool in hosted scheduled/release jobs |
 | C02 | General `if`, loop bodies, `break`, `continue`, and ordinary control flow | `SPEC.md` reserves much of this syntax; parser supports bounded callback-style `Each` | Not implemented | Approve semantics before parser/checker/runtime changes |
 | C02 | Recursive functions and general call/control-flow behavior | Current call path is bounded and validated; general control-flow semantics are not complete | Partial / gap | Add semantic rules and differential tests |
 | C02 | Closures and explicit capture semantics | No complete closure capture model | Not implemented | Specify captures, lifetime/ownership dependency, and VM representation |
@@ -63,6 +67,6 @@ The following are release blockers or qualification gaps, not C02 implementation
 - Hosted GitHub Actions evidence is unavailable for this baseline.
 - Hosted CI and target runtime execution remain unexecuted. Local pinned `cargo check` passed for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64.
 - Artifact signing/provenance key and authorized signature are absent.
-- Physical GPU/NPU execution, cancellation, persistent sessions, cache concurrency, and distributed OpenVINO service behavior remain outside local qualification. In-process request cap is implemented and unit-tested.
+- Physical GPU/NPU execution and distributed OpenVINO service behavior remain outside qualification. Current source now implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and request limiting, but SDK-backed dynamic tests are blocked in the current environment.
 
 The correct release recommendation remains **HOLD**.

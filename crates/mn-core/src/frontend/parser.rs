@@ -3,12 +3,13 @@ use super::{
     error, lex, Error, Expr, ExprKind, Function, Program, Span, Stmt, Token, TokenKind, Type,
 };
 struct Parser {
-    substitution: Option<(String, Type)>,
+    substitution: Option<Vec<(String, Type)>>,
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
     nodes: usize,
 }
+
 impl Parser {
     fn current(&self) -> &Token {
         &self.tokens[self.pos]
@@ -65,8 +66,12 @@ impl Parser {
     }
     fn ty(&mut self) -> Result<Type, Error> {
         let token = self.bump();
-        if let (TokenKind::Word(name), Some((parameter, ty))) = (&token.kind, &self.substitution) {
-            if name == parameter {
+        if let TokenKind::Word(name) = &token.kind {
+            if let Some((_, ty)) = self
+                .substitution
+                .as_ref()
+                .and_then(|parameters| parameters.iter().find(|(parameter, _)| parameter == name))
+            {
                 return Ok(ty.clone());
             }
         }
@@ -148,7 +153,9 @@ impl Parser {
                             _ => self
                                 .substitution
                                 .as_ref()
-                                .filter(|(s, _)| s == n)
+                                .and_then(|parameters| {
+                                    parameters.iter().find(|(parameter, _)| parameter == n)
+                                })
                                 .and_then(|(_, v)| super::Scalar::for_type(v)),
                         },
                         _ => None,
@@ -210,15 +217,8 @@ impl Parser {
         } else {
             Type::Unit
         };
-        self.expect('{')?;
-        let mut body = Vec::new();
-        while !self.symbol('}') {
-            if self.current().kind == TokenKind::Eof {
-                return Err(self.fail("missing closing brace"));
-            }
-            body.push(self.stmt()?);
-        }
-        let end = self.tokens[self.pos - 1].span.end;
+        let body = self.block()?;
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
         Ok(Function {
             name,
             params,
@@ -227,29 +227,81 @@ impl Parser {
             span: Span { start, end },
         })
     }
+    fn block(&mut self) -> Result<Vec<Stmt>, Error> {
+        self.expect('{')?;
+        let mut body = Vec::new();
+        while !self.symbol('}') {
+            if self.current().kind == TokenKind::Eof {
+                return Err(self.fail("missing closing brace"));
+            }
+            if body.len() >= 100_000 {
+                return Err(self.fail("statement limit exceeded"));
+            }
+            body.push(self.stmt()?);
+        }
+        Ok(body)
+    }
     fn stmt(&mut self) -> Result<Stmt, Error> {
         self.nodes = 0;
         if self.word("for") {
+            let start = self.tokens[self.pos - 1].span.start;
             let binder = self.ident()?;
             if !self.word("in") {
                 return Err(self.fail("expected in"));
             }
             let seq = self.expr(0)?;
             self.expect('{')?;
-            let mut callback = self.ident()?;
-            while self.symbol(':') {
-                self.expect(':')?;
-                callback.push_str("::");
-                callback.push_str(&self.ident()?);
+            if self.callback_shape(&binder) {
+                let mut callback = self.ident()?;
+                while self.symbol(':') {
+                    self.expect(':')?;
+                    callback.push_str("::");
+                    callback.push_str(&self.ident()?);
+                }
+                self.expect('(')?;
+                if self.ident()? != binder {
+                    return Err(self.fail("pass the iteration binding to the callback"));
+                }
+                self.expect(')')?;
+                self.expect(';')?;
+                self.expect('}')?;
+                return Ok(Stmt::Each(seq, callback));
             }
-            self.expect('(')?;
-            if self.ident()? != binder {
-                return Err(self.fail("pass the iteration binding to the callback"));
-            }
-            self.expect(')')?;
+            let body = self.block_after_open_brace()?;
+            let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+            return Ok(Stmt::For {
+                binder,
+                sequence: seq,
+                body,
+                span: Span { start, end },
+            });
+        }
+        if self.word("if") {
+            let start = self.tokens[self.pos - 1].span.start;
+            let condition = self.expr(0)?;
+            let then_body = self.block()?;
+            let else_body = if self.word("else") {
+                Some(self.block()?)
+            } else {
+                None
+            };
+            let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+            return Ok(Stmt::If {
+                condition,
+                then_body,
+                else_body,
+                span: Span { start, end },
+            });
+        }
+        if self.word("break") {
+            let span = self.tokens[self.pos - 1].span;
             self.expect(';')?;
-            self.expect('}')?;
-            return Ok(Stmt::Each(seq, callback));
+            return Ok(Stmt::Break(span));
+        }
+        if self.word("continue") {
+            let span = self.tokens[self.pos - 1].span;
+            self.expect(';')?;
+            return Ok(Stmt::Continue(span));
         }
         let stmt = if self.word("let") {
             let name = self.ident()?;
@@ -281,6 +333,74 @@ impl Parser {
         };
         self.expect(';')?;
         Ok(stmt)
+    }
+    fn callback_shape(&self, binder: &str) -> bool {
+        let mut i = self.pos;
+        let Some(Token {
+            kind: TokenKind::Word(callback),
+            ..
+        }) = self.tokens.get(i)
+        else {
+            return false;
+        };
+        if reserved(callback) {
+            return false;
+        }
+        i += 1;
+        while self
+            .tokens
+            .get(i)
+            .is_some_and(|t| t.kind == TokenKind::Symbol(':'))
+            && self
+                .tokens
+                .get(i + 1)
+                .is_some_and(|t| t.kind == TokenKind::Symbol(':'))
+            && self
+                .tokens
+                .get(i + 2)
+                .is_some_and(|t| matches!(t.kind, TokenKind::Word(_)))
+        {
+            i += 3;
+        }
+        let Some(Token {
+            kind: TokenKind::Word(argument),
+            ..
+        }) = self.tokens.get(i + 1)
+        else {
+            return false;
+        };
+        argument == binder
+            && matches!(
+                self.tokens.get(i),
+                Some(Token {
+                    kind: TokenKind::Symbol('('),
+                    ..
+                })
+            )
+            && matches!(
+                self.tokens.get(i + 2),
+                Some(Token {
+                    kind: TokenKind::Symbol(')'),
+                    ..
+                })
+            )
+            && matches!(
+                self.tokens.get(i + 3),
+                Some(Token {
+                    kind: TokenKind::Symbol(';'),
+                    ..
+                })
+            )
+    }
+    fn block_after_open_brace(&mut self) -> Result<Vec<Stmt>, Error> {
+        let mut body = Vec::new();
+        while !self.symbol('}') {
+            if self.current().kind == TokenKind::Eof {
+                return Err(self.fail("missing closing brace"));
+            }
+            body.push(self.stmt()?);
+        }
+        Ok(body)
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Error> {
         self.nodes += 1;
@@ -392,13 +512,20 @@ impl Parser {
                     s.push_str(&self.ident()?);
                 }
                 if self.symbol('<') {
-                    let ty = self.ty()?;
+                    let mut arguments = Vec::new();
+                    loop {
+                        let ty = self.ty()?;
+                        arguments.push(
+                            super::project::scalar(&ty)
+                                .ok_or_else(|| self.fail("expected scalar type argument"))?,
+                        );
+                        if self.symbol('>') {
+                            break;
+                        }
+                        self.expect(',')?;
+                    }
                     s.push('#');
-                    s.push_str(
-                        super::project::scalar(&ty)
-                            .ok_or_else(|| self.fail("expected scalar type argument"))?,
-                    );
-                    self.expect('>')?;
+                    s.push_str(&arguments.join(","));
                 }
                 if self.symbol('(') {
                     let args = self.arguments()?;
@@ -504,6 +631,14 @@ impl Parser {
         loop {
             let (op, prec) = match self.current().kind {
                 TokenKind::Symbol(c @ ('+' | '-')) => (c, 10),
+                TokenKind::Symbol('=')
+                    if self
+                        .tokens
+                        .get(self.pos + 1)
+                        .is_some_and(|t| t.kind == TokenKind::Symbol('=')) =>
+                {
+                    ('=', 5)
+                }
                 TokenKind::Symbol(c @ ('*' | '/' | '@')) => (c, 20),
                 _ => break,
             };
@@ -511,6 +646,9 @@ impl Parser {
                 break;
             }
             self.bump();
+            if op == '=' {
+                self.expect('=')?;
+            }
             let right = self.expr(prec + 1)?;
             let span = Span {
                 start: left.span.start,

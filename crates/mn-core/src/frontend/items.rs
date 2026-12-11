@@ -26,28 +26,95 @@ impl Parser {
         public: bool,
         start: usize,
     ) -> Result<(), Error> {
-        let parameter = self.ident()?;
-        if parameter.len() > 256 || name.len() > 256 {
-            return Err(self.fail("generic identifier exceeds 256 bytes"));
-        }
-        let bound = if self.symbol(':') {
-            Some(self.ident()?)
-        } else {
-            None
-        };
-        self.expect('>')?;
-        let head = self.pos;
-        for ty in [Type::I64, Type::F64, Type::Bool, Type::String] {
-            self.pos = head;
-            self.substitution = Some((parameter.clone(), ty.clone()));
-            let f = self.body(start, name.clone())?;
-            unit.functions.push(Candidate {
-                f,
-                public,
-                argument: Some(ty),
-                bound: bound.clone(),
-                implementation: None,
+        let mut parameters = Vec::new();
+        let mut bounds = Vec::new();
+        loop {
+            let parameter = self.ident()?;
+            if parameter.len() > 256 || name.len() > 256 {
+                return Err(self.fail("generic identifier exceeds 256 bytes"));
+            }
+            if parameters.iter().any(|seen| seen == &parameter) {
+                return Err(error(
+                    self.current().span,
+                    "E_DUPLICATE",
+                    "duplicate generic parameter",
+                ));
+            }
+            parameters.push(parameter);
+            bounds.push(if self.symbol(':') {
+                Some(self.ident()?)
+            } else {
+                None
             });
+            if self.symbol('>') {
+                break;
+            }
+            self.expect(',')?;
+            if parameters.len() >= crate::frontend::MAX_GENERIC_PARAMETERS {
+                return Err(error(
+                    self.current().span,
+                    "E_LIMIT",
+                    "generic parameter limit exceeded",
+                ));
+            }
+        }
+        let combinations = [Type::I64, Type::F64, Type::Bool, Type::String]
+            .len()
+            .pow(parameters.len() as u32);
+        if unit
+            .functions
+            .len()
+            .checked_add(combinations)
+            .is_none_or(|count| count > 4096)
+        {
+            return Err(error(
+                self.current().span,
+                "E_LIMIT",
+                "module specialization limit exceeded",
+            ));
+        }
+        let domain = [Type::I64, Type::F64, Type::Bool, Type::String];
+        let head = self.pos;
+        for first in &domain {
+            if parameters.len() == 1 {
+                self.pos = head;
+                self.substitution = Some(parameters.iter().cloned().zip([first.clone()]).collect());
+                let f = self.body(start, name.clone())?;
+                unit.functions.push(Candidate {
+                    f,
+                    public,
+                    arguments: Some(
+                        parameters
+                            .iter()
+                            .cloned()
+                            .zip([first.clone()])
+                            .map(|(_, ty)| ty)
+                            .collect(),
+                    ),
+                    bounds: bounds.clone(),
+                    implementation: None,
+                });
+            } else {
+                for second in &domain {
+                    self.pos = head;
+                    let selected = vec![first.clone(), second.clone()];
+                    self.substitution = Some(
+                        parameters
+                            .iter()
+                            .cloned()
+                            .zip(selected.iter().cloned())
+                            .collect(),
+                    );
+                    let f = self.body(start, name.clone())?;
+                    unit.functions.push(Candidate {
+                        f,
+                        public,
+                        arguments: Some(selected),
+                        bounds: bounds.clone(),
+                        implementation: None,
+                    });
+                }
+            }
         }
         self.substitution = None;
         Ok(())
@@ -130,8 +197,8 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
                 u.functions.push(Candidate {
                     f,
                     public,
-                    argument: None,
-                    bound: None,
+                    arguments: None,
+                    bounds: Vec::new(),
                     implementation: None,
                 });
             }
@@ -153,29 +220,53 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             p.expect('>')?;
             p.expect('{')?;
             let mut members = Vec::new();
-            for idx in 0..if sum { 2 } else { 1 } {
-                if idx != 0 {
-                    p.expect(',')?;
-                }
-                let member = p.ident()?;
-                if member.len() > 256
-                    || members.contains(&member)
-                    || (sum && matches!(member.as_str(), "payload" | "tag"))
-                    || (!sum && member == "new")
-                {
-                    return Err(error(span, "E_DUPLICATE", "nominal member name collision"));
-                }
-                p.expect(if sum { '(' } else { ':' })?;
-                if !p.word(&binder) {
-                    return Err(p.fail("expected scalar type parameter"));
-                }
-                if sum {
+            if sum {
+                for idx in 0..2 {
+                    if idx != 0 {
+                        p.expect(',')?;
+                    }
+                    let member = p.ident()?;
+                    if member.len() > 256
+                        || members.contains(&member)
+                        || matches!(member.as_str(), "payload" | "tag")
+                    {
+                        return Err(error(span, "E_DUPLICATE", "nominal member name collision"));
+                    }
+                    p.expect('(')?;
+                    if !p.word(&binder) {
+                        return Err(p.fail("expected scalar type parameter"));
+                    }
                     p.expect(')')?;
+                    members.push(member);
                 }
-                members.push(member);
+                p.symbol(',');
+                p.expect('}')?;
+            } else {
+                if p.symbol('}') {
+                    return Err(p.fail("record must declare at least one field"));
+                }
+                loop {
+                    let member = p.ident()?;
+                    if member.len() > 256 || members.contains(&member) || member == "new" {
+                        return Err(error(span, "E_DUPLICATE", "nominal member name collision"));
+                    }
+                    if members.len() >= crate::frontend::MAX_NOMINAL_FIELDS {
+                        return Err(error(span, "E_LIMIT", "nominal field limit exceeded"));
+                    }
+                    p.expect(':')?;
+                    if !p.word(&binder) {
+                        return Err(p.fail("expected scalar type parameter"));
+                    }
+                    members.push(member);
+                    if p.symbol('}') {
+                        break;
+                    }
+                    p.expect(',')?;
+                    if p.symbol('}') {
+                        break;
+                    }
+                }
             }
-            p.symbol(',');
-            p.expect('}')?;
             u.declarations.push(crate::frontend::nominal::Declaration {
                 name,
                 public,
@@ -233,8 +324,8 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             u.functions.push(Candidate {
                 f,
                 public: false,
-                argument: None,
-                bound: None,
+                arguments: None,
+                bounds: Vec::new(),
                 implementation: Some((owner, method, ty)),
             });
         } else {

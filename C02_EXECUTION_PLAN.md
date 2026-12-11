@@ -1,8 +1,8 @@
 # C02 Execution Plan — Language Semantics
 
-**Status:** PLAN ONLY — no C02 implementation performed
-**Depends on:** C01 acceptance for baseline/planning
-**Baseline:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Status:** COMPLETED / ACCEPTED FOR BOUNDED SUBSET
+**Depends on:** C01 local bounded baseline
+**Baseline:** branch `security-remediation-20261209`, HEAD `3c8a983b567bda4c64bf8bc84446d613f638cf09`; work remains uncommitted
 
 ## 1. Objective
 
@@ -10,18 +10,17 @@ Extend the current bounded language semantics in a small, reviewable step. Prese
 
 C02 must not silently turn reserved syntax into partially defined behavior. Every accepted construct needs a normative rule, checker behavior, reference-runtime behavior, MNVM behavior where supported, diagnostics, and regression evidence.
 
-## 2. Proposed scope
+## 2. Implemented scope
 
-### In scope after explicit authorization
+### Accepted C02 implementation scope
 
 1. General block/control-flow representation needed for approved constructs.
-2. A narrowly specified conditional expression/statement form.
+2. A narrowly specified conditional statement form.
 3. A narrowly specified loop form with explicit bounds or termination rules.
 4. `break`, `continue`, and `return` control-flow validation if the chosen syntax requires them.
-5. Recursive direct function calls and complete return-path checking.
-6. Function-value/closure design review. Implement only a bounded closure subset if capture semantics can be specified without pretending ownership/borrowing is implemented.
-7. English/Mongolian aliases for every accepted keyword.
-8. Reference-interpreter tests first, then MNVM/MNBC differential tests for the same subset.
+5. Direct recursive function calls and complete return-path checking; function values and closures remain deferred.
+6. English/Mongolian aliases for every accepted keyword.
+7. Reference-interpreter tests first, then MNVM/MNBC differential tests for the same subset.
 
 ### Out of scope
 
@@ -35,7 +34,7 @@ C02 must not silently turn reserved syntax into partially defined behavior. Ever
 
 ## 3. Specification gate
 
-Before source edits, produce a short C02 semantic amendment referencing `SPEC.md` and `grammar.ebnf`. It must define:
+Completed by `C02_SEMANTIC_AMENDMENT.md` before source edits. The amendment and canonical grammar/spec updates define:
 
 - Accepted syntax and bilingual aliases.
 - Evaluation order and side-effect order.
@@ -48,9 +47,9 @@ Before source edits, produce a short C02 semantic amendment referencing `SPEC.md
 - Whether function values/closures are deferred or included.
 - Exact source-span and diagnostic categories.
 
-No parser/checker/runtime implementation should begin until this semantic gate is approved.
+The amendment is the implementation contract for this authorized slice. Unsupported future syntax remains rejected.
 
-## 4. Implementation sequence after approval
+## 4. Executed implementation sequence
 
 1. **AST/parser:** Add only approved nodes; keep parser nesting/entry budgets.
 2. **Checker:** Validate condition types, branch result compatibility, loop control targets, return paths, recursion signatures, and resource accounting.
@@ -60,24 +59,22 @@ No parser/checker/runtime implementation should begin until this semantic gate i
 6. **Differential tests:** Compare reference runtime and MNVM on valid and invalid programs.
 7. **Documentation:** Update only the canonical spec/grammar and current status evidence.
 
-## 5. Acceptance tests
+## 5. Acceptance tests and executed evidence
 
-The following are proposed acceptance categories, not executed C02 results:
+C02 acceptance tests were executed. Results:
 
-- Nested conditional execution with both language spellings.
-- Bounded loop with zero, one, and multiple iterations.
-- Nested loops with valid `break` and `continue` targets.
-- Invalid `break`/`continue` outside loops.
-- Recursive function with successful base case and bounded depth failure.
-- Missing return path in non-unit function.
-- Return type mismatch in reachable and unreachable functions.
-- Deterministic left-to-right evaluation order.
-- Fuel exhaustion and output buffering under control flow.
-- Reference/MNVM output equivalence.
-- Malformed syntax and type errors produce `Result` diagnostics, not panics.
-- English, Mongolian, and mixed-keyword programs share semantic results.
+- `cargo check --locked -p mn-core` — PASS.
+- `cargo test --locked -p mn-core --test c02 -- --nocapture` — PASS, 7 passed, 0 failed.
+- `cargo test --locked -p mn-core` — PASS, including 52 unit tests, 3 ignored, and all integration/doc tests.
+- `cargo build --workspace --locked` — PASS.
+- `cargo build --workspace --release --locked` — PASS.
+- `cargo test --workspace --locked` — PASS.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — PASS.
+- `cargo fmt --all -- --check` — PASS.
+- `git diff --check` — PASS.
+- `cargo metadata --locked --no-deps --format-version 1` — PASS.
 
-Every test must record the actual command and result. No planned test may be reported as passed.
+The C02 integration tests cover English, Mongolian, and mixed aliases; `if/else`; scalar equality; ordinary and nested `for`; empty loops; loop scope; `break`; `continue`; recursion; missing return paths; unreachable statements; and reference/MNVM/MNBC parity.
 
 ## 6. Security and resource gates
 
@@ -97,4 +94,4 @@ Recursive calls and loops must not create an unbounded denial-of-service path in
 
 C02 can be accepted only when the approved subset is implemented in the source, tested in the reference path, differentially tested in MNVM where applicable, documented in canonical specs, and existing baseline tests still pass. If closure capture depends on an ownership model that is not ready, defer closure execution rather than introduce unsound semantics.
 
-**Wait for explicit authorization before implementing C02.**
+C02 is accepted for the bounded development subset. Reference runtime and MNVM/MNBC parity are verified by `crates/mn-core/tests/c02.rs`. Native/MLIR control-flow lowering, `while`, `loop`, assignment, closures, ownership, and broader control-flow AD remain deferred. See `C02_ACCEPTANCE_DECISION.md` for residual risks and release status.

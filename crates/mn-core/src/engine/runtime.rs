@@ -14,6 +14,13 @@ struct Machine<'table, 'ast> {
     output: String,
 }
 
+enum Flow<'ast> {
+    Normal,
+    Return(Value<'ast>),
+    Break,
+    Continue,
+}
+
 /// Convenience entry point for callers holding an unchecked AST.
 pub fn run(program: &Program) -> Result<String, Error> {
     validate(program)?.run()
@@ -57,49 +64,125 @@ impl<'ast> Machine<'_, 'ast> {
         for ((name, _), value) in function.params.iter().zip(args) {
             env.insert(name.as_str(), value);
         }
-        for statement in &function.body {
-            self.fuel.tick(1, &function.span)?;
-            match statement {
-                Stmt::TryLet(name, _, expr) | Stmt::Let(name, _, expr) => {
-                    let value = self.eval(expr, &env, depth + 1)?;
-                    let value = if matches!(statement, Stmt::TryLet(..)) {
-                        match values::propagate(value)? {
-                            std::ops::ControlFlow::Continue(v) => v,
-                            std::ops::ControlFlow::Break(v) => return Ok(v),
+        match self.exec_block(&function.body, &env, depth)? {
+            Flow::Normal => Ok(Value::Unit),
+            Flow::Return(value) => Ok(value),
+            Flow::Break | Flow::Continue => Err(error(
+                &function.span,
+                "E_CONTROL",
+                "loop control escaped function body",
+            )),
+        }
+    }
+
+    fn exec_block(
+        &mut self,
+        statements: &'ast [Stmt],
+        parent: &HashMap<&'ast str, Value<'ast>>,
+        depth: usize,
+    ) -> Result<Flow<'ast>, Error> {
+        let mut env = parent.clone();
+        env.try_reserve(statements.len())
+            .map_err(|_| error(&Span::default(), "E_ALLOCATION", "block allocation failed"))?;
+        for statement in statements {
+            self.fuel.tick(1, &Span::default())?;
+            let flow = match statement {
+                Stmt::TryLet(name, _, expr) => {
+                    match values::propagate(self.eval(expr, &env, depth + 1)?)? {
+                        std::ops::ControlFlow::Continue(value) => {
+                            env.insert(name.as_str(), value);
+                            Flow::Normal
                         }
-                    } else {
-                        value
-                    };
-                    env.try_reserve(1).map_err(|_| {
-                        error(&expr.span, "E_ALLOCATION", "frame allocation failed")
-                    })?;
+                        std::ops::ControlFlow::Break(value) => Flow::Return(value),
+                    }
+                }
+                Stmt::Let(name, _, expr) => {
+                    let value = self.eval(expr, &env, depth + 1)?;
                     env.insert(name.as_str(), value);
+                    Flow::Normal
                 }
                 Stmt::Each(seq, handler) => {
                     let Value::Seq(data) = self.eval(seq, &env, depth + 1)? else {
                         return Err(error(&seq.span, "E_TYPE", "invalid iteration value"));
                     };
                     for &v in data.iter() {
+                        self.fuel.tick(1, &seq.span)?;
                         self.call(handler, vec![Value::Int(v)], depth + 1, &seq.span)?;
                     }
+                    Flow::Normal
                 }
-                Stmt::Return(expr) => {
-                    return if let Some(expr) = expr {
-                        self.eval(expr, &env, depth + 1)
+                Stmt::If {
+                    condition,
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    let condition = self.eval(condition, &env, depth + 1)?;
+                    let Value::Bool(condition) = condition else {
+                        return Err(error(
+                            &Span::default(),
+                            "E_TYPE",
+                            "if condition must be bool",
+                        ));
+                    };
+                    let body = if condition {
+                        then_body.as_slice()
                     } else {
-                        Ok(Value::Unit)
-                    }
+                        else_body.as_deref().unwrap_or(&[])
+                    };
+                    self.exec_block(body, &env, depth + 1)?
                 }
+                Stmt::For {
+                    binder,
+                    sequence,
+                    body,
+                    ..
+                } => {
+                    let Value::Seq(data) = self.eval(sequence, &env, depth + 1)? else {
+                        return Err(error(
+                            &sequence.span,
+                            "E_TYPE",
+                            "for requires an integer sequence",
+                        ));
+                    };
+                    let mut loop_flow = Flow::Normal;
+                    for &value in data.iter() {
+                        self.fuel.tick(1, &sequence.span)?;
+                        let mut iteration = env.clone();
+                        iteration.insert(binder.as_str(), Value::Int(value));
+                        match self.exec_block(body, &iteration, depth + 1)? {
+                            Flow::Normal | Flow::Continue => {}
+                            Flow::Break => break,
+                            Flow::Return(value) => {
+                                loop_flow = Flow::Return(value);
+                                break;
+                            }
+                        }
+                    }
+                    loop_flow
+                }
+                Stmt::Break(_) => Flow::Break,
+                Stmt::Continue(_) => Flow::Continue,
+                Stmt::Return(expr) => Flow::Return(if let Some(expr) = expr {
+                    self.eval(expr, &env, depth + 1)?
+                } else {
+                    Value::Unit
+                }),
                 Stmt::Expr(expr) => {
                     self.eval(expr, &env, depth + 1)?;
+                    Flow::Normal
                 }
                 Stmt::Print(expr) => {
                     let value = self.eval(expr, &env, depth + 1)?;
                     value.print_line(&mut self.output, &expr.span)?;
+                    Flow::Normal
                 }
+            };
+            if !matches!(flow, Flow::Normal) {
+                return Ok(flow);
             }
         }
-        Ok(Value::Unit)
+        Ok(Flow::Normal)
     }
     fn eval(
         &mut self,
@@ -139,12 +222,20 @@ impl<'ast> Machine<'_, 'ast> {
                 let (arm, payload) = values::select(v, &mut self.fuel, &expr.span)?;
                 self.call(&arms[arm].1, vec![payload], depth + 1, &expr.span)
             }
-            ExprKind::Data(op, _, x) => values::data(
-                *op,
-                self.eval(x, env, depth + 1)?,
-                &mut self.fuel,
-                &expr.span,
-            ),
+            ExprKind::Data(op, _, args) => {
+                let mut values = Vec::new();
+                values.try_reserve_exact(args.len()).map_err(|_| {
+                    error(
+                        &expr.span,
+                        "E_ALLOCATION",
+                        "nominal argument allocation failed",
+                    )
+                })?;
+                for arg in args {
+                    values.push(self.eval(arg, env, depth + 1)?);
+                }
+                values::data(*op, values, &mut self.fuel, &expr.span)
+            }
             ExprKind::Builtin(op, args) => {
                 let values = args
                     .iter()

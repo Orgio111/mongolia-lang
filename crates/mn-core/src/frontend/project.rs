@@ -17,8 +17,8 @@ pub(super) fn scalar(t: &Type) -> Option<&'static str> {
 pub(super) struct Candidate {
     pub f: Function,
     pub public: bool,
-    pub argument: Option<Type>,
-    pub bound: Option<String>,
+    pub arguments: Option<Vec<Type>>,
+    pub bounds: Vec<Option<String>>,
     pub implementation: Option<(String, String, Type)>,
 }
 pub(super) struct Import {
@@ -155,7 +155,7 @@ struct Signature {
     id: String,
     params: Vec<Type>,
     result: Type,
-    argument: Option<Type>,
+    arguments: Option<Vec<Type>>,
     public: bool,
 }
 #[derive(Default)]
@@ -191,8 +191,11 @@ fn link(mut units: BTreeMap<String, Unit>) -> Result<Program, Error> {
             .into_iter()
             .map(|(n, t)| (n.to_owned(), t))
             .collect();
-        for mut c in u.functions {
-            if let Some(bound) = &c.bound {
+        'candidate: for mut c in u.functions {
+            for (index, bound) in c.bounds.iter().enumerate() {
+                let Some(bound) = bound else {
+                    continue;
+                };
                 if !u.traits.contains_key(bound) {
                     return Err(error(c.f.span, "E_TRAIT", "unknown local trait bound"));
                 }
@@ -206,8 +209,13 @@ fn link(mut units: BTreeMap<String, Unit>) -> Result<Program, Error> {
                         "trait bound has no implementations",
                     ));
                 }
-                if !implemented.contains(&(bound.clone(), c.argument.as_ref().and_then(scalar))) {
-                    continue;
+                let argument = c
+                    .arguments
+                    .as_ref()
+                    .and_then(|arguments| arguments.get(index))
+                    .and_then(scalar);
+                if !implemented.contains(&(bound.clone(), argument)) {
+                    continue 'candidate;
                 }
             }
             if work.len() >= 8192 {
@@ -226,7 +234,7 @@ fn link(mut units: BTreeMap<String, Unit>) -> Result<Program, Error> {
                     names.check_export(t, c.f.span)?;
                 }
             }
-            let id = if module.is_empty() && c.argument.is_none() && c.implementation.is_none() {
+            let id = if module.is_empty() && c.arguments.is_none() && c.implementation.is_none() {
                 c.f.name.clone()
             } else {
                 format!("$f{}", work.len())
@@ -239,7 +247,7 @@ fn link(mut units: BTreeMap<String, Unit>) -> Result<Program, Error> {
                     id: id.clone(),
                     params: c.f.params.iter().map(|(_, t)| t.clone()).collect(),
                     result: c.f.result.clone(),
-                    argument: c.argument,
+                    arguments: c.arguments,
                     public: c.public,
                 });
             c.f.name = id;
@@ -249,59 +257,116 @@ fn link(mut units: BTreeMap<String, Unit>) -> Result<Program, Error> {
     }
     let mut out = Vec::with_capacity(work.len());
     for (module, mut f) in work {
-        let mut env: HashMap<String, Type> = f.params.iter().cloned().collect();
-        for s in &mut f.body {
-            let propagate = matches!(s, Stmt::TryLet(..));
-            match s {
-                Stmt::Let(name, annotation, e) | Stmt::TryLet(name, annotation, e) => {
-                    if let Some(ty) = annotation {
-                        names.resolve(ty, &module, e.span)?;
-                    }
-                    let ty = resolve(e, &module, &scopes, &env, &names, 0)?;
-                    env.insert(name.clone(), if propagate { Type::I64 } else { ty });
-                }
-                Stmt::Each(seq, handler) => {
-                    let ty = resolve(seq, &module, &scopes, &env, &names, 0)?;
-                    if !matches!(ty, Type::Array(_) | Type::VectorI64) {
-                        return Err(error(
-                            seq.span,
-                            "E_TYPE",
-                            "for requires an integer sequence",
-                        ));
-                    }
-                    let (target, member) = names.route(&module, handler, seq.span)?;
-                    let candidates = scopes[target]
-                        .overloads
-                        .get(member)
-                        .ok_or_else(|| error(seq.span, "E_NAME", "unknown iteration handler"))?;
-                    let mut fits = candidates
-                        .iter()
-                        .filter(|f| f.params == [Type::I64] && f.result == Type::Unit);
-                    let f = fits.next().ok_or_else(|| {
-                        error(
-                            seq.span,
-                            "E_TYPE",
-                            "iteration handler must accept i64 and return unit",
-                        )
-                    })?;
-                    if fits.next().is_some() {
-                        return Err(error(seq.span, "E_GENERIC", "ambiguous iteration handler"));
-                    }
-                    if target != module && !f.public {
-                        return Err(error(seq.span, "E_PRIVATE", "private iteration handler"));
-                    }
-                    *handler = f.id.clone();
-                }
-                Stmt::Print(e) | Stmt::Return(Some(e)) | Stmt::Expr(e) => {
-                    resolve(e, &module, &scopes, &env, &names, 0)?;
-                }
-                Stmt::Return(None) => {}
-            }
-        }
+        let env: HashMap<String, Type> = f.params.iter().cloned().collect();
+        resolve_statements(&mut f.body, &module, &scopes, &env, &names, 0)?;
         out.push(f);
     }
     Ok(out)
 }
+
+fn resolve_statements(
+    statements: &mut [Stmt],
+    module: &str,
+    scopes: &BTreeMap<String, Scope>,
+    env: &HashMap<String, Type>,
+    names: &super::nominal::Names,
+    depth: usize,
+) -> Result<(), Error> {
+    if depth > 128 {
+        return Err(error(
+            Span::default(),
+            "E_LIMIT",
+            "block nesting exceeds 128",
+        ));
+    }
+    let mut local = env.clone();
+    for statement in statements {
+        match statement {
+            Stmt::Let(name, annotation, e) | Stmt::TryLet(name, annotation, e) => {
+                if let Some(ty) = annotation {
+                    names.resolve(ty, module, e.span)?;
+                }
+                let ty = resolve(e, module, scopes, &local, names, 0)?;
+                local.insert(
+                    name.clone(),
+                    if matches!(statement, Stmt::TryLet(..)) {
+                        Type::I64
+                    } else {
+                        ty
+                    },
+                );
+            }
+            Stmt::Each(seq, handler) => {
+                let ty = resolve(seq, module, scopes, &local, names, 0)?;
+                if !matches!(ty, Type::Array(_) | Type::VectorI64) {
+                    return Err(error(
+                        seq.span,
+                        "E_TYPE",
+                        "for requires an integer sequence",
+                    ));
+                }
+                let (target, member) = names.route(module, handler, seq.span)?;
+                let candidates = scopes[target]
+                    .overloads
+                    .get(member)
+                    .ok_or_else(|| error(seq.span, "E_NAME", "unknown iteration handler"))?;
+                let mut fits = candidates
+                    .iter()
+                    .filter(|f| f.params == [Type::I64] && f.result == Type::Unit);
+                let f = fits.next().ok_or_else(|| {
+                    error(
+                        seq.span,
+                        "E_TYPE",
+                        "iteration handler must accept i64 and return unit",
+                    )
+                })?;
+                if fits.next().is_some() {
+                    return Err(error(seq.span, "E_GENERIC", "ambiguous iteration handler"));
+                }
+                if target != module && !f.public {
+                    return Err(error(seq.span, "E_PRIVATE", "private iteration handler"));
+                }
+                *handler = f.id.clone();
+            }
+            Stmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => {
+                resolve(condition, module, scopes, &local, names, 0)?;
+                resolve_statements(then_body, module, scopes, &local, names, depth + 1)?;
+                if let Some(body) = else_body {
+                    resolve_statements(body, module, scopes, &local, names, depth + 1)?;
+                }
+            }
+            Stmt::For {
+                binder,
+                sequence,
+                body,
+                ..
+            } => {
+                let ty = resolve(sequence, module, scopes, &local, names, 0)?;
+                if !matches!(ty, Type::Array(_) | Type::VectorI64) {
+                    return Err(error(
+                        sequence.span,
+                        "E_TYPE",
+                        "for requires an integer sequence",
+                    ));
+                }
+                let mut loop_env = local.clone();
+                loop_env.insert(binder.clone(), Type::I64);
+                resolve_statements(body, module, scopes, &loop_env, names, depth + 1)?;
+            }
+            Stmt::Print(e) | Stmt::Return(Some(e)) | Stmt::Expr(e) => {
+                resolve(e, module, scopes, &local, names, 0)?;
+            }
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(None) => {}
+        }
+    }
+    Ok(())
+}
+
 fn resolve(
     e: &mut Expr,
     module: &str,
@@ -355,7 +420,10 @@ fn resolve(
             }
             result.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
         }
-        ExprKind::Data(op, layout, x) => op.result(*layout, &nested(x)?, e.span)?,
+        ExprKind::Data(op, layout, args) => {
+            let types = args.iter_mut().map(nested).collect::<Result<Vec<_>, _>>()?;
+            op.result(*layout, &types, e.span)?
+        }
         ExprKind::Int(_) => Type::I64,
         ExprKind::Float(_) => Type::F64,
         ExprKind::Bool(_) => Type::Bool,
@@ -400,9 +468,22 @@ fn resolve(
             }
             let ad = super::AdMode::split(name);
             let target_name = ad.map_or(name.as_str(), |(_, target)| target);
-            let (base, explicit) = target_name
-                .split_once('#')
-                .map_or((target_name, None), |(n, t)| (n, Some(t)));
+            let (base, explicit) = if let Some((base, encoded)) = target_name.split_once('#') {
+                let arguments = encoded
+                    .split(',')
+                    .map(|name| match name {
+                        "i64" => Some(Type::I64),
+                        "f64" => Some(Type::F64),
+                        "bool" => Some(Type::Bool),
+                        "string" => Some(Type::String),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| error(e.span, "E_GENERIC", "invalid generic type argument"))?;
+                (base, Some(arguments))
+            } else {
+                (target_name, None)
+            };
             let (owner, key) = names.route(module, base, e.span)?;
             let scope = &scopes[owner];
             let foreign = owner != module;
@@ -458,7 +539,9 @@ fn resolve(
             };
             let mut suitable = candidates.iter().filter(|c| {
                 c.params == primal_types
-                    && explicit.is_none_or(|t| c.argument.as_ref().and_then(scalar) == Some(t))
+                    && explicit
+                        .as_ref()
+                        .is_none_or(|arguments| c.arguments.as_ref() == Some(arguments))
             });
             let c = suitable.next().ok_or_else(|| {
                 error(

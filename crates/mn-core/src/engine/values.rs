@@ -12,7 +12,7 @@ pub(super) enum Value<'ast> {
     Map(std::rc::Rc<Vec<(i64, i64)>>),
     Maybe(Option<i64>),
     Outcome(Result<i64, i64>),
-    Nominal(u8, std::rc::Rc<Value<'ast>>),
+    Nominal(u8, std::rc::Rc<Vec<Value<'ast>>>),
     Unit,
     Tensor {
         rows: usize,
@@ -77,13 +77,22 @@ impl Value<'_> {
                 }
                 append("}")?;
             }
-            Self::Nominal(tag, value) => {
-                append(match tag {
-                    0 => "Record(",
-                    1 => "First(",
-                    _ => "Second(",
-                })?;
-                value.write_value(out, span)?;
+            Self::Nominal(tag, fields) => {
+                append_output(
+                    out,
+                    match tag {
+                        0 => "Record(",
+                        1 => "First(",
+                        _ => "Second(",
+                    },
+                    span,
+                )?;
+                for (index, value) in fields.iter().enumerate() {
+                    if index > 0 {
+                        append_output(out, ", ", span)?;
+                    }
+                    value.write_value(out, span)?;
+                }
                 append_output(out, ")", span)?;
             }
             Self::Unit => append("()")?,
@@ -194,6 +203,15 @@ pub(super) fn binary_on<'a>(
     span: &Span,
     worker: Option<crate::engine::device::Worker<'_>>,
 ) -> Result<Value<'a>, Error> {
+    if op == '=' {
+        return match (a, b) {
+            (Value::Int(x), Value::Int(y)) => Ok(Value::Bool(x == y)),
+            (Value::Float(x), Value::Float(y)) => Ok(Value::Bool(x == y)),
+            (Value::Bool(x), Value::Bool(y)) => Ok(Value::Bool(x == y)),
+            (Value::Str(x), Value::Str(y)) => Ok(Value::Bool(x == y)),
+            _ => Err(error(span, "E_TYPE", "invalid equality operands")),
+        };
+    }
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => {
             if op == '/' && y == 0 {
@@ -289,15 +307,39 @@ fn float_op(op: char, x: f64, y: f64) -> f64 {
 }
 pub(super) fn data<'a>(
     op: crate::frontend::DataOp,
-    value: Value<'a>,
+    values: Vec<Value<'a>>,
     fuel: &mut Fuel,
     span: &Span,
 ) -> Result<Value<'a>, Error> {
     use crate::frontend::DataOp::*;
-    match (op, value) {
-        (Record | First | Second, v) => Ok(Value::Nominal(op as u8, std::rc::Rc::new(v))),
-        (Payload, Value::Nominal(_, v)) => read(&v, fuel, span),
-        (Tag, Value::Nominal(n, _)) if n == 1 || n == 2 => Ok(Value::Int(i64::from(n - 1))),
+    match op {
+        Record if !values.is_empty() => Ok(Value::Nominal(0, std::rc::Rc::new(values))),
+        First | Second => {
+            let [value] = values.as_slice() else {
+                return Err(error(
+                    span,
+                    "E_ARGUMENTS",
+                    "enum constructor expects one value",
+                ));
+            };
+            let tag = if matches!(op, First) { 1 } else { 2 };
+            Ok(Value::Nominal(tag, std::rc::Rc::new(vec![value.clone()])))
+        }
+        Payload => match values.as_slice() {
+            [Value::Nominal(_, fields)] if fields.len() == 1 => read(&fields[0], fuel, span),
+            _ => Err(error(span, "E_TYPE", "invalid nominal payload")),
+        },
+        Tag => match values.as_slice() {
+            [Value::Nominal(tag @ (1 | 2), _)] => Ok(Value::Int(i64::from(*tag - 1))),
+            _ => Err(error(span, "E_TYPE", "invalid nominal tag")),
+        },
+        Field(index) => match values.as_slice() {
+            [Value::Nominal(0, fields)] => fields
+                .get(usize::from(index))
+                .ok_or_else(|| error(span, "E_TYPE", "nominal field index out of bounds"))
+                .and_then(|value| read(value, fuel, span)),
+            _ => Err(error(span, "E_TYPE", "invalid nominal field receiver")),
+        },
         _ => Err(error(span, "E_TYPE", "invalid nominal value")),
     }
 }
@@ -307,8 +349,11 @@ pub(super) fn select<'a>(
     fuel: &mut Fuel,
     span: &Span,
 ) -> Result<(usize, Value<'a>), Error> {
-    if let Value::Nominal(tag @ (1 | 2), v) = value {
-        return Ok((usize::from(tag - 1), read(&v, fuel, span)?));
+    if let Value::Nominal(tag @ (1 | 2), fields) = value {
+        let payload = fields
+            .first()
+            .ok_or_else(|| error(span, "E_TYPE", "enum payload is missing"))?;
+        return Ok((usize::from(tag - 1), read(payload, fuel, span)?));
     }
     Err(error(span, "E_TYPE", "match requires an enum"))
 }

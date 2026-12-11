@@ -35,10 +35,11 @@ words do not imply implemented syntax.
 | bool / string | логик / мөр | Supported scalar types |
 | Tensor | Тензор | Supported rank-2 f64 tensor type |
 | mut / const | өөрчлөгдөх / тогтмол | Reserved future syntax |
-| if / else | хэрэв / үгүйбол | Reserved future syntax |
-| loop / while / for / in | давтах / зуур / бүр / дотор | Reserved future syntax |
-| break / continue | зогсох / үргэлжлэх | Reserved future syntax |
-| struct / enum / trait / impl | бүтэц / тоочилт / шинж / хэрэгжүүлэх | Reserved future syntax |
+| if / else | хэрэв / үгүйбол | C02 bounded conditional statements |
+| for / in | бүр / дотор | C02 bounded sequence loops; callback-shaped `Each` remains supported |
+| break / continue | зогсох / үргэлжлэх | C02 loop controls |
+| loop / while | давтах / зуур | Reserved future syntax |
+| struct / enum / trait / impl | бүтэц / тоочилт / шинж / хэрэгжүүлэх | C03 bounded nominal declarations; trait/impl remain supported bounded forms |
 | import / pub | импорт / нийтийн | Reserved future syntax |
 | grad | уламжлал | Reserved future syntax |
 | f32 / i32 | бодит32 / бүхэл32 | Reserved unsupported types |
@@ -56,13 +57,7 @@ name, explicitly typed parameters, an optional return type (omission means unit)
 body. Function order does not affect calls. `main` must exist, accept no parameters and return unit.
 There are no module imports, generics, closures, overloads or nested declarations.
 
-Statements are immutable let declarations, print, return and expression statements. A binding's
-initializer is checked before adding its name to the environment. Optional annotations must match
-the inferred type exactly. Duplicate declarations and parameters are errors. Function locals do
-not escape their invocation. No assignment, control flow or implicit last-expression return exists.
-Non-unit functions require a valid explicit return. `return;` returns unit. Calls check every
-argument's exact type and argument count. Every function body is statically validated, including
-functions not reachable from main, before runtime output begins.
+Statements are immutable let declarations, print, return, expression statements, and the bounded C02 control-flow statements defined below. A binding's initializer is checked before adding its name to the environment. Optional annotations must match the inferred type exactly. Duplicate declarations and parameters are errors. Function locals do not escape their invocation. Assignment, `while`, `loop`, closures, ownership, and implicit last-expression return remain unsupported. Non-unit functions require a valid explicit return on every path that can fall through. `return;` returns unit. Calls check every argument's exact type and argument count. Every function body is statically validated, including functions not reachable from main, before runtime output begins.
 
 | Binding strength (higher first) | Operators | Associativity |
 |---|---|---|
@@ -70,10 +65,30 @@ functions not reachable from main, before runtime output begins.
 | 30 | unary `-` | Right through recursive prefix parsing |
 | 20 | `*`, `/`, `@` | Left |
 | 10 | `+`, `-` | Left |
+| 5 | `==` | Left |
 
 Thus `a + b * c` means `a + (b * c)`, and `a @ b @ c` means `(a @ b) @ c`.
 The parser limits expression nesting to 128 and expression entries to 256 per statement.
 Trailing commas are not supported. Braces delimit function bodies; semicolons terminate statements.
+
+## C02 bounded control-flow extension
+
+C02 adds the following bounded statements without changing the immutable v0.1 value model:
+
+```mn
+if condition { statements } else { statements }
+for item in sequence { statements }
+break;
+continue;
+```
+
+English and Mongolian aliases are equivalent: `if`/`хэрэв`, `else`/`үгүйбол`, `for`/`бүр`, `in`/`дотор`, `break`/`зогсох`, and `continue`/`үргэлжлэх`. An `if` condition must be `bool`; exactly one branch executes, and an absent `else` is empty. Each branch and loop body creates a lexical scope. `for` evaluates an `Array<i64>` or integer vector before entering the body, binds one immutable `i64` item per iteration, and may execute zero times. `break` exits the nearest loop and `continue` starts its next iteration. Both require an enclosing `for`. Statements after a non-falling-through path are `E_UNREACHABLE`.
+
+A non-unit function must return its declared type on every path that can fall through. A loop does not prove a return because it may execute zero times. Direct recursive calls remain supported under the existing call-depth and work/fuel limits. Function values, closures, assignment, `while`, and `loop` remain unsupported.
+
+Equality `==` accepts two operands of the same scalar type among `i64`, `f64`, `bool`, and `string`, and returns `bool`. Tensor, collection, unit, mixed-type, and nominal equality are rejected. Floating equality follows Rust `f64` behavior, including `NaN != NaN` and `-0.0 == 0.0`.
+
+C02 reference-runtime and MNVM/MNBC behavior is qualified for its bounded subset. C03 adds immutable one-to-sixteen-field scalar generic records with reference-runtime and MNVM/MNBC v5 parity. MNBC scoped control flow uses version 4 and multi-field data operations use version 5; earlier supported versions remain decodable for legacy images. Native/MLIR lowering of C02 control flow and C03 multi-field records is not qualified.
 
 ## Scalar semantics
 
@@ -82,7 +97,7 @@ overflow, integer division by zero, and MIN/-1 division fail with a runtime diag
 division truncates toward zero. Floating arithmetic uses Rust f64/IEEE behavior, including infinity
 and NaN on relevant operations; floating division by zero is not an integer-style trap. No
 fast-math reassociation is permitted. Scalars do not implicitly convert. Boolean/string arithmetic
-is invalid. Equality, ordering, casts, arrays, references and collection APIs are not implemented.
+is invalid. Ordering, casts, references and general collection APIs are not implemented. Scalar equality is defined by the C02 extension above.
 
 ## Tensor semantics
 
@@ -111,9 +126,7 @@ Write `Γ ⊢ e : τ` for expression typing. Literals have their lexical types. 
 `x:τ ∈ Γ`. For `let x[:τ] = e`, infer e under Γ, check optional annotation, then extend Γ.
 For f:(τ1,...,τn)->τ, application is valid iff argument count is n and Γ⊢ei:τi for all i.
 For `+ - * /`, both operands must have the same supported scalar numeric type, or equal-shape f64 tensor type; result preserves it.
-If Γ ⊢ e : τ and τ ∈ {i64, f64}, then Γ ⊢ −e : τ. Tensor construction verifies every cell is f64 and all row
-lengths agree. Matmul uses the contraction equality above. Return matches the enclosing result
-exactly. Print accepts a supported value and has unit statement semantics.
+If Γ ⊢ e : τ and τ ∈ {i64, f64}, then Γ ⊢ −e : τ. For `==`, both operands must have the same scalar type among i64, f64, bool, and string; the result is bool. Tensor construction verifies every cell is f64 and all row lengths agree. Matmul uses the contraction equality above. Return matches the enclosing result exactly. Print accepts a supported value and has unit statement semantics. C02 control-flow conditions use bool, loop sources use Array<i64> or integer vectors, and loop controls are valid only within a loop.
 
 Errors carry stable category codes, byte spans and detail; localized rendering is a CLI concern.
 Mongolian diagnostics may retain English technical detail where translation is not yet complete.

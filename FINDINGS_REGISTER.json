@@ -61,16 +61,16 @@
       "severity": "P1",
       "priority": "P1",
       "confidence": "high",
-      "status": "FIXED_AND_VERIFIED",
-      "verification": "DYNAMICALLY CONFIRMED",
+      "status": "IMPLEMENTED_PARTIAL",
+      "verification": "STATICALLY CONFIRMED",
       "commit": "0fc48bc",
       "component": "mn-backend-openvino",
       "root_cause": "Historical local environment lacked the pinned OpenVINO C SDK.",
-      "remediation": "Qualified OpenVINO 2025.4.0 C SDK, built the Rust bridge, enumerated CPU/GPU, ran ONNX/IR static, dynamic, quantized, invalid-input, unavailable-NPU, and cache conformance, and added a four-request in-process limiter.",
+      "remediation": "Historical local qualification covered the OpenVINO 2025.4.0 C SDK, CPU/GPU enumeration, ONNX/IR, quantized, invalid-input, unavailable-NPU, and cache behavior. Current source additionally implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter; current SDK-backed execution remains environment-dependent.",
       "evidence": ["tools/openvino/conformance.py", "scripts/security/check_native_environment.py", "PHASE_21_1_REPORT.md"],
-      "test_result": "PASS: OpenVINO 2025.4.0; conformance completed with ONNX 1.19.1 and NumPy 2.2.6; CPU/GPU enumerated",
+      "test_result": "HISTORICAL PASS: OpenVINO 2025.4.0; conformance completed with ONNX 1.19.1 and NumPy 2.2.6; CPU/GPU enumerated. CURRENT: SDK-backed tests BLOCKED because OPENVINO_ROOT and optional Python dependencies are unavailable; source/unit checks only.",
       "residual_risk": "Physical GPU/NPU numerical execution, cancellation, persistent sessions, cache corruption/concurrency, and distributed service qualification remain separate; in-process request limiting is covered by a unit test.",
-      "closure": "closed"
+      "closure": "open"
     },
     {
       "id": "VXN-030",

@@ -13,6 +13,12 @@ pub(super) struct Body {
     pub span: Span,
     pub statements: Vec<Statement>,
 }
+#[derive(Debug)]
+pub(super) struct Block {
+    pub statements: Vec<Statement>,
+    pub span: Span,
+}
+#[derive(Debug)]
 pub(super) struct Statement {
     pub end: End,
     pub ops: Vec<Node>,
@@ -22,10 +28,21 @@ pub(super) enum End {
     Each(usize),
     Bind(usize, Option<Type>),
     TryBind(usize, Option<Type>),
+    If {
+        then_block: Box<Block>,
+        else_block: Option<Box<Block>>,
+    },
+    For {
+        binder: usize,
+        block: Box<Block>,
+    },
+    Break,
+    Continue,
     Print,
     Return(bool),
     Discard,
 }
+#[derive(Debug)]
 pub(super) struct Node {
     pub op: Op,
     pub ty: Type,
@@ -43,7 +60,7 @@ pub(super) enum Op {
     Neg,
     Binary(char),
     Case(usize, usize),
-    Data(crate::frontend::DataOp, crate::frontend::DataType),
+    Data(crate::frontend::DataOp, crate::frontend::DataType, usize),
     Builtin(crate::frontend::Builtin, usize),
     Tensor(usize, usize),
 }
@@ -61,58 +78,32 @@ impl Module {
         if !main.params.is_empty() || main.result != Type::Unit {
             return Err(invalid(main.span));
         }
-        for f in &self.functions {
-            let bad = || invalid(f.span);
-            if f.span.start > f.span.end {
+        for function in &self.functions {
+            let bad = || invalid(function.span);
+            if function.span.start > function.span.end {
                 return Err(bad());
             }
-            for ty in f.params.iter().chain([&f.result]) {
-                checker::validate_type(ty, &f.span).map_err(|_| bad())?;
+            for ty in function.params.iter().chain([&function.result]) {
+                checker::validate_type(ty, &function.span).map_err(|_| bad())?;
             }
-            let mut slots = f.params.clone();
-            let mut stack = Vec::new();
-            let mut returned = false;
-            for stmt in &f.statements {
-                if returned {
-                    return Err(bad());
-                }
-                for node in &stmt.ops {
-                    if node.span.start < f.span.start
-                        || node.span.end > f.span.end
-                        || node.span.start > node.span.end
-                    {
-                        return Err(invalid(node.span));
-                    }
-                    node.verify(self, &slots, &mut stack)?;
-                }
-                match (&stmt.end, stack.as_slice()) {
-                    (End::Each(id), [Type::Array(_) | Type::VectorI64])
-                        if self
-                            .functions
-                            .get(*id)
-                            .is_some_and(|f| f.params == [Type::I64] && f.result == Type::Unit) => {
-                    }
-                    (End::TryBind(id, ann), [ty])
-                        if *id == slots.len()
-                            && ty == &f.result
-                            && matches!(ty, Type::ResultI64 | Type::OptionI64)
-                            && ann.as_ref().is_none_or(|a| *a == Type::I64) =>
-                    {
-                        slots.push(Type::I64)
-                    }
-                    (End::Bind(id, ann), [ty])
-                        if *id == slots.len() && ann.as_ref().is_none_or(|t| t == ty) =>
-                    {
-                        slots.push(ty.clone())
-                    }
-                    (End::Print | End::Discard, [_]) => {}
-                    (End::Return(true), [ty]) if ty == &f.result => returned = true,
-                    (End::Return(false), []) if f.result == Type::Unit => returned = true,
-                    _ => return Err(bad()),
-                }
-                stack.clear();
-            }
-            if !returned && f.result != Type::Unit {
+            let mut all_slots = function.params.clone();
+            let mut active = function
+                .params
+                .iter()
+                .cloned()
+                .map(Some)
+                .collect::<Vec<_>>();
+            let falls = verify_block(
+                self,
+                &function.statements,
+                function.span,
+                function.span,
+                &function.result,
+                &mut all_slots,
+                &mut active,
+                0,
+            )?;
+            if falls && function.result != Type::Unit {
                 return Err(bad());
             }
         }
@@ -147,15 +138,151 @@ impl Module {
     }
 }
 
+fn add_slot(
+    all_slots: &mut Vec<Type>,
+    active: &mut Vec<Option<Type>>,
+    id: usize,
+    ty: Type,
+    span: Span,
+) -> Result<(), Error> {
+    if id != all_slots.len() {
+        return Err(invalid(span));
+    }
+    all_slots.push(ty.clone());
+    active.resize_with(all_slots.len(), || None);
+    active[id] = Some(ty);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_block(
+    module: &Module,
+    statements: &[Statement],
+    block_span: Span,
+    function_span: Span,
+    result: &Type,
+    all_slots: &mut Vec<Type>,
+    active: &mut Vec<Option<Type>>,
+    loop_depth: usize,
+) -> Result<bool, Error> {
+    if block_span.start < function_span.start
+        || block_span.end > function_span.end
+        || block_span.start > block_span.end
+    {
+        return Err(invalid(block_span));
+    }
+    let mut falls = true;
+    for statement in statements {
+        if !falls {
+            return Err(invalid(block_span));
+        }
+        let mut stack = Vec::new();
+        for node in &statement.ops {
+            if node.span.start < function_span.start
+                || node.span.end > function_span.end
+                || node.span.start > node.span.end
+            {
+                return Err(invalid(node.span));
+            }
+            node.verify(module, active, &mut stack)?;
+        }
+        falls = match (&statement.end, stack.as_slice()) {
+            (End::Each(id), [Type::Array(_) | Type::VectorI64])
+                if module
+                    .functions
+                    .get(*id)
+                    .is_some_and(|f| f.params == [Type::I64] && f.result == Type::Unit) =>
+            {
+                true
+            }
+            (End::TryBind(id, ann), [ty])
+                if ty == result
+                    && matches!(ty, Type::ResultI64 | Type::OptionI64)
+                    && ann.as_ref().is_none_or(|a| *a == Type::I64) =>
+            {
+                add_slot(all_slots, active, *id, Type::I64, block_span)?;
+                true
+            }
+            (End::Bind(id, ann), [ty]) if ann.as_ref().is_none_or(|t| t == ty) => {
+                add_slot(all_slots, active, *id, ty.clone(), block_span)?;
+                true
+            }
+            (
+                End::If {
+                    then_block,
+                    else_block,
+                },
+                [Type::Bool],
+            ) => {
+                let mut then_active = active.clone();
+                let mut else_active = active.clone();
+                let then_falls = verify_block(
+                    module,
+                    &then_block.statements,
+                    then_block.span,
+                    function_span,
+                    result,
+                    all_slots,
+                    &mut then_active,
+                    loop_depth,
+                )?;
+                let else_falls = if let Some(else_block) = else_block {
+                    verify_block(
+                        module,
+                        &else_block.statements,
+                        else_block.span,
+                        function_span,
+                        result,
+                        all_slots,
+                        &mut else_active,
+                        loop_depth,
+                    )?
+                } else {
+                    true
+                };
+                active.resize_with(all_slots.len(), || None);
+                then_falls || else_falls
+            }
+            (End::For { binder, block }, [Type::Array(_) | Type::VectorI64]) => {
+                let mut body_active = active.clone();
+                add_slot(all_slots, &mut body_active, *binder, Type::I64, block.span)?;
+                let _ = verify_block(
+                    module,
+                    &block.statements,
+                    block.span,
+                    function_span,
+                    result,
+                    all_slots,
+                    &mut body_active,
+                    loop_depth + 1,
+                )?;
+                active.resize_with(all_slots.len(), || None);
+                true
+            }
+            (End::Break, []) | (End::Continue, []) if loop_depth > 0 => false,
+            (End::Print | End::Discard, [_]) => true,
+            (End::Return(true), [ty]) if ty == result => false,
+            (End::Return(false), []) if *result == Type::Unit => false,
+            _ => return Err(invalid(block_span)),
+        };
+    }
+    Ok(falls)
+}
+
 impl Node {
-    fn verify(&self, module: &Module, slots: &[Type], stack: &mut Vec<Type>) -> Result<(), Error> {
+    fn verify(
+        &self,
+        module: &Module,
+        slots: &[Option<Type>],
+        stack: &mut Vec<Type>,
+    ) -> Result<(), Error> {
         let bad = || invalid(self.span);
         let actual = match &self.op {
             Op::Int(_) => Type::I64,
             Op::Float(bits) if f64::from_bits(*bits).is_finite() => Type::F64,
             Op::Bool(_) => Type::Bool,
             Op::Str(_) => Type::String,
-            Op::Read(slot) => slots.get(*slot).ok_or_else(bad)?.clone(),
+            Op::Read(slot) => slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?,
             Op::Neg => {
                 let ty = stack.pop().ok_or_else(bad)?;
                 if !matches!(ty, Type::I64 | Type::F64) {
@@ -191,9 +318,14 @@ impl Node {
                 }
                 l.result.clone()
             }
-            Op::Data(op, t) => op
-                .result(*t, &stack.pop().ok_or_else(bad)?, self.span)
-                .map_err(|_| bad())?,
+            Op::Data(op, t, n) => {
+                let start = stack.len().checked_sub(*n).ok_or_else(bad)?;
+                let ty = op
+                    .result(*t, &stack[start..], self.span)
+                    .map_err(|_| bad())?;
+                stack.truncate(start);
+                ty
+            }
             Op::Builtin(op, n) => {
                 let i = stack.len().checked_sub(*n).ok_or_else(bad)?;
                 let ty = op.result(&stack[i..], self.span).map_err(|_| bad())?;

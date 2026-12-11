@@ -11,4 +11,16 @@ The Phase 13 header uses 02 00 for extension images. COMPILER_ARCHITECTURE.md de
 
 ## MNBC 3
 
-Header bytes 03 00 select the Phase 14 table. Opcode 26 also accepts internal operation IDs 30 and 31. Encoding chooses the lowest version supporting all instructions and types in the image. A scalar derivative using only MNBC 1 instructions still emits MNBC 1. The decoder accepts all three versions, checks every instruction against its header, then verifies stack operand types, arity and result types. Version 3 requires at least one derivative primitive. The previous reader policy for version 2 images containing only legacy instructions is preserved. Earlier readers reject the version 3 header.
+Header bytes 03 00 select the Phase 14 table. Opcode 26 also accepts internal operation IDs 30 and 31. Encoding chooses the lowest version supporting all instructions and types in the image. A scalar derivative using only MNBC 1 instructions still emits MNBC 1. The decoder accepts versions 1 through 3, checks every instruction against its header, then verifies stack operand types, arity and result types. Version 3 requires at least one derivative primitive. The previous reader policy for version 2 images containing only legacy instructions is preserved. Earlier readers reject the version 3 header.
+
+## MNBC 4 bounded C02 control flow
+
+Header bytes 04 00 select the C02 scoped-control table. Version 4 is required for `ForEnter`, `ForNext`, `ClearIter`, absolute local binding (`BindAt`/`TryBindAt`), and `Unreachable`. `ForEnter` consumes an `Array<i64>` or integer sequence, records the loop iteration state, binds the first item, and branches to the body or exit block. `ForNext` advances the active nearest iteration and branches to the body or exit block. `ClearIter` removes the nearest active iteration for `break`; `continue` branches to the loop transition block without clearing it. Absolute local slots preserve lexical locals across CFG edges. `Unreachable` is a terminal verifier-sealed instruction and traps if reached.
+
+The decoder accepts versions 1 through 4, rejects version 4 unless the image contains a v4-required primitive, checks all branch and local operands, and rejects an image whose required version is newer than its header. MNBC 1–3 remain decodable. C02 v4 does not qualify native/MLIR lowering or process-level sandbox isolation.
+
+## MNBC 5 bounded C03 nominal records
+
+Header bytes `05 00` select the C03 multi-field nominal table. Opcode 27 is encoded as `Data(operation, layout, arity)`, with all three operands stored as little-endian u32 words. `Record` consumes one scalar per declared field; named `Field(index)` access consumes one nominal value and returns the selected scalar. Legacy `First`, `Second`, `Payload`, and `Tag` operations retain their existing meanings.
+
+A multi-field nominal layout, a named `Field(index)` operation, or any data operation whose arity is not one requires version 5. Function parameter/result types containing a multi-field nominal layout also require version 5, even when the function body has no data opcode. MNBC 1–4 remain decodable for legacy single-field records and binary enums; a lower-version header carrying a v5-required type or operation is rejected. A version-5 header without a v5-required primitive is rejected as non-canonical. C03 v5 does not qualify native/MLIR multi-field lowering or process-level isolation.

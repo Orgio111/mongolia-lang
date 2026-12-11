@@ -4,6 +4,10 @@ Local inference determines one closed type per expression. An annotation, argume
 
 The new primary expressions i64(e) and f64(e) accept the canonical English or Mongolian type spelling and exactly one numeric operand. Identity conversions preserve bits. Integer to binary64 rounds to nearest, ties to even. Binary64 to integer truncates toward zero and requires a finite value in [-2^63, 2^63). A bad source type yields E_CAST during checking. A bad value yields E_CAST_RANGE during execution before any buffered output is published.
 
+## C04 bounded generic functions
+
+Function-level generic parameters are concrete scalar substitutions before typed HIR. At most two independent parameters are accepted, each selected from `i64`, `f64`, `bool`, and `string`. Inferred calls require exact ordered argument-type equality. Explicit calls provide the same ordered scalar list. A one-parameter function has four admitted specializations; a two-parameter function has sixteen. Generic records remain under the C03 one-parameter same-scalar nominal rule.
+
 ## Proposed extensions
 
 | Feature | Contract to review before syntax enters the language |

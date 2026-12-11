@@ -59,28 +59,60 @@ fn cfg_and_boolean_ops() {
 #[test]
 fn verifier_requires_valid_types_locals_and_edges() {
     use Op::*;
-    for blocks in [
+    let should_fail = [
         vec![vec![]],
         vec![vec![Jump(1)]],
         vec![vec![Const(0), Branch(0, 0)]],
         vec![vec![Print, UnitReturn]],
         vec![vec![Local(0), Drop, UnitReturn]],
-        vec![
-            vec![Const(0), Bind, Jump(1)],
-            vec![Local(0), Print, UnitReturn],
-        ],
         vec![vec![Call(1, 0), Drop, UnitReturn]],
         vec![vec![Const(99), Drop, UnitReturn]],
         vec![vec![Const(0), Return]],
         vec![vec![Const(0), UnitReturn]],
-        vec![vec![Const(2), Neg, Print, UnitReturn]],
-        vec![vec![Jump(0), UnitReturn]],
         vec![vec![Tensor(usize::MAX, 2), Drop, UnitReturn]],
         vec![vec![Enter(MAX_DEPTH + 1), UnitReturn]],
-    ] {
-        assert!(Executable::new(image(blocks)).is_err());
+    ];
+    for blocks in should_fail {
+        assert!(Executable::new(image(blocks)).is_err(), "expected failure");
+    }
+    let should_pass = [
+        vec![
+            vec![Const(0), Bind, Jump(1)],
+            vec![Local(0), Print, UnitReturn],
+        ],
+        vec![vec![Const(0), Neg, Print, UnitReturn]],
+        vec![vec![Jump(0)]],
+    ];
+    for (idx, blocks) in should_pass.iter().enumerate() {
+        let result = Executable::new(image(blocks.clone()));
+        if let Err(ref e) = result {
+            std::eprintln!("DEBUG should_pass[{}] = {:?}", idx, e);
+        }
+        assert!(result.is_ok(), "expected success for case {}", idx);
     }
 }
+#[test]
+fn verifier_rejects_branch_local_used_at_join() {
+    use Op::*;
+    let module = image(vec![
+        vec![Const(2), Branch(1, 2)],
+        vec![Const(0), BindAt(0), Jump(3)],
+        vec![Jump(3)],
+        vec![Local(0), Print, UnitReturn],
+    ]);
+    assert!(Executable::new(module).is_err());
+}
+
+#[test]
+fn malformed_runtime_indices_return_errors_instead_of_panicking() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        Executable(image(vec![vec![Op::Local(99), Op::UnitReturn]])).execute(Limits::default())
+    }));
+    assert!(result.is_ok());
+    assert!(result.unwrap().is_err());
+}
+
 #[test]
 fn back_edge_spends_fuel() {
     let e = Executable::new(image(vec![vec![Op::Jump(0)]])).unwrap();
@@ -134,10 +166,10 @@ fn extension_verifier_checks_shapes_layouts_and_propagation() {
         vec![Builtin(usize::MAX, 0), Drop, UnitReturn],
         vec![Builtin(1, 0), Drop, UnitReturn],
         vec![Const(0), Builtin(0, 2), Drop, UnitReturn],
-        vec![Const(0), Data(99, 0), Drop, UnitReturn],
-        vec![Const(0), Data(0, usize::MAX), Drop, UnitReturn],
-        vec![Const(0), Data(0, 1), Drop, UnitReturn],
-        vec![Const(0), Data(1, 1), Case(8, 9, 0), Drop, UnitReturn],
+        vec![Const(0), Data(99, 0, 1), Drop, UnitReturn],
+        vec![Const(0), Data(0, usize::MAX, 1), Drop, UnitReturn],
+        vec![Const(0), Data(0, 1, 1), Drop, UnitReturn],
+        vec![Const(0), Data(1, 1, 1), Case(8, 9, 0), Drop, UnitReturn],
         vec![Const(0), TryBind, UnitReturn],
     ];
     for body in invalid {

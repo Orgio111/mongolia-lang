@@ -87,7 +87,8 @@ pub(super) fn lower(
         } else {
             format!("{}.mn: {message}", module.replace("::", "/"))
         };
-        writeln!(sites, "[{tag}, {start}, {end}] => {message:?},").expect("String writer");
+        writeln!(sites, "[{tag}, {start}, {end}] => {message:?},")
+            .map_err(|_| (2, "failed to build native trap table".to_owned()))?;
     }
     sites.push_str("_ => \"unknown native trap\" } }\n");
     Ok((module, sites))
@@ -118,11 +119,16 @@ pub(super) fn emit(module: &str) -> Result<(), (u8, String)> {
         .stdout(Stdio::null())
         .spawn()
         .map_err(unavailable)?;
-    let write = child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(module.as_bytes());
+    let mut stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err((2, "mlir-opt stdin was not available".to_owned()));
+        }
+    };
+    let write = stdin.write_all(module.as_bytes());
+    drop(stdin);
     let status = child.wait().map_err(unavailable)?;
     if !status.success() {
         return Err((1, format!("MLIR verification failed ({status})")));

@@ -1,8 +1,12 @@
 # C01 Security Findings and Residual Risks
 
-**Baseline:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Historical baseline before current remediation:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
 **Assessment type:** Defensive repository and compiler baseline review
 **Important:** These are evidence-based residual risks and qualification gaps. They are not all confirmed exploitable vulnerabilities, and no new VXN identifier or CVSS score is assigned by C01.
+
+## Current remediation note
+
+Current default workspace checks pass. OpenVINO SDK-backed execution, MLIR execution, and cargo-audit are not current PASS evidence because those external tools are unavailable in this environment. Earlier local results remain historical and are labeled accordingly below.
 
 ## 1. Findings
 
@@ -22,7 +26,7 @@
 - **Evidence:** `crates/mn-backend-openvino/build.rs` emits `set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory`.
 - **Security/reliability meaning:** This is an explicit external trust/toolchain boundary, not evidence of a default-workspace vulnerability.
 - **Recommended remediation:** Keep the feature optional, document required header/library checks, and provide a controlled CI job or preflight that reports the missing SDK without implying a source failure. Keep the in-process request cap and add cancellation/session/cache concurrency coverage before stronger service claims.
-- **Verification:** SDK-qualified tests, Clippy, local conformance, and `request_limit_blocks_after_bound` passed with the extracted OpenVINO 2025.4.0 SDK. Physical GPU/NPU numerical execution, cancellation, persistent sessions, cache corruption/concurrency, and distributed service behavior remain unverified.
+- **Verification:** Earlier SDK-qualified tests, Clippy, and local conformance passed with the extracted OpenVINO 2025.4.0 SDK. Current source adds cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and request limiting; current SDK-backed execution remains blocked. Physical GPU/NPU numerical execution and distributed service behavior remain unverified.
 
 ### Optional MLIR tool dependency
 
@@ -31,15 +35,15 @@
 - **Evidence:** `mn-cli/src/mlir.rs` checks for upstream LLVM/MLIR `19.1.7`; `MN_MLIR_TOOLS` selects the external tools.
 - **Security/reliability meaning:** External tool execution is a trust boundary. An arbitrary or incompatible executable must not be treated as qualified.
 - **Recommended remediation:** Use trusted package sources, verify tool versions/hashes, preserve the default build's independence from MLIR, and fail closed on mismatch.
-- **Verification:** Local tools reported `19.1.7`; recorded Phase 16–18 and runner differential evidence passed for the bounded Linux CPU subset.
+- **Verification:** Earlier local tools reported `19.1.7`; recorded Phase 16–18 and runner differential evidence passed for the bounded Linux CPU subset. No current verified `mlir-opt` is available.
 
 ### Dependency advisory scan
 
-- **Status:** FIXED AND VERIFIED LOCALLY
+- **Status:** HISTORICAL LOCAL PASS; CURRENT NOT_EXECUTED
 - **Impact:** A missing advisory tool prevents current lockfile review.
 - **Evidence:** `cargo-audit 0.22.1` was installed in an isolated Cargo home and ran serially against `Cargo.lock` and `fuzz/Cargo.lock`; both exited 0 with zero findings.
 - **Remediation:** Keep the reviewed tool version in scheduled CI/release jobs and retain lockfile scan output as release evidence.
-- **Verification:** Root and fuzz lockfile scans PASS. This does not replace hosted CI or transitive/native component review.
+- **Verification:** Earlier root and fuzz lockfile scans PASS. Current `cargo-audit` is unavailable, so this remediation does not claim a current scan.
 
 ### Release signing and provenance remain absent
 

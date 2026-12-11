@@ -1,7 +1,7 @@
 # C01 Acceptance Decision
 
 **Phase:** C01 — Repository Recovery and Baseline
-**Repository HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Pre-remediation baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
 **Branch:** `security-remediation-20261209`
 **Date:** 2026-12-10
 
@@ -41,7 +41,7 @@ The following prevent a release acceptance decision:
 - Physical GPU/NPU and broader OpenVINO service semantics are not qualified.
 - Current native/MLIR paths cover bounded Linux x86-64 subsets only.
 
-These are recorded as limitations, not silently converted to PASS. Local advisory scanning now passes with `cargo-audit 0.22.1`; it does not close hosted or release qualification.
+These are recorded as limitations, not silently converted to PASS. In the current remediation environment `cargo-audit` is not installed, so the advisory scan is `NOT_EXECUTED`; any earlier `cargo-audit 0.22.1` result is historical local evidence only. This does not close hosted or release qualification.
 
 ## Current implementation conclusion
 

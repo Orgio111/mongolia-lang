@@ -7,11 +7,15 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn mn_f(x: f64) {
-    OUTPUT.with_borrow_mut(|s| write!(s, "{x:?}").expect("String writer"));
+    OUTPUT.with_borrow_mut(|s| {
+        let _ = write!(s, "{x:?}");
+    });
 }
 #[no_mangle]
 pub extern "C" fn mn_i(x: i64) {
-    OUTPUT.with_borrow_mut(|s| write!(s, "{x}").expect("String writer"));
+    OUTPUT.with_borrow_mut(|s| {
+        let _ = write!(s, "{x}");
+    });
 }
 #[no_mangle]
 pub extern "C" fn mn_mark(token: i64) {

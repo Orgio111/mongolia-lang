@@ -10,7 +10,7 @@ Phase 14 targets first derivatives of a named function with one input. For a fun
 
 The program may mix English and Mongolian spellings. The two new Mongolian names are provisional. JVP and VJP spellings become operators in the two-parenthesis form. Existing single-parenthesis calls to functions with those names retain ordinary function resolution. The gradient keyword already belonged to the reserved vocabulary in Phase 13.
 
-The target must be a named function. Ordinary module visibility and generic specialization apply. Imported functions can be named through an import alias. Generic targets can be inferred from x or explicitly specialized with a scalar type argument. The AD eligibility check applies to the selected, resolved function body and its called functions. See DIFFERENTIABLE_IR.md and GRADIENT_RULE_REGISTRY.md for the operation set and resource limits. A derivative operator by itself does not create a first-class function value.
+The target must be a named function. Ordinary module visibility and generic specialization apply. Imported functions can be named through an import alias. Generic targets can be inferred from x or explicitly specialized with the complete ordered scalar type-argument list when the target has multiple parameters. The AD eligibility check applies to the selected, resolved function body and its called functions. See DIFFERENTIABLE_IR.md and GRADIENT_RULE_REGISTRY.md for the operation set and resource limits. A derivative operator by itself does not create a first-class function value.
 
 ```mn
 fn square(x: f64) -> f64 { return x * x; }

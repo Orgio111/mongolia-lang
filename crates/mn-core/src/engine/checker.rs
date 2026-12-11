@@ -1,5 +1,5 @@
 use super::autodiff::Requests;
-use super::hir::{Body, End, Module, Node, Op, Statement};
+use super::hir::{Block, Body, End, Module, Node, Op, Statement};
 use super::{area, error, tensor, CheckedProgram, Signatures, MAX_DEPTH};
 use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt, Type};
 use std::collections::HashMap;
@@ -65,11 +65,9 @@ pub(super) fn lower_body(
     signatures: &Signatures<'_>,
     requests: &mut Requests,
 ) -> Result<Body, Error> {
-    let mut statements = Vec::with_capacity(function.body.len());
     let mut env = HashMap::new();
-    for (name, ty) in &function.params {
+    for (slot, (name, ty)) in function.params.iter().enumerate() {
         validate_type(ty, &function.span)?;
-        let slot = env.len();
         if env.insert(name.as_str(), (slot, ty.clone())).is_some() {
             return Err(error(
                 &function.span,
@@ -79,22 +77,63 @@ pub(super) fn lower_body(
         }
     }
     validate_type(&function.result, &function.span)?;
-    let mut returned = false;
-    for statement in &function.body {
-        if returned {
+    let mut next_slot = function.params.len();
+    let (block, can_fall_through) = lower_block(
+        &function.body,
+        function.result.clone(),
+        signatures,
+        requests,
+        &env,
+        &mut next_slot,
+        0,
+        function.span,
+    )?;
+    if can_fall_through && function.result != Type::Unit {
+        return Err(error(
+            &function.span,
+            "E_RETURN",
+            "non-unit function must return a value on every path",
+        ));
+    }
+    Ok(Body {
+        params: function.params.iter().map(|(_, t)| t.clone()).collect(),
+        result: function.result.clone(),
+        span: function.span,
+        statements: block.statements,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_block<'a>(
+    source: &'a [Stmt],
+    result: Type,
+    signatures: &Signatures<'_>,
+    requests: &mut Requests,
+    parent: &HashMap<&'a str, (usize, Type)>,
+    next_slot: &mut usize,
+    loop_depth: usize,
+    span: Span,
+) -> Result<(Block, bool), Error> {
+    let mut env = parent.clone();
+    let mut declared = std::collections::BTreeSet::new();
+    let mut statements = Vec::with_capacity(source.len());
+    let mut can_fall_through = true;
+    for statement in source {
+        if !can_fall_through {
             return Err(error(
-                &function.span,
+                &span,
                 "E_UNREACHABLE",
-                "statement after return",
+                "statement after a non-fallthrough control path",
             ));
         }
         let mut ops = Vec::new();
-        let end = match statement {
+        let (end, falls) = match statement {
             Stmt::TryLet(name, annotation, expr) | Stmt::Let(name, annotation, expr) => {
-                let ty = infer(expr, &env, signatures, requests, &mut ops, 0)?;
+                let inferred = infer(expr, &env, signatures, requests, &mut ops, 0)?;
                 let propagate = matches!(statement, Stmt::TryLet(..));
                 let ty = if propagate {
-                    if ty != function.result || !matches!(ty, Type::ResultI64 | Type::OptionI64) {
+                    if inferred != result || !matches!(inferred, Type::ResultI64 | Type::OptionI64)
+                    {
                         return Err(error(
                             &expr.span,
                             "E_TYPE",
@@ -103,24 +142,28 @@ pub(super) fn lower_body(
                     }
                     Type::I64
                 } else {
-                    ty
+                    inferred
                 };
                 if let Some(expected) = annotation {
                     validate_type(expected, &expr.span)?;
                     require_type(&ty, expected, &expr.span)?;
                 }
-                let slot = env.len();
-                if env.insert(name.as_str(), (slot, ty)).is_some() {
+                if !declared.insert(name.as_str()) {
                     return Err(error(
                         &expr.span,
                         "E_DUPLICATE",
                         format!("duplicate binding {name}"),
                     ));
                 }
+                let slot = *next_slot;
+                *next_slot = next_slot
+                    .checked_add(1)
+                    .ok_or_else(|| error(&expr.span, "E_LIMIT", "local slot limit exceeded"))?;
+                env.insert(name.as_str(), (slot, ty));
                 if propagate {
-                    End::TryBind(slot, annotation.clone())
+                    (End::TryBind(slot, annotation.clone()), true)
                 } else {
-                    End::Bind(slot, annotation.clone())
+                    (End::Bind(slot, annotation.clone()), true)
                 }
             }
             Stmt::Each(seq, handler) => {
@@ -135,7 +178,102 @@ pub(super) fn lower_body(
                 {
                     return Err(error(&seq.span, "E_TYPE", "invalid iteration types"));
                 }
-                End::Each(id)
+                (End::Each(id), true)
+            }
+            Stmt::If {
+                condition,
+                then_body,
+                else_body,
+                span: if_span,
+            } => {
+                let condition_type = infer(condition, &env, signatures, requests, &mut ops, 0)?;
+                require_type(&condition_type, &Type::Bool, &condition.span)?;
+                let (then_block, then_falls) = lower_block(
+                    then_body,
+                    result.clone(),
+                    signatures,
+                    requests,
+                    &env,
+                    next_slot,
+                    loop_depth,
+                    *if_span,
+                )?;
+                let (else_block, else_falls) = if let Some(body) = else_body {
+                    let (block, falls) = lower_block(
+                        body,
+                        result.clone(),
+                        signatures,
+                        requests,
+                        &env,
+                        next_slot,
+                        loop_depth,
+                        *if_span,
+                    )?;
+                    (Some(Box::new(block)), falls)
+                } else {
+                    (None, true)
+                };
+                (
+                    End::If {
+                        then_block: Box::new(then_block),
+                        else_block,
+                    },
+                    then_falls || else_falls,
+                )
+            }
+            Stmt::For {
+                binder,
+                sequence,
+                body,
+                span: for_span,
+            } => {
+                let input = infer(sequence, &env, signatures, requests, &mut ops, 0)?;
+                if !matches!(input, Type::Array(_) | Type::VectorI64) {
+                    return Err(error(
+                        &sequence.span,
+                        "E_TYPE",
+                        "for requires an integer sequence",
+                    ));
+                }
+                let slot = *next_slot;
+                *next_slot = next_slot
+                    .checked_add(1)
+                    .ok_or_else(|| error(for_span, "E_LIMIT", "local slot limit exceeded"))?;
+                let mut loop_env = env.clone();
+                loop_env.insert(binder.as_str(), (slot, Type::I64));
+                let (block, _) = lower_block(
+                    body,
+                    result.clone(),
+                    signatures,
+                    requests,
+                    &loop_env,
+                    next_slot,
+                    loop_depth + 1,
+                    *for_span,
+                )?;
+                (
+                    End::For {
+                        binder: slot,
+                        block: Box::new(block),
+                    },
+                    true,
+                )
+            }
+            Stmt::Break(statement_span) => {
+                if loop_depth == 0 {
+                    return Err(error(statement_span, "E_CONTROL", "break outside a loop"));
+                }
+                (End::Break, false)
+            }
+            Stmt::Continue(statement_span) => {
+                if loop_depth == 0 {
+                    return Err(error(
+                        statement_span,
+                        "E_CONTROL",
+                        "continue outside a loop",
+                    ));
+                }
+                (End::Continue, false)
             }
             Stmt::Return(expr) => {
                 let ty = if let Some(expr) = expr {
@@ -143,35 +281,26 @@ pub(super) fn lower_body(
                 } else {
                     Type::Unit
                 };
-                let origin = expr.as_ref().map_or(&function.span, |e| &e.span);
-                require_type(&ty, &function.result, origin)?;
-                returned = true;
-                End::Return(expr.is_some())
+                let origin = expr.as_ref().map_or(&span, |e| &e.span);
+                require_type(&ty, &result, origin)?;
+                (End::Return(expr.is_some()), false)
             }
             Stmt::Print(expr) | Stmt::Expr(expr) => {
                 infer(expr, &env, signatures, requests, &mut ops, 0)?;
-                if matches!(statement, Stmt::Print(_)) {
-                    End::Print
-                } else {
-                    End::Discard
-                }
+                (
+                    if matches!(statement, Stmt::Print(_)) {
+                        End::Print
+                    } else {
+                        End::Discard
+                    },
+                    true,
+                )
             }
         };
         statements.push(Statement { ops, end });
+        can_fall_through = falls;
     }
-    if !returned && function.result != Type::Unit {
-        return Err(error(
-            &function.span,
-            "E_RETURN",
-            "non-unit function must return a value",
-        ));
-    }
-    Ok(Body {
-        params: function.params.iter().map(|(_, t)| t.clone()).collect(),
-        result: function.result.clone(),
-        span: function.span,
-        statements,
-    })
+    Ok((Block { statements, span }, can_fall_through))
 }
 
 pub(super) fn validate_type(ty: &Type, span: &Span) -> Result<(), Error> {
@@ -206,6 +335,17 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
             }
             _ => Err(error(span, "E_TYPE", "@ requires two rank-2 tensors")),
         };
+    }
+    if op == '=' {
+        require_type(b, a, span)?;
+        if matches!(a, Type::I64 | Type::F64 | Type::Bool | Type::String) {
+            return Ok(Type::Bool);
+        }
+        return Err(error(
+            span,
+            "E_TYPE",
+            "equality requires matching scalar operands",
+        ));
     }
     if !matches!(op, '+' | '-' | '*' | '/') {
         return Err(error(span, "E_OPERATOR", "unsupported binary operator"));
@@ -327,7 +467,24 @@ fn infer(
             }
             (Op::Case(a, b), left.result.clone())
         }
-        ExprKind::Data(op, t, x) => (Op::Data(*op, *t), op.result(*t, &nested(x)?, expr.span)?),
+        ExprKind::Data(op, t, args) => {
+            let types = args
+                .iter()
+                .map(&mut nested)
+                .collect::<Result<Vec<_>, _>>()?;
+            let arity = op.arity(*t);
+            if types.len() != arity {
+                return Err(error(
+                    &expr.span,
+                    "E_ARGUMENTS",
+                    format!(
+                        "nominal operation expects {arity} arguments, found {}",
+                        types.len()
+                    ),
+                ));
+            }
+            (Op::Data(*op, *t, arity), op.result(*t, &types, expr.span)?)
+        }
         ExprKind::Builtin(op, args) => {
             let types = args.iter().map(nested).collect::<Result<Vec<_>, _>>()?;
             (Op::Builtin(*op, args.len()), op.result(&types, expr.span)?)

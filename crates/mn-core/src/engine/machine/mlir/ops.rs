@@ -249,7 +249,13 @@ impl Writer {
                 v
             }
             Matmul => self.matmul(&args[0], &args[1], span)?,
-            Data(id, _) => {
+            Data(id, _, arity) => {
+                if arity != 1 {
+                    return Err(unsupported(
+                        span,
+                        "multi-field nominal values are not supported by MLIR",
+                    ));
+                }
                 let ty = "vector<2xi64>";
                 match DataOp::decode(id) {
                     Some(DataOp::Record | DataOp::First | DataOp::Second) => {

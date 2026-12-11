@@ -2,4 +2,6 @@
 #[cfg(feature = "sdk")]
 mod runtime;
 #[cfg(feature = "sdk")]
-pub use runtime::{devices, infer, submit, Tensor};
+pub use runtime::{
+    devices, infer, infer_with_options, submit, submit_with_options, CancellationToken, Tensor,
+};

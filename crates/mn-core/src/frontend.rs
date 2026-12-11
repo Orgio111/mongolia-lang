@@ -1,5 +1,7 @@
 //! One bilingual frontend. Spans index the original UTF-8 bytes.
 pub const MAX_SOURCE_BYTES: usize = 1_048_576;
+pub const MAX_NOMINAL_FIELDS: usize = 16;
+pub const MAX_GENERIC_PARAMETERS: usize = 2;
 
 mod ad;
 pub(crate) use ad::AdMode;

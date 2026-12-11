@@ -1,9 +1,13 @@
 # C01 Recovery Report
 
 **Repository:** `Orgio111/mongolia-lang`
-**Baseline HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Historical baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
 **Branch:** `security-remediation-20261209`
 **Date:** 2026-12-10
+
+## Current remediation note
+
+The external OpenVINO SDK and LLVM/MLIR tools used by earlier local qualification are unavailable in the current environment. Their earlier results remain historical evidence only. Current default workspace validation passes; current SDK-backed OpenVINO, MLIR execution, and cargo-audit qualification are not claimed.
 
 ## 1. Recovery decision
 
@@ -22,8 +26,8 @@ The recovery does not mean the universal compiler mandate is complete. It establ
 | Check tracked conflict markers | PASS | No actual tracked merge markers found |
 | Inspect actual Rust source | PASS | Frontend, checker, runtime, machine, CLI, LSP, training, OpenVINO trees inspected |
 | Compare reports to source | PASS | Stale/historical documents listed in `C01_REPOSITORY_AUDIT.md` |
-| Check optional MLIR boundary | PASS | External LLVM/MLIR 19.1.7 tools locally qualified |
-| Check optional OpenVINO boundary | PASS | External OpenVINO 2025.4.0 SDK locally qualified |
+| Check optional MLIR boundary | HISTORICAL PASS / CURRENT NOT_EXECUTED | Earlier external LLVM/MLIR 19.1.7 qualification; no current verified `mlir-opt` |
+| Check optional OpenVINO boundary | HISTORICAL PASS / CURRENT BLOCKED | Earlier external SDK qualification; current `OPENVINO_ROOT` unavailable |
 | Run baseline build/test/lint | PASS | See `C01_BUILD_VERIFICATION.md` |
 | Run benchmark baseline | PASS | See `C01_BASELINE_BENCHMARKS.md` |
 | Create machine-readable inventory | PASS | `COMPILER_FEATURE_REGISTRY.json` |
@@ -55,33 +59,33 @@ The following were not recovered as complete executable features: general contro
 
 ### OpenVINO
 
-Local SDK path:
+Historical local SDK path (not present in current environment):
 
 ```text
 /tmp/mn-openvino-2025.4.0/root/openvino
 ```
 
-The optional feature requires `OPENVINO_ROOT` and the SDK C header/library. The qualified SDK test and conformance runs pass when the path and loader environment are supplied. A default build intentionally remains independent of this SDK.
+The optional feature requires `OPENVINO_ROOT` and the SDK C header/library. Earlier SDK tests passed when that path and loader environment were supplied. Current `OPENVINO_ROOT`, header, and library are unavailable; the default build intentionally remains independent of this SDK.
 
 ### MLIR
 
-Local tool path:
+Historical local tool path (not present in current environment):
 
 ```text
 /tmp/mn-llvm-19.1.7/bin
 ```
 
-The tools report LLVM/MLIR `19.1.7`. MLIR/native commands require this external toolchain; the default workspace does not. Version mismatch fails closed in the CLI path.
+Earlier tools reported LLVM/MLIR `19.1.7`. MLIR/native commands require this external toolchain; the default workspace does not. No current verified `mlir-opt` is available, and version mismatch fails closed in the CLI path.
 
 ## 6. Recovered qualification evidence
 
 - Default debug/release workspace builds: PASS.
 - Default debug/release workspace tests: PASS.
 - Formatting and strict Clippy: PASS.
-- SDK-qualified all-features tests and Clippy: PASS.
-- MLIR Phase 16, native Phase 17, kernel Phase 18, and runner differential evidence: PASS within bounded Linux x86-64 scope.
+- SDK-qualified all-features tests and Clippy: historical PASS; current SDK-backed run BLOCKED.
+- MLIR Phase 16, native Phase 17, kernel Phase 18, and runner differential evidence: historical PASS within bounded Linux x86-64 scope; current execution NOT_EXECUTED.
 - Workflow and SBOM local checks: PASS.
-- `cargo-audit 0.22.1` root/fuzz scans: PASS, zero findings.
+- `cargo-audit 0.22.1` root/fuzz scans: historical PASS, zero findings; current scan NOT_EXECUTED because the tool is unavailable.
 - Local pinned cross-target checks: PASS for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; target runtime and hosted CI remain not executed.
 - Signing and physical GPU/NPU execution: not executed.
 
@@ -89,7 +93,7 @@ The tools report LLVM/MLIR `19.1.7`. MLIR/native commands require this external 
 
 1. The repository pin is now active as Rust `1.100.0`; user-global Cargo nightly-only flags require isolated stable validation.
 2. OpenVINO and MLIR are external optional toolchains, not repository-contained dependencies.
-3. `cargo-audit 0.22.1` is installed in a controlled temporary Cargo home and both lockfile scans pass with zero findings.
+3. `cargo-audit` is not installed in the current PATH; earlier 0.22.1 lockfile scans remain historical evidence.
 4. Local cross-target compile checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; target runtime and hosted CI qualification remain open.
 5. Artifact signing/provenance authorization is absent.
 6. Historical documentation has conflicting status snapshots.

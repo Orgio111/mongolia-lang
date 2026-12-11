@@ -1,18 +1,28 @@
 """Generate owned fixtures and compare against ONNX ReferenceEvaluator and exact values."""
 import ast
+import importlib
 import os
-from pathlib import Path
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
-import numpy as np
-import onnx
-from onnx import TensorProto as T, helper as h
-from onnx.reference import ReferenceEvaluator
-import openvino as ov
+
+def require_module(name):
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        raise SystemExit(f"missing optional Python dependency: {name}") from error
+
+
+np = require_module("numpy")
+onnx = require_module("onnx")
+h = onnx.helper
+T = onnx.TensorProto
+ReferenceEvaluator = require_module("onnx.reference").ReferenceEvaluator
+ov = require_module("openvino")
 
 binary = Path(sys.argv[1]).resolve()
 
@@ -50,7 +60,7 @@ with tempfile.TemporaryDirectory() as temp:
                 np.testing.assert_array_equal(actual,ref.flatten())
     for args in ([path,"NPU","1,4","1,2,3,4"],[path,"CPU","2,2","1,2,3,4"],
                  [path,"CPU","0","0"],[root/"absent.onnx","CPU","1","1"]):
-        result=subprocess.run([binary,*args],capture_output=True)
+        result=subprocess.run([binary,*args],capture_output=True,check=False)
         assert result.returncode==1 and not result.stdout
     cache=root/"cache"
     cache.mkdir()

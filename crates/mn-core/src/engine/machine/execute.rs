@@ -39,6 +39,7 @@ struct Frame<'a> {
     depth: usize,
     suspended: usize,
     iteration: Option<(std::rc::Rc<Vec<i64>>, usize)>,
+    for_iterations: Vec<(std::rc::Rc<Vec<i64>>, usize)>,
     locals: Vec<Value<'a>>,
     stack: Vec<Value<'a>>,
 }
@@ -51,6 +52,7 @@ impl<'a> Frame<'a> {
             depth,
             suspended,
             iteration: None,
+            for_iterations: Vec::new(),
             locals,
             stack: Vec::new(),
         }
@@ -60,10 +62,9 @@ impl<'a> Frame<'a> {
             .pop()
             .ok_or_else(|| invalid("operand stack underflow"))
     }
-    fn jump(&mut self, b: usize, params: usize) {
+    fn jump(&mut self, b: usize) {
         self.block = b;
         self.pc = 0;
-        self.locals.truncate(params);
     }
 }
 fn charge_tensor(stats: &mut Statistics, n: usize, limits: Limits, s: &Span) -> Result<(), Error> {
@@ -81,6 +82,11 @@ fn constant(k: &Literal) -> Value<'_> {
         Literal::Bool(x) => Value::Bool(*x),
         Literal::Text(s) => Value::Str(Cow::Borrowed(s)),
     }
+}
+fn local_end(slot: usize, limits: Limits) -> Result<usize, Error> {
+    slot.checked_add(1)
+        .filter(|end| *end <= limits.live_values)
+        .ok_or_else(|| error(&Span::default(), "E_LIMIT", "VM local limit exceeded"))
 }
 impl Executable {
     pub fn run(&self) -> Result<String, Error> {
@@ -129,19 +135,35 @@ impl Executable {
         let mut fuel = Fuel(MAX_STEPS - 1);
         let result = (|| -> Result<(), Error> {
             while let Some(f) = frames.last_mut() {
-                let func = &m.functions[f.id];
-                let i = &func.blocks[f.block][f.pc];
+                let i = {
+                    let func = m
+                        .functions
+                        .get(f.id)
+                        .ok_or_else(|| invalid("invalid function frame"))?;
+                    let block = func
+                        .blocks
+                        .get(f.block)
+                        .ok_or_else(|| invalid("invalid function block"))?;
+                    block
+                        .get(f.pc)
+                        .cloned()
+                        .ok_or_else(|| invalid("invalid instruction pointer"))?
+                };
                 let span = &i.span;
-                f.pc += 1;
+                f.pc =
+                    f.pc.checked_add(1)
+                        .ok_or_else(|| invalid("instruction pointer overflow"))?;
                 let live = f.suspended
                     + f.locals.len()
                     + f.stack.len()
-                    + usize::from(f.iteration.is_some());
+                    + usize::from(f.iteration.is_some())
+                    + f.for_iterations.len();
                 let needed = match i.op {
                     Op::Builtin(_, 0) | Op::Const(_) | Op::EnterConst(..) | Op::Local(_) => {
                         live + 1
                     }
                     Op::UnitReturn if f.depth != 0 => f.suspended + 1,
+                    Op::ForEnter(..) | Op::ForNext(..) => live + 1,
                     _ => live,
                 };
                 if needed > limits.live_values {
@@ -163,9 +185,16 @@ impl Executable {
                 match i.op {
                     Statement => fuel.tick(1, span)?,
                     Enter(_) => {}
-                    Const(k) | EnterConst(_, k) => f.stack.push(constant(&m.constants[k])),
+                    Const(k) | EnterConst(_, k) => f.stack.push(constant(
+                        m.constants
+                            .get(k)
+                            .ok_or_else(|| invalid("invalid constant index"))?,
+                    )),
                     Local(k) => {
-                        let v = &f.locals[k];
+                        let v = f
+                            .locals
+                            .get(k)
+                            .ok_or_else(|| invalid("invalid local slot"))?;
                         if let Value::Tensor { data, .. } = v {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }
@@ -193,8 +222,19 @@ impl Executable {
                             frames.push(Frame::new(id, depth, suspended, vec![Value::Int(x)]));
                         }
                     }
-                    TryBind => match values::propagate(f.pop()?)? {
-                        std::ops::ControlFlow::Continue(v) => f.locals.push(v),
+                    TryBind | TryBindAt(_) => match values::propagate(f.pop()?)? {
+                        std::ops::ControlFlow::Continue(v) => {
+                            let slot = match i.op {
+                                TryBindAt(slot) => slot,
+                                TryBind => f.locals.len(),
+                                _ => return Err(invalid("invalid propagation opcode")),
+                            };
+                            let end = local_end(slot, limits)?;
+                            if f.locals.len() < end {
+                                f.locals.resize(end, Value::Unit);
+                            }
+                            f.locals[slot] = v;
+                        }
                         std::ops::ControlFlow::Break(v) => {
                             frames.pop();
                             if let Some(p) = frames.last_mut() {
@@ -202,9 +242,18 @@ impl Executable {
                             }
                         }
                     },
-                    Bind => {
+                    Bind | BindAt(_) => {
                         let v = f.pop()?;
-                        f.locals.push(v);
+                        let slot = match i.op {
+                            BindAt(slot) => slot,
+                            Bind => f.locals.len(),
+                            _ => return Err(invalid("invalid binding opcode")),
+                        };
+                        let end = local_end(slot, limits)?;
+                        if f.locals.len() < end {
+                            f.locals.resize(end, Value::Unit);
+                        }
+                        f.locals[slot] = v;
                     }
                     Drop => {
                         f.pop()?;
@@ -241,11 +290,16 @@ impl Executable {
                             worker,
                         )?);
                     }
-                    Data(id, _) => {
+                    Data(id, _, arity) => {
                         let op = crate::frontend::DataOp::decode(id)
                             .ok_or_else(|| invalid("unknown data operation"))?;
-                        let v = f.pop()?;
-                        f.stack.push(values::data(op, v, &mut fuel, span)?);
+                        let start = f
+                            .stack
+                            .len()
+                            .checked_sub(arity)
+                            .ok_or_else(|| invalid("invalid nominal arity"))?;
+                        let values = f.stack.split_off(start);
+                        f.stack.push(values::data(op, values, &mut fuel, span)?);
                     }
                     Builtin(id, n) => {
                         let start = f
@@ -298,11 +352,21 @@ impl Executable {
                             return Err(error(span, "E_LIMIT", "call depth exceeded"));
                         }
                         fuel.tick(1, span)?;
-                        let argc = m.functions[id].params.len();
-                        let args = f.stack.split_off(f.stack.len() - argc);
-                        frames.push(Frame::new(id, depth, live - argc, args));
+                        let argc = m
+                            .functions
+                            .get(id)
+                            .ok_or_else(|| invalid("invalid call target"))?
+                            .params
+                            .len();
+                        let start = f
+                            .stack
+                            .len()
+                            .checked_sub(argc)
+                            .ok_or_else(|| invalid("call operand stack underflow"))?;
+                        let args = f.stack.split_off(start);
+                        frames.push(Frame::new(id, depth, live.saturating_sub(argc), args));
                     }
-                    Eq | Lt | And => {
+                    Eq | Lt => {
                         let b = f.pop()?;
                         let a = f.pop()?;
                         let x = match (a, b) {
@@ -320,10 +384,31 @@ impl Executable {
                                     x < y
                                 }
                             }
-                            (Value::Bool(x), Value::Bool(y)) => x && y,
+                            (Value::Bool(x), Value::Bool(y)) => {
+                                if i.op == Eq {
+                                    x == y
+                                } else {
+                                    !x && y
+                                }
+                            }
+                            (Value::Str(x), Value::Str(y)) => {
+                                if i.op == Eq {
+                                    x == y
+                                } else {
+                                    return Err(invalid("invalid comparison on strings"));
+                                }
+                            }
                             _ => return Err(invalid("invalid comparison")),
                         };
                         f.stack.push(Value::Bool(x));
+                    }
+                    And => {
+                        let b = f.pop()?;
+                        let a = f.pop()?;
+                        match (a, b) {
+                            (Value::Bool(x), Value::Bool(y)) => f.stack.push(Value::Bool(x && y)),
+                            _ => return Err(invalid("invalid boolean operands")),
+                        }
                     }
                     Not => {
                         if let Value::Bool(x) = f.pop()? {
@@ -332,13 +417,58 @@ impl Executable {
                             return Err(invalid("invalid boolean operand"));
                         }
                     }
-                    Jump(b) => f.jump(b, func.params.len()),
+                    Jump(b) => f.jump(b),
                     Branch(y, n) => {
                         if let Value::Bool(x) = f.pop()? {
-                            f.jump(if x { y } else { n }, func.params.len());
+                            f.jump(if x { y } else { n });
                         } else {
                             return Err(invalid("invalid branch condition"));
                         }
+                    }
+                    ForEnter(binder, body, exit) => {
+                        let seq = f.pop()?;
+                        let data = match seq {
+                            Value::Seq(data) => data,
+                            _ => return Err(invalid("ForEnter expects a sequence")),
+                        };
+                        if let Some(&x) = data.first() {
+                            let end = local_end(binder, limits)?;
+                            if f.locals.len() < end {
+                                f.locals.resize(end, Value::Unit);
+                            }
+                            f.locals[binder] = Value::Int(x);
+                            f.for_iterations.push((data, 1));
+                            f.jump(body);
+                        } else {
+                            f.jump(exit);
+                        }
+                    }
+                    ForNext(binder, body, exit) => {
+                        let Some((data, index)) = f.for_iterations.last_mut() else {
+                            return Err(invalid("ForNext without active iteration"));
+                        };
+                        if let Some(&x) = data.get(*index) {
+                            let end = local_end(binder, limits)?;
+                            if f.locals.len() < end {
+                                f.locals.resize(end, Value::Unit);
+                            }
+                            f.locals[binder] = Value::Int(x);
+                            *index = index
+                                .checked_add(1)
+                                .ok_or_else(|| invalid("iteration index overflow"))?;
+                            f.jump(body);
+                        } else {
+                            f.for_iterations.pop();
+                            f.jump(exit);
+                        }
+                    }
+                    ClearIter => {
+                        f.for_iterations
+                            .pop()
+                            .ok_or_else(|| invalid("break without active iteration"))?;
+                    }
+                    Unreachable => {
+                        return Err(invalid("reached unreachable instruction"));
                     }
                     Return | UnitReturn => {
                         let v = if i.op == Return {

@@ -1,11 +1,28 @@
 # C01 Build Verification
 
-**Baseline HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Pre-remediation baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
 **Branch:** `security-remediation-20261209`
 **Date:** 2026-12-10
 **Environment:** Linux x86-64, CachyOS, glibc 2.44, pinned Rust `1.100.0` (`rustc 1.100.0`, `cargo 1.100.0`); commands used isolated HOME/Cargo config to avoid user-global nightly-only flags
 
-## 1. Result summary
+## Current remediation status
+
+This report is being refreshed for the current remediation work. The previous SDK/MLIR results below are historical local qualification evidence, not evidence from the current shell environment.
+
+| Current check or prerequisite | Status | Evidence / limit |
+|---|---|---|
+| Default workspace metadata/build/test | PASS | Clean Cargo environment on local Linux x86-64 |
+| Formatting and strict Clippy | PASS | Current remediation validation |
+| OpenVINO SDK-backed build/test | BLOCKED | `OPENVINO_ROOT`, `openvino.h`, and `libopenvino_c.so.2540` are unavailable |
+| OpenVINO Python conformance | NOT_EXECUTED | Optional `numpy`, `onnx`, and `openvino` modules are unavailable in the current Python environment |
+| MLIR execution qualification | NOT_EXECUTED | No verified `mlir-opt` 19.1.7 is available; `--features mlir` only compiles the Rust path |
+| C bridge editor-stub compile | PASS | `clang -std=c11 -Wall -Wextra -Werror ... bridge.c` without SDK headers |
+| Dependency advisory scan | NOT_EXECUTED | `cargo-audit` is not installed in the current PATH |
+| Hosted CI, physical GPU/NPU, signing/provenance | NOT_EXECUTED | Requires external runners, hardware, or authorized keys |
+
+The current release recommendation remains `RELEASE GATE: HOLD`.
+
+## Historical/local qualification snapshot (not current environment)
 
 | Verification | Result | Boundary |
 |---|---|---|
@@ -201,10 +218,10 @@ LD_LIBRARY_PATH=/tmp/mn-python313/usr/lib:/tmp/mn-openvino-2025.4.0/root/openvin
 
 Detailed results are in `C01_BASELINE_BENCHMARKS.md`. The `/tmp` JSON is an execution artifact and is not committed.
 
-## 8. Not executed by design
+## 8. Historical non-execution boundaries
 
 Hosted GitHub Actions, Windows/macOS runtime execution, physical GPU/NPU execution, signature generation, and release publication were not used to manufacture local PASS evidence. Local `cargo check --workspace --locked` passed for `aarch64-unknown-linux-gnu`, `wasm32-wasip1`, `x86_64-pc-windows-gnu`, `x86_64-apple-darwin`, and `aarch64-apple-darwin`; these are cross-target compile checks, not runtime or hosted qualification. Signing and hosted release gates remain separate.
 
 ## 9. Baseline conclusion
 
-The default source and test baseline is healthy on the observed local target. Optional native backends are reproducible only when their external dependencies are explicitly installed and selected. The C01 baseline is suitable for planning C02, but it is not a v1.0 release qualification.
+The default source and test baseline is healthy on the observed local target. Optional native backends are reproducible only when their external dependencies are explicitly installed and selected. The historical C01 baseline is suitable for planning C02, but it is not a v1.0 release qualification. Current remediation code has not converted the historical optional-backend evidence into a current SDK-backed PASS.

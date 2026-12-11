@@ -1,4 +1,5 @@
-# C01 Repository Audit
+# C01 Repository Auditrajim4.
+
 
 **Phase:** C01 — Repository Recovery and Baseline
 **Decision scope:** Source audit, implementation inventory, baseline verification, and recovery planning only
@@ -6,8 +7,12 @@
 **Repository:** `Orgio111/mongolia-lang`
 **Remote:** `git@github.com:Orgio111/mongolia-lang.git`
 **Branch:** `security-remediation-20261209`
-**HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767`
-**HEAD subject:** `Qualify local OpenVINO and MLIR toolchains`
+**Historical baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Historical HEAD subject:** `Harden local qualification and OpenVINO concurrency`
+
+## Current remediation note
+
+Current default workspace validation is clean on local Linux x86-64. The OpenVINO SDK, verified `mlir-opt` toolchain, and `cargo-audit` are unavailable in this environment; earlier optional-toolchain and advisory results are historical evidence only. Current source changes add OpenVINO cancellation/session/cache controls and remove production `expect` paths from the MLIR driver.
 
 ## 1. Executive result
 
@@ -120,7 +125,7 @@ Not implemented as a complete stable language contract include general mutable s
 
 ## 7. External toolchain inventory
 
-### OpenVINO
+### OpenVINO (historical qualification)
 
 The local qualified SDK was:
 
@@ -137,7 +142,7 @@ $OPENVINO_ROOT/libs/libopenvino_c.so.2540
 
 The SDK is not part of the repository. With `OPENVINO_ROOT` and the required `LD_LIBRARY_PATH`, the SDK feature tests and the recorded conformance suite pass. Without it, enabling all workspace features stops in `crates/mn-backend-openvino/build.rs` with the expected environment diagnostic.
 
-### MLIR/LLVM
+### MLIR/LLVM (historical qualification)
 
 The local qualified tools were:
 

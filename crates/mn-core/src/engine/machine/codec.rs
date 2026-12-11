@@ -93,12 +93,39 @@ impl<'a> Reader<'a> {
 }
 macro_rules! opcodes{
     ($($tag:literal => $op:ident $(($($arg:ident),+))?),+ $(,)?)=>{
-        fn put_op(out:&mut Vec<u8>,op:Op)->Result<(),Error>{match op{$(Op::$op $(($($arg),+))?=>{out.push($tag);$($(word(out,$arg)?;)+)?}),+}Ok(())}
-        fn get_op(r:&mut Reader<'_>)->Result<Op,Error>{Ok(match r.byte()?{$($tag=>Op::$op $(($({let $arg=r.word()?;$arg}),+))?),+, _=>return Err(invalid("unknown opcode"))})}
+        fn put_basic_op(out:&mut Vec<u8>,op:Op)->Result<(),Error>{match op{$(Op::$op $(($($arg),+))?=>{out.push($tag);$($(word(out,$arg)?;)+)?}),+, Op::Data(..)=>return Err(invalid("data opcode must use versioned encoder"))}Ok(())}
+        fn get_basic_op(r:&mut Reader<'_>, tag:u8)->Result<Op,Error>{Ok(match tag{$($tag=>Op::$op $(($({let $arg=r.word()?;$arg}),+))?),+, _=>return Err(invalid("unknown opcode"))})}
     }
 }
 opcodes! {
-0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),27=>Data(operation,layout),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),
+0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,
+}
+fn put_op(out: &mut Vec<u8>, op: Op, version: u8) -> Result<(), Error> {
+    if let Op::Data(operation, layout, arity) = op {
+        out.push(27);
+        word(out, operation)?;
+        word(out, layout)?;
+        if version >= 5 {
+            word(out, arity)?;
+        } else if arity != 1
+            || operation >= 5
+            || crate::frontend::DataType::decode(layout).is_some_and(|d| d.fields > 1)
+        {
+            return Err(invalid("multi-field nominal operation requires MNBC 5"));
+        }
+        return Ok(());
+    }
+    put_basic_op(out, op)
+}
+fn get_op(r: &mut Reader<'_>, version: u8) -> Result<Op, Error> {
+    let tag = r.byte()?;
+    if tag == 27 {
+        let operation = r.word()?;
+        let layout = r.word()?;
+        let arity = if version >= 5 { r.word()? } else { 1 };
+        return Ok(Op::Data(operation, layout, arity));
+    }
+    get_basic_op(r, tag)
 }
 pub(super) fn format_version(m: &Module<Inst>) -> u8 {
     let mut version = 1;
@@ -117,6 +144,13 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
         }) {
             version = 2;
         }
+        if f.params
+            .iter()
+            .chain([&f.result])
+            .any(|t| matches!(t, Type::Data(layout) if layout.fields > 1))
+        {
+            version = version.max(5);
+        }
         for inst in f.blocks.iter().flatten() {
             match inst.op {
                 Op::Builtin(id, _)
@@ -125,10 +159,27 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                         Some(crate::frontend::Builtin::AdFill | crate::frontend::Builtin::AdCell)
                     ) =>
                 {
-                    return 3
+                    version = version.max(3);
                 }
-                Op::Builtin(..) | Op::Data(..) | Op::Case(..) | Op::TryBind | Op::Each(_) => {
-                    version = 2
+                Op::ForEnter(..)
+                | Op::ForNext(..)
+                | Op::ClearIter
+                | Op::BindAt(..)
+                | Op::TryBindAt(..)
+                | Op::Unreachable => {
+                    version = version.max(4);
+                }
+                Op::Data(id, layout, arity) => {
+                    version = version.max(2);
+                    if arity > 1
+                        || id >= 5
+                        || crate::frontend::DataType::decode(layout).is_some_and(|d| d.fields > 1)
+                    {
+                        version = version.max(5);
+                    }
+                }
+                Op::Builtin(..) | Op::Case(..) | Op::TryBind | Op::Each(_) => {
+                    version = version.max(2);
                 }
                 _ => {}
             }
@@ -140,10 +191,15 @@ impl Executable {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let m = &self.0;
         let mut out = MAGIC.to_vec();
-        out[4] = format_version(m);
+        let version = format_version(m);
+        out[4] = version;
         word(&mut out, m.entry)?;
         word(&mut out, m.constants.len())?;
-        let mut items = m.constants.len() + m.functions.len();
+        let mut items = m
+            .constants
+            .len()
+            .checked_add(m.functions.len())
+            .ok_or_else(|| invalid("bytecode item count overflow"))?;
         for k in &m.constants {
             match k {
                 Literal::Int(x) => {
@@ -164,7 +220,10 @@ impl Executable {
         }
         word(&mut out, m.functions.len())?;
         for f in &m.functions {
-            items += f.params.len() + f.blocks.len();
+            items = items
+                .checked_add(f.params.len())
+                .and_then(|items| items.checked_add(f.blocks.len()))
+                .ok_or_else(|| invalid("bytecode item count overflow"))?;
             word(&mut out, f.params.len())?;
             for ty in &f.params {
                 put_type(&mut out, ty)?;
@@ -172,12 +231,14 @@ impl Executable {
             put_type(&mut out, &f.result)?;
             word(&mut out, f.blocks.len())?;
             for b in &f.blocks {
-                items += b.len();
+                items = items
+                    .checked_add(b.len())
+                    .ok_or_else(|| invalid("bytecode item count overflow"))?;
                 word(&mut out, b.len())?;
                 for i in b {
                     word(&mut out, i.span.start)?;
                     word(&mut out, i.span.end)?;
-                    put_op(&mut out, i.op)?;
+                    put_op(&mut out, i.op, version)?;
                 }
             }
         }
@@ -199,6 +260,8 @@ impl Executable {
             b"MNBC\x01\x00" => 1,
             b"MNBC\x02\x00" => 2,
             b"MNBC\x03\x00" => 3,
+            b"MNBC\x04\x00" => 4,
+            b"MNBC\x05\x00" => 5,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -247,7 +310,7 @@ impl Executable {
                         end: r.word()?,
                     };
                     b.push(Inst {
-                        op: get_op(&mut r)?,
+                        op: get_op(&mut r, version)?,
                         span,
                     });
                 }
@@ -270,6 +333,12 @@ impl Executable {
         let required = format_version(&module);
         if version == 3 && required < 3 {
             return Err(invalid("MNBC 3 requires a derivative primitive"));
+        }
+        if version == 4 && required < 4 {
+            return Err(invalid("MNBC 4 requires a control flow primitive"));
+        }
+        if version == 5 && required < 5 {
+            return Err(invalid("MNBC 5 requires a multi-field nominal primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

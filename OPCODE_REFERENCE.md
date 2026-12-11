@@ -10,17 +10,17 @@
 |10–14|Add, Sub, Mul, Div, Matmul|Consume two operands. Verify type, shape and scalar numeric rules.|
 |15|Tensor rows cols|Pop rectangle cells, build row-major f64 tensor.|
 |16|Call function depth|Move typed arguments to new frame. Return one result.|
-|17, 18|Eq, Lt|Compare two same-type numbers, produce bool.|
+|17, 18|Eq, Lt|Compare supported same-type scalar values, produce bool. `Eq` accepts i64, f64, bool, and string; `Lt` remains limited to supported ordered values.|
 |19, 20|Not, And|Consume one or two Boolean values.|
 |21|Jump target|Empty stack edge, same-function block ID.|
 |22|Branch yes no|Consume sole bool and select target block.|
 |23, 24|Return, UnitReturn|Return a value or unit, terminating at entry return.|
 |25|EnterConst depth index|Fused expression-entry check and literal push at the same span.|
 
-Comparison and control-flow instructions are available to bytecode producers. The Phase 11 source grammar is unchanged.
+Comparison and control-flow instructions are available to bytecode producers. The legacy instructions remain compatible; C02 adds the bounded source control-flow subset documented below.
 
 ## MNBC 2
-26 Builtin(id, arity) consumes arity operands checked against the standard operation table. 27 Data(operation, layout) consumes one checked scalar or nominal value. 28 Case(left, right, depth) calls the handler selected by the enum discriminant. 29 TryBind propagates absence/error to the caller or appends an i64 local. 30 Each(callback) visits a verified unary unit-returning function. All five require format 2. Array and collection limits apply during verification and execution.
+26 Builtin(id, arity) consumes arity operands checked against the standard operation table. 27 legacy `Data(operation, layout)` consumes one checked scalar or nominal value. 28 Case(left, right, depth) calls the handler selected by the enum discriminant. 29 TryBind propagates absence/error to the caller or appends an i64 local. 30 Each(callback) visits a verified unary unit-returning function. All five require format 2. Array and collection limits apply during verification and execution.
 
 ## MNBC 3 derivative primitives
 
@@ -30,3 +30,23 @@ Comparison and control-flow instructions are available to bytecode producers. Th
 | 26 | 31, AdCell | Tensor[M,N], i64 | f64 | Reads a row-major cell at a zero-based index. Negative or out-of-range indices trap with E_AD_INDEX. |
 
 Both operations encode arity 2. Their numeric IDs are available to verified bytecode and compiler-generated functions. They have no source-level standard-library names.
+
+## MNBC 4 bounded C02 control flow
+
+| Opcode | Name and immediates | Effect |
+|---|---|---|
+|31|ForEnter binder, body, exit|Consume an integer sequence, bind its first item in the absolute local slot, and branch to body or exit. Opens one nested iteration state.|
+|32|ForNext binder, body, exit|Advance the nearest active iteration, bind the next item, and branch to body or exit. Consumes no stack value.|
+|33|ClearIter|Clear the nearest active iteration for `break`.|
+|34, 35|BindAt slot, TryBindAt slot|Store a checked value in an absolute local slot. `TryBindAt` propagates an empty/error value before storing.|
+|36|Unreachable|Terminal instruction for a verifier-sealed non-unit fallthrough block; reaching it traps.|
+
+Version 4 requires branch targets and local slots to pass bytecode verification. Nested loops use a stack of iteration states. `continue` reaches `ForNext`; `break` clears the nearest state before jumping to the loop exit.
+
+## MNBC 5 bounded C03 nominal records
+
+| ID | Name and immediates | Effect |
+|---|---|---|
+|27|`Data(operation, layout, arity)`|The v5 form adds an explicit arity word. `Record` consumes one scalar per record field and constructs an immutable nominal value; `Field(index)` consumes one nominal value and extracts the checked scalar field. Legacy `First`, `Second`, `Payload`, and `Tag` operations retain their C02 meanings.|
+
+The v5 encoder selects format 5 for multi-field nominal types in function signatures, multi-field layouts, `Field(index)` operations, or non-unit data arity. The verifier checks operation identity, decoded layout, field index, arity, and stack types before execution. MNBC 1–4 remain decodable for legacy single-field records and binary enums; a v5-required operation or type under a lower header is rejected.
