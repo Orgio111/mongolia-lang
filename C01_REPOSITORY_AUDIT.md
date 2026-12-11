@@ -3,16 +3,16 @@
 
 **Phase:** C01 — Repository Recovery and Baseline
 **Decision scope:** Source audit, implementation inventory, baseline verification, and recovery planning only
-**Audit date:** 2026-12-10
+**Audit date:** 2026-12-11
 **Repository:** `Orgio111/mongolia-lang`
 **Remote:** `git@github.com:Orgio111/mongolia-lang.git`
 **Branch:** `security-remediation-20261209`
-**Historical baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
-**Historical HEAD subject:** `Harden local qualification and OpenVINO concurrency`
+**Verification baseline HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Verification HEAD subject:** `Complete bounded compiler phases C02-C04`
 
 ## Current remediation note
 
-Current default workspace validation is clean on local Linux x86-64. The OpenVINO SDK, verified `mlir-opt` toolchain, and `cargo-audit` are unavailable in this environment; earlier optional-toolchain and advisory results are historical evidence only. Current source changes add OpenVINO cancellation/session/cache controls and remove production `expect` paths from the MLIR driver.
+Current default workspace validation is clean on local Linux x86-64. OpenVINO 2025.4 and LLVM/MLIR 19.1.7 were supplied as external, hash-verified qualification inputs; SDK boundary tests, bounded MLIR/native suites, and cargo-audit scans pass. These results do not qualify physical GPU/NPU execution, hosted CI, signing, or distributed service behavior.
 
 ## 1. Executive result
 
@@ -20,7 +20,7 @@ C01 establishes a reproducible local baseline for the current repository. The de
 
 The repository is **not** a complete general-purpose compiler. The authoritative implementation is a bounded, statically checked scalar and rank-2 tensor language with immutable bindings, functions, a reference interpreter, a bounded MNVM/MNBC path, selected optional MLIR/native paths, and an optional OpenVINO integration. The broad compiler-completion prompt describes future scope and must not be read as evidence that those features are already implemented.
 
-C01 did not implement C02 language semantics. No source rewrite, merge, tag, or push was performed as part of this phase. The release gate remains **HOLD** because signing/provenance, hosted CI, cross-platform qualification, and other documented residual gates are not complete.
+C02–C04 bounded language semantics and VM changes are present and committed at the verification baseline. No force push, tag, release, or destructive merge was performed. The release gate remains **HOLD** because signing/provenance, hosted CI, physical hardware, cross-platform runtime qualification, and broader compiler scope are not complete.
 
 ## 2. Repository snapshot
 
@@ -34,7 +34,7 @@ C01 did not implement C02 language semantics. No source rewrite, merge, tag, or 
 | Host | Linux x86-64, CachyOS, glibc 2.44 |
 | Installed/check targets | Host plus `aarch64-unknown-linux-gnu`, `wasm32-wasip1`, `x86_64-pc-windows-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` |
 | Git tags | None observed during reconnaissance |
-| Initial worktree | Clean |
+| Initial worktree | Clean before current remediation edits |
 | Current source status | No merge conflict markers in tracked source files |
 
 The stale rustup override was cleared and the current repository commands use the declared `1.100.0` toolchain. The user's global Cargo config still injects nightly-only flags, so stable validation uses isolated HOME/Cargo configuration. This local environment issue is documented; it is not silently treated as a CI/release guarantee.
@@ -107,7 +107,7 @@ The `crates/mn-core/src/engine/machine/` tree contains MIR lowering, typed instr
 - MLIR/native driver: `crates/mn-cli/src/mlir.rs`, `crates/mn-cli/src/native/`, and `crates/mn-core/src/engine/machine/mlir/`
 - OpenVINO: `crates/mn-backend-openvino/`
 
-The MLIR/native path is qualified only for its bounded Linux x86-64 CPU subset. OpenVINO is optional and requires an external SDK installation; local conformance plus the in-process request cap does not qualify every GPU, NPU, cancellation, persistent-session, cache-concurrency, or distributed-service claim.
+The MLIR/native path is qualified only for its bounded Linux x86-64 CPU subset; current Phase 16–18 and runner differential suites pass with external LLVM/MLIR 19.1.7. OpenVINO is optional and requires an external SDK installation; current four SDK-backed tests and device discovery do not qualify physical GPU/NPU inference, live cancellation, persistent-session load, cache concurrency under failure, or distributed-service claims.
 
 ## 6. Language contract boundary
 
@@ -125,35 +125,35 @@ Not implemented as a complete stable language contract include general mutable s
 
 ## 7. External toolchain inventory
 
-### OpenVINO (historical qualification)
+### OpenVINO (current bounded qualification)
 
-The local qualified SDK was:
+The current qualified SDK root is:
 
 ```text
-OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/root/openvino
+OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/runtime
 ```
 
 Required files:
 
 ```text
 $OPENVINO_ROOT/include/openvino/c/openvino.h
-$OPENVINO_ROOT/libs/libopenvino_c.so.2540
+$OPENVINO_ROOT/lib/intel64/libopenvino_c.so.2540
+$OPENVINO_ROOT/lib/intel64/libopenvino.so.2540
 ```
 
-The SDK is not part of the repository. With `OPENVINO_ROOT` and the required `LD_LIBRARY_PATH`, the SDK feature tests and the recorded conformance suite pass. Without it, enabling all workspace features stops in `crates/mn-backend-openvino/build.rs` with the expected environment diagnostic.
+The SDK is not part of the repository. With `OPENVINO_ROOT` and the required loader path, four backend tests pass and local device discovery reports CPU/GPU. Physical GPU/NPU inference and service-level behavior remain unqualified.
 
-### MLIR/LLVM (historical qualification)
+### MLIR/LLVM (current bounded qualification)
 
-The local qualified tools were:
+The current qualified tools are:
 
 ```text
-MN_MLIR_TOOLS=/tmp/mn-llvm-19.1.7/bin
-MN_MLIR_OPT=/tmp/mn-llvm-19.1.7/bin/mlir-opt
+MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin
 ```
 
-The tools report Debian LLVM/MLIR `19.1.7`. They are external to the repository. The default workspace does not require them. The optional MLIR/native commands require the tool directory and its runtime libraries.
+All required tools report LLVM/MLIR `19.1.7`. They are external to the repository. The default workspace does not require them. Current Phase 16, Phase 17, Phase 18, and runner differential suites pass for the bounded Linux x86-64 CPU scope.
 
-Therefore, “OpenVINO SDK missing” and “mlir-opt missing” are environment-dependent optional-path blockers, not evidence that the default compiler source is broken. They should remain explicit prerequisites in setup and CI documentation.
+Therefore, “OpenVINO SDK missing” and “mlir-opt missing” are environment-dependent optional-path prerequisites, not evidence that the default compiler source is broken. They remain explicit setup and CI requirements.
 
 ## 8. Historical and documentation reconciliation
 
@@ -177,12 +177,12 @@ C01 preserves dated reports for provenance. Current pinned build/audit evidence 
 - `Cargo.toml` parsed and workspace metadata succeeded under `--locked`.
 - `Cargo.lock` is usable for locked builds; no blind lockfile regeneration was performed.
 - `git grep` found no tracked merge conflict markers in source/configuration files. The broad filesystem matches were intentional fuzz-corpus/license text.
-- The current worktree was clean before C01 documentation generation.
+- The worktree was clean before the current remediation edits; source/checker and report updates are now pending commit.
 - No missing source module was fabricated and no empty backend crate was created.
 
 ## 10. C01 boundary and next phase
 
-C01 is a baseline and inventory phase. It does not authorize implementation of loops, closures, ownership, general data types, or any other C02+ feature. `C02_EXECUTION_PLAN.md` defines the proposed next scope and explicitly waits for authorization.
+C01 is the baseline and inventory phase. C02–C04 were subsequently implemented as bounded authorized development phases and accepted by their phase reports. Ownership, general data types, package registry, GPU, JIT, and broad native expansion remain outside accepted scope.
 
 The current release recommendation remains:
 

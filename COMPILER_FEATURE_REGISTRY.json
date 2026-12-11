@@ -3,7 +3,7 @@
   "phase": "C04",
   "generated_at": "2026-12-11",
   "repository": "Orgio111/mongolia-lang",
-  "head": "3c8a983b567bda4c64bf8bc84446d613f638cf09",
+  "head": "8fb30456542294745f40af203c5a13b196bf0a25",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -34,7 +34,7 @@
       "performance_implications": ["Build and runtime measurements are host/toolchain-specific."],
       "required_completion_work": ["Align or explicitly qualify the declared and effective toolchain in CI and release evidence."],
       "acceptance_criteria": ["Locked metadata, debug/release builds, tests, formatting, and strict Clippy pass under the declared qualification environment."],
-      "evidence": ["Uncommitted working tree based on HEAD 3c8a983b567bda4c64bf8bc84446d613f638cf09", "C01_BUILD_VERIFICATION.md"]
+      "evidence": ["C02-C04 implementation committed at HEAD 8fb30456542294745f40af203c5a13b196bf0a25", "C01_BUILD_VERIFICATION.md"]
     },
     {
       "id": "repo.toolchain_reproducibility",
@@ -249,13 +249,13 @@
       "source_files": ["crates/mn-core/src/engine/machine/mlir/mod.rs", "crates/mn-core/src/engine/machine/mlir/ops.rs", "crates/mn-cli/src/mlir.rs"],
       "tests": ["scripts/phase16_mlir.py", "mlir_cfg_runner_differential", "cargo build --release -p mn-cli --features mlir"],
       "backends": ["LLVM/MLIR 19.1.7", "Linux x86-64 CPU"],
-      "known_limitations": ["External tools are required; current environment has no verified mlir-opt 19.1.7; supported modules and operations are bounded; C03 multi-field nominal operations are explicitly unsupported; no GPU or cross-platform qualification."],
+      "known_limitations": ["External tools are required; current qualification uses LLVM/MLIR 19.1.7; supported modules and operations are bounded; C03 multi-field nominal operations are explicitly unsupported; no GPU or cross-platform runtime qualification."],
       "dependencies": ["MN_MLIR_TOOLS", "mlir-opt 19.1.7", "LLVM runtime libraries"],
       "security_risks": ["External executables are a trust boundary and must be version-checked and sourced safely."],
       "performance_implications": ["Lowering and external process startup add build/runtime overhead; measurements are local."],
       "required_completion_work": ["Expand lowering only after common semantics and verifier contracts are stable."],
       "acceptance_criteria": ["Qualified tools report 19.1.7 and bounded MLIR results match MNVM/reference outputs."],
-      "evidence": ["Historical local qualification: 23 deterministic Phase 16 modules passed", "Historical local qualification: 1 MLIR CFG runner differential passed", "Current remediation: Rust MLIR feature compile passed; external execution NOT_EXECUTED"]
+      "evidence": ["Current qualification: Phase 16 verified 23 deterministic modules", "Current qualification: Phase 17 verified 27 cases x 4 profiles", "Current qualification: Phase 18 verified 3,322 cases per lane", "Current qualification: MLIR CFG runner differential 1 passed", "Current toolchain: LLVM/MLIR 19.1.7 under MN_MLIR_TOOLS"]
     },
     {
       "id": "backend.native_cpu_bounded",
@@ -283,13 +283,13 @@
       "source_files": ["crates/mn-backend-openvino/build.rs", "crates/mn-backend-openvino/src/lib.rs", "crates/mn-backend-openvino/src/runtime.rs", "crates/mn-backend-openvino/bridge.c"],
       "tests": ["cargo test --workspace --all-features --locked with OPENVINO_ROOT", "tools/openvino/conformance.py", "cargo clippy --workspace --all-targets --all-features --locked"],
       "backends": ["OpenVINO 2025.4.0", "local CPU", "device enumeration"],
-      "known_limitations": ["SDK is external and unavailable in the current environment; current source implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter, but SDK-backed execution is not currently qualified. Physical GPU/NPU numerical execution and distributed service semantics remain unqualified."],
+      "known_limitations": ["SDK is external; current source implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter. Physical GPU/NPU numerical execution, live service cancellation/load, cache failure/concurrency, and distributed service semantics remain unqualified."],
       "dependencies": ["OPENVINO_ROOT", "openvino.h", "libopenvino_c.so.2540", "LD_LIBRARY_PATH"],
       "security_risks": ["Native FFI contracts, model inputs, output capacity, and external SDK provenance require continued validation."],
       "performance_implications": ["Inference depends on external runtime/device configuration and was not benchmark-qualified across hardware."],
       "required_completion_work": ["Keep SDK preflight explicit and qualify additional hardware/service behaviors only with actual environments."],
       "acceptance_criteria": ["SDK-qualified tests and documented local conformance pass; missing SDK fails closed with a clear diagnostic."],
-      "evidence": ["Historical local qualification: Static Add, dynamic batch, quantize/dequantize, ONNX/IR, invalid input, cache, and device enumeration conformance passed", "Current source tests: request limiter, cancellation token, session-key identity, and model-fingerprint regression tests", "Current SDK-backed conformance BLOCKED by missing OPENVINO_ROOT and optional Python dependencies"]
+      "evidence": ["Current SDK preflight: OpenVINO 2025.4 runtime header/core/C libraries found", "Current source tests: request limiter, cancellation token, session-key identity, and model-fingerprint regression tests", "Current SDK-backed backend tests: 4 passed", "Local device discovery: CPU and GPU; this is not physical GPU inference qualification"]
     },
     {
       "id": "tooling.lsp_bounded",
@@ -334,13 +334,13 @@
       "source_files": [".github/workflows/ci.yml", ".github/workflows/distribution.yml", ".github/workflows/rust.yml", "scripts/security", "scripts/release"],
       "tests": ["python3 scripts/security/check_workflows.py", "python3 scripts/release/check_sbom.py", "recorded Miri/ASan/fuzz campaigns"],
       "backends": ["local Linux security tooling"],
-      "known_limitations": ["Hosted CI, signing/provenance, target runtime qualification, and process isolation remain open."],
+      "known_limitations": ["Hosted CI, signing/provenance, target runtime qualification, physical GPU/NPU execution, and process isolation remain open."],
       "dependencies": ["reviewed security tools", "authorized CI/signing environment"],
       "security_risks": ["Unverified advisory/signing/hosted evidence prevents a complete release claim."],
       "performance_implications": ["Security scans and fuzzing add CI time; bounded campaigns preserve local execution limits."],
       "required_completion_work": ["Run hosted workflows and target runtime checks, then complete authenticated artifact verification."],
       "acceptance_criteria": ["Every release gate has dated, reproducible evidence with unavailable tools marked NOT_EXECUTED/BLOCKED."],
-      "evidence": ["Workflow checker PASS", "SBOM checker PASS", "Historical cargo-audit 0.22.1 root/fuzz scans reported zero findings", "Current remediation cargo-audit scan NOT_EXECUTED because the tool is unavailable", "Historical Miri/ASan/bounded fuzz evidence retained"]
+      "evidence": ["Workflow checker PASS", "SBOM checker PASS", "Current cargo-audit 0.22.1 root/fuzz scans report zero findings", "Historical Miri/ASan/bounded fuzz evidence retained", "Hosted CI and signing/provenance remain open"]
     },
     {
       "id": "memory.ownership_borrowing",

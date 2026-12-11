@@ -2,7 +2,7 @@
 
 **Status:** Executed as a bounded development phase
 **Branch:** `security-remediation-20261209`
-**Baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
 **Release gate:** `HOLD`
 
 ## Scope
@@ -62,4 +62,4 @@ Deferred:
 - Reference runtime and optimized/unoptimized MNVM/MNBC results agree.
 - Duplicate, over-limit, wrong-arity, wrong-type, and invalid-body cases return controlled diagnostics.
 - Workspace build, test, format, and strict Clippy evidence remains green.
-- Release remains `HOLD` because unrelated hosted, signing, advisory, hardware, and external-toolchain gates are open.
+- Release remains `HOLD` because hosted CI, signing/provenance, hardware, and cross-platform runtime gates are open. Current local cargo-audit and external MLIR/OpenVINO bounded checks pass within their stated scopes.

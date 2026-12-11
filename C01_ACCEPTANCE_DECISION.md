@@ -1,16 +1,16 @@
 # C01 Acceptance Decision
 
 **Phase:** C01 — Repository Recovery and Baseline
-**Pre-remediation baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Verification baseline HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
 **Branch:** `security-remediation-20261209`
-**Date:** 2026-12-10
+**Date:** 2026-12-11
 
 ## Decision
 
 ```text
-C01: ACCEPTED FOR BASELINE AND C02 PLANNING
+C01: ACCEPTED FOR BASELINE
+C02–C04: ACCEPTED FOR BOUNDED DEVELOPMENT SUBSETS
 RELEASE QUALIFICATION: BLOCKED / HOLD
-C02 IMPLEMENTATION: NOT AUTHORIZED BY THIS DECISION
 ```
 
 C01 met its repository-recovery, source-audit, implementation-inventory, and local-baseline objectives. It did not and was not intended to complete the compiler roadmap or release qualification.
@@ -29,7 +29,8 @@ C01 met its repository-recovery, source-audit, implementation-inventory, and loc
 | Feature inventory uses required status enum | PASS | `COMPILER_FEATURE_REGISTRY.json` |
 | Benchmark baseline executed with reproducible environment | PASS | `C01_BASELINE_BENCHMARKS.md` |
 | No fabricated unavailable verification | PASS | Audit, security, and build reports mark blocked/not executed items |
-| C02 source implementation started | NOT DONE BY DESIGN | No C02 code changes made |
+| C02–C04 bounded source implementation and regression evidence | PASS | C02/C03/C04 acceptance reports and current HEAD |
+| Current advisory scan | PASS | `cargo-audit 0.22.1`, root/fuzz lockfiles, zero findings |
 
 ## Evidence limits
 
@@ -39,9 +40,10 @@ The following prevent a release acceptance decision:
 - The user's global Cargo config injects nightly-only flags; stable validation required isolated HOME/Cargo configuration.
 - Artifact signing/provenance key and authorized signature are absent.
 - Physical GPU/NPU and broader OpenVINO service semantics are not qualified.
-- Current native/MLIR paths cover bounded Linux x86-64 subsets only.
+- Current native/MLIR paths cover bounded Linux x86-64 subsets only; current MLIR toolchain-backed Phase 16–18 execution passed within that boundary.
+- OpenVINO SDK-backed unit/FFI boundary tests passed, but live physical GPU/NPU inference, cancellation under live requests, distributed service behavior, and production cache concurrency remain unqualified.
 
-These are recorded as limitations, not silently converted to PASS. In the current remediation environment `cargo-audit` is not installed, so the advisory scan is `NOT_EXECUTED`; any earlier `cargo-audit 0.22.1` result is historical local evidence only. This does not close hosted or release qualification.
+These are recorded as limitations, not silently converted to PASS. The current cargo-audit root and fuzz scans pass with zero findings; this does not close hosted, hardware, signing, or release qualification.
 
 ## Current implementation conclusion
 
@@ -49,4 +51,4 @@ Mongolia is a functioning, tested bounded compiler/runtime foundation. The curre
 
 ## Next authorization gate
 
-Before C02 code changes, approve a bounded plan covering control-flow semantics, loop representation, recursion/return behavior, bilingual syntax mapping, reference-runtime execution, MNVM differential behavior, diagnostics, and regression tests. Ownership, package registry, GPU, JIT, and broad native expansion remain outside C02 unless separately authorized.
+C02–C04 bounded implementation is complete and committed at the recorded baseline. Future phases still require separate bounded authorization. Ownership, package registry, GPU, JIT, and broad native expansion remain outside the accepted scope.

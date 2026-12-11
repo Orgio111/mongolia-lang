@@ -2,7 +2,7 @@
 
 **Decision:** ACCEPTED FOR BOUNDED DEVELOPMENT SUBSET
 **Branch:** `security-remediation-20261209`
-**Working state:** Uncommitted; no push or release performed
+**Working state:** C03 implementation committed; current remediation documentation/checker edits pending commit
 **Release gate:** `HOLD`
 
 ## Accepted scope
@@ -54,8 +54,8 @@ MNBC v1-v4 remain decodable for legacy images. Multi-field records and field ope
 - MLIR/native lowering does not support multi-field records.
 - Ownership and borrowing are not implemented.
 - Hosted CI and Windows/macOS/AArch64/WASM runtime qualification remain open.
-- Physical GPU/NPU/OpenVINO qualification remains open.
-- `cargo-audit`, signing, and provenance remain unavailable/not executed.
+- Physical GPU/NPU/OpenVINO hardware/service qualification remains open.
+- Current cargo-audit root/fuzz scans pass with zero findings; hosted repetition, signing, and provenance remain open.
 - Release remains blocked.
 
 ## Decision

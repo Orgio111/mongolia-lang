@@ -11,15 +11,16 @@ from pathlib import Path
 def resolve_command(name, directory=None):
     if directory:
         candidate = Path(directory) / name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
+        if candidate.is_file() and candidate.stat().st_size > 0 and os.access(candidate, os.X_OK):
             return str(candidate)
+        return None
     return shutil.which(name)
 
 
 def command_version(name, directory=None, arguments=("--version",)):
     path = resolve_command(name, directory)
     if not path:
-        return {"status": "MISSING", "path": None, "version": None}
+        return {"status": "MISSING", "path": None, "version": None, "error": None}
     try:
         result = subprocess.run(
             [path, *arguments],
@@ -29,7 +30,7 @@ def command_version(name, directory=None, arguments=("--version",)):
             check=False,
         )
         output = (result.stdout or "") + (result.stderr or "")
-        version = output.strip().splitlines()[0] if output.strip() else None
+        version = output.strip() if output.strip() else None
         status = "AVAILABLE" if result.returncode == 0 else "BROKEN"
     except (OSError, subprocess.SubprocessError) as error:
         version = None
@@ -46,17 +47,37 @@ def command_version(name, directory=None, arguments=("--version",)):
 def main():
     openvino_root = os.environ.get("OPENVINO_ROOT")
     sdk = Path(openvino_root) if openvino_root else None
-    sdk_files = {
-        "header": sdk / "include/openvino/c/openvino.h" if sdk is not None else None,
-        "library": sdk / "libs/libopenvino_c.so.2540" if sdk is not None else None,
-    }
-    openvino_available = bool(
-        sdk is not None
-        and all(path is not None and path.is_file() for path in sdk_files.values())
-    )
+    sdk_files = {}
+    sdk_layout = None
+    if sdk is not None:
+        layouts = (
+            ("include-libs", sdk / "include", sdk / "libs"),
+            ("include-lib-intel64", sdk / "include", sdk / "lib/intel64"),
+            ("runtime", sdk / "runtime/include", sdk / "runtime/lib/intel64"),
+        )
+        for name, include, library_dir in layouts:
+            header = include / "openvino/c/openvino.h"
+            c_library = library_dir / "libopenvino_c.so.2540"
+            core_library = library_dir / "libopenvino.so.2540"
+            if header.is_file() and c_library.is_file() and core_library.is_file():
+                sdk_layout = name
+                sdk_files = {
+                    "header": header,
+                    "c_library": c_library,
+                    "core_library": core_library,
+                }
+                break
+    openvino_available = sdk_layout is not None
 
     mlir_directory = os.environ.get("MN_MLIR_TOOLS")
-    mlir_names = ("mlir-opt", "mlir-cpu-runner", "mlir-translate", "opt", "llc")
+    mlir_names = (
+        "mlir-opt",
+        "mlir-cpu-runner",
+        "mlir-translate",
+        "opt",
+        "llc",
+        "clang",
+    )
     mlir_tools = {name: command_version(name, mlir_directory) for name in mlir_names}
     mlir_available = all(
         info["status"] == "AVAILABLE" and "19.1.7" in (info["version"] or "")
@@ -76,11 +97,13 @@ def main():
         installed_targets = []
     result = {
         "status": "PASS" if openvino_available and mlir_available else "BLOCKED",
+        "scope": "native dependency preflight only; this does not execute OpenVINO or MLIR workloads",
         "openvino": {
             "status": "AVAILABLE" if openvino_available else "BLOCKED",
             "root": openvino_root or None,
-            "files": {name: str(path) if path else None for name, path in sdk_files.items()},
-            "reason": None if openvino_available else "OPENVINO_ROOT or required C SDK files are unavailable",
+            "layout": sdk_layout,
+            "files": {name: str(path) for name, path in sdk_files.items()},
+            "reason": None if openvino_available else "OPENVINO_ROOT or required OpenVINO C SDK header/core/C libraries are unavailable",
         },
         "mlir": {
             "status": "AVAILABLE" if mlir_available else "BLOCKED",
@@ -94,9 +117,13 @@ def main():
         "rust_targets": installed_targets,
         "qualification": {
             "default_linux": "AVAILABLE" if "x86_64-unknown-linux-gnu" in installed_targets else "BLOCKED",
-            "cross_platform": "AVAILABLE" if len(installed_targets) > 1 else "NOT EXECUTED",
-            "openvino_execution": "AVAILABLE" if openvino_available else "BLOCKED",
-            "mlir_execution": "AVAILABLE" if mlir_available else "BLOCKED",
+            "cross_platform": "NOT_EXECUTED",
+            "installed_target_inputs": "AVAILABLE" if len(installed_targets) > 1 else "NOT EXECUTED",
+            "openvino_sdk_preflight": "PASS" if openvino_available else "BLOCKED",
+            "mlir_toolchain_preflight": "PASS" if mlir_available else "BLOCKED",
+            "openvino_execution": "NOT_EXECUTED",
+            "mlir_execution": "NOT_EXECUTED",
+            "physical_gpu_npu": "NOT_QUALIFIED",
         },
     }
     print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -1,12 +1,12 @@
 # C01 Security Findings and Residual Risks
 
-**Historical baseline before current remediation:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Verification baseline:** `8fb30456542294745f40af203c5a13b196bf0a25`
 **Assessment type:** Defensive repository and compiler baseline review
 **Important:** These are evidence-based residual risks and qualification gaps. They are not all confirmed exploitable vulnerabilities, and no new VXN identifier or CVSS score is assigned by C01.
 
 ## Current remediation note
 
-Current default workspace checks pass. OpenVINO SDK-backed execution, MLIR execution, and cargo-audit are not current PASS evidence because those external tools are unavailable in this environment. Earlier local results remain historical and are labeled accordingly below.
+Current default workspace checks pass. OpenVINO 2025.4 SDK-backed boundary tests, LLVM/MLIR 19.1.7 bounded execution, and cargo-audit root/fuzz scans were rerun locally. Hardware, hosted CI, signing, and distributed-service claims remain open.
 
 ## 1. Findings
 
@@ -21,29 +21,29 @@ Current default workspace checks pass. OpenVINO SDK-backed execution, MLIR execu
 
 ### Optional OpenVINO SDK environment dependency
 
-- **Status:** ENVIRONMENT-BLOCKED, EXPECTED
+- **Status:** EXTERNAL PREREQUISITE; CURRENT LOCAL BOUNDARY PASS
 - **Impact:** `--all-features` builds fail when the optional OpenVINO C SDK is not installed or `OPENVINO_ROOT` is absent.
 - **Evidence:** `crates/mn-backend-openvino/build.rs` emits `set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory`.
 - **Security/reliability meaning:** This is an explicit external trust/toolchain boundary, not evidence of a default-workspace vulnerability.
-- **Recommended remediation:** Keep the feature optional, document required header/library checks, and provide a controlled CI job or preflight that reports the missing SDK without implying a source failure. Keep the in-process request cap and add cancellation/session/cache concurrency coverage before stronger service claims.
-- **Verification:** Earlier SDK-qualified tests, Clippy, and local conformance passed with the extracted OpenVINO 2025.4.0 SDK. Current source adds cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and request limiting; current SDK-backed execution remains blocked. Physical GPU/NPU numerical execution and distributed service behavior remain unverified.
+- **Recommended remediation:** Keep the feature optional, document required header/library checks, and provide a controlled CI job or preflight that reports the missing SDK without implying a source failure. Keep the in-process request cap and add live cancellation/session/cache concurrency coverage before stronger service claims.
+- **Verification:** Current OpenVINO 2025.4.0 SDK-backed backend tests passed 4/4; preflight found the header/core/C libraries and local device discovery reported CPU/GPU. Physical GPU/NPU numerical execution, live cancellation, production persistent-session/cache concurrency, and distributed service behavior remain unverified.
 
 ### Optional MLIR tool dependency
 
-- **Status:** ENVIRONMENT-BLOCKED, EXPECTED
+- **Status:** EXTERNAL PREREQUISITE; CURRENT BOUNDED PASS
 - **Impact:** MLIR/native commands cannot run without a verified `mlir-opt`/LLVM 19.1.7 toolchain.
 - **Evidence:** `mn-cli/src/mlir.rs` checks for upstream LLVM/MLIR `19.1.7`; `MN_MLIR_TOOLS` selects the external tools.
 - **Security/reliability meaning:** External tool execution is a trust boundary. An arbitrary or incompatible executable must not be treated as qualified.
 - **Recommended remediation:** Use trusted package sources, verify tool versions/hashes, preserve the default build's independence from MLIR, and fail closed on mismatch.
-- **Verification:** Earlier local tools reported `19.1.7`; recorded Phase 16–18 and runner differential evidence passed for the bounded Linux CPU subset. No current verified `mlir-opt` is available.
+- **Verification:** Current tools under `/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin` report `19.1.7`; Phase 16 (23 modules), Phase 17 (27 × 4), Phase 18 (3,322 cases per lane), and runner differential (1 test) passed for bounded Linux x86-64 CPU scope.
 
 ### Dependency advisory scan
 
-- **Status:** HISTORICAL LOCAL PASS; CURRENT NOT_EXECUTED
-- **Impact:** A missing advisory tool prevents current lockfile review.
-- **Evidence:** `cargo-audit 0.22.1` was installed in an isolated Cargo home and ran serially against `Cargo.lock` and `fuzz/Cargo.lock`; both exited 0 with zero findings.
+- **Status:** FIXED AND VERIFIED LOCALLY; HOSTED REPEAT OPEN
+- **Impact:** Advisory review depends on a current RustSec database and reviewed tool.
+- **Evidence:** Standalone `cargo-audit 0.22.1` scanned `Cargo.lock` (23 dependencies) and `fuzz/Cargo.lock` (16 dependencies), loading 1,641 advisories; both exited 0 with zero findings.
 - **Remediation:** Keep the reviewed tool version in scheduled CI/release jobs and retain lockfile scan output as release evidence.
-- **Verification:** Earlier root and fuzz lockfile scans PASS. Current `cargo-audit` is unavailable, so this remediation does not claim a current scan.
+- **Verification:** Current root and fuzz scans PASS. Hosted scheduled/release execution remains a separate gate.
 
 ### Release signing and provenance remain absent
 

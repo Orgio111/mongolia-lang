@@ -2,8 +2,8 @@
 
 **Decision:** ACCEPTED FOR BOUNDED DEVELOPMENT SUBSET
 **Branch:** `security-remediation-20261209`
-**Baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
-**Working state:** Uncommitted; no push or release performed
+**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
+**Working state:** C02 implementation committed; current remediation documentation/checker edits pending commit
 
 ## Accepted scope
 
@@ -69,10 +69,10 @@ C02 does not claim completion of the universal compiler roadmap. The following r
 - `while`, `loop`, assignment/mutation, closures, ownership, borrowing, and concurrency.
 - Native and MLIR lowering for new C02 control flow.
 - Control-flow differentiation in AD.
-- Physical GPU/NPU execution and OpenVINO SDK-backed qualification.
+- Physical GPU/NPU execution and OpenVINO hardware/service qualification.
 - Hosted CI and Windows/macOS/AArch64/WASM runtime qualification.
-- `cargo-audit` advisory scan because the tool is unavailable in the current environment.
 - Artifact signing and provenance because release keys are unavailable.
+- Current local cargo-audit root/fuzz scans pass with zero findings, but hosted scheduled/release repetition remains open.
 
 Resource limits remain language-level limits, not process isolation. Release status remains:
 

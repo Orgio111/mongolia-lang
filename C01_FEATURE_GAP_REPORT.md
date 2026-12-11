@@ -1,11 +1,11 @@
 # C01 Feature Gap Report
 
-**Historical baseline before current remediation:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Verification baseline:** `8fb30456542294745f40af203c5a13b196bf0a25`
 **Purpose:** Compare the universal compiler mandate with actual source evidence without starting C02.
 
 ## Current remediation note
 
-This gap report compares the completion mandate with source evidence. Historical optional OpenVINO/MLIR and advisory results cited below are not current-environment PASS results. Current remediation has verified the default workspace and source-level boundaries; OpenVINO SDK execution, MLIR execution, and cargo-audit are unavailable in the current environment.
+This gap report compares the completion mandate with source evidence. Current local remediation verified the default workspace, OpenVINO SDK boundary tests, LLVM/MLIR bounded suites, and both lockfiles with cargo-audit. Hardware, hosted CI, signing, and broad compiler scope remain gaps.
 
 ## 1. Summary
 
@@ -18,9 +18,9 @@ The first implementation gap that should be specified before coding is C02 langu
 | Priority | Gap | Current evidence | Correct classification | Next gate |
 |---|---|---|---|---|
 | Foundation | Global Cargo config injects nightly-only flags into stable commands | User-global `/home/arajim/.cargo/config.toml`; pinned commands under isolated config pass | Local environment hazard, repository pin verified | Keep CI/release environments free of incompatible global flags |
-| Foundation | Optional OpenVINO SDK is not installed system-wide | `mn-backend-openvino/build.rs` requires `OPENVINO_ROOT` | Environment-dependent blocker, not default source defect | Document/install SDK in backend CI or keep feature disabled |
-| Foundation | Optional `mlir-opt` is not available on an unconfigured PATH | `mn-cli/src/mlir.rs` requires version `19.1.7` | Environment-dependent blocker, not default source defect | Install/select verified LLVM/MLIR tools through `MN_MLIR_TOOLS` |
-| Foundation | Dependency advisory scan | `cargo-audit` is not installed in current environment; prior 0.22.1 scan is historical | NOT_EXECUTED current gate | Install/use reviewed tool in hosted scheduled/release jobs |
+| Foundation | Optional OpenVINO SDK is external | `mn-backend-openvino/build.rs` requires `OPENVINO_ROOT`; current 2025.4 runtime layout passed preflight and 4 backend tests | Environment-dependent prerequisite, not default source defect | Keep SDK external and run SDK-backed CI when authorized |
+| Foundation | Optional `mlir-opt` is external | `mn-cli/src/mlir.rs` requires version `19.1.7`; current complete toolchain passed preflight and Phase 16–18 | Environment-dependent prerequisite, not default source defect | Select verified LLVM/MLIR tools through `MN_MLIR_TOOLS` |
+| Foundation | Dependency advisory scan | `cargo-audit 0.22.1` scanned root/fuzz lockfiles with zero findings | PASS for current local lockfiles; hosted scheduled evidence remains open | Repeat in hosted scheduled/release jobs |
 | C02 | General `if`, loop bodies, `break`, `continue`, and ordinary control flow | `SPEC.md` reserves much of this syntax; parser supports bounded callback-style `Each` | Not implemented | Approve semantics before parser/checker/runtime changes |
 | C02 | Recursive functions and general call/control-flow behavior | Current call path is bounded and validated; general control-flow semantics are not complete | Partial / gap | Add semantic rules and differential tests |
 | C02 | Closures and explicit capture semantics | No complete closure capture model | Not implemented | Specify captures, lifetime/ownership dependency, and VM representation |
@@ -67,6 +67,6 @@ The following are release blockers or qualification gaps, not C02 implementation
 - Hosted GitHub Actions evidence is unavailable for this baseline.
 - Hosted CI and target runtime execution remain unexecuted. Local pinned `cargo check` passed for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64.
 - Artifact signing/provenance key and authorized signature are absent.
-- Physical GPU/NPU execution and distributed OpenVINO service behavior remain outside qualification. Current source now implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and request limiting, but SDK-backed dynamic tests are blocked in the current environment.
+- Physical GPU/NPU execution and distributed OpenVINO service behavior remain outside qualification. Current source-level cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, request limiting, and four SDK-backed/unit tests do not replace live hardware or distributed-service tests.
 
 The correct release recommendation remains **HOLD**.

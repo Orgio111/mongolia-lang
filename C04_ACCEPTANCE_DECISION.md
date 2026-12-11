@@ -2,8 +2,8 @@
 
 **Decision:** ACCEPTED FOR BOUNDED DEVELOPMENT SUBSET
 **Branch:** `security-remediation-20261209`
-**Working state:** Uncommitted; no push or release performed
-**Baseline HEAD:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Working state:** C04 implementation committed; current remediation documentation/checker edits pending commit
+**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
 **Release gate:** `HOLD`
 
 ## Accepted scope
@@ -74,7 +74,7 @@ The C04 integration tests cover:
 - Generic records remain one-parameter same-scalar C03 data; mixed layouts are not implemented.
 - Ownership/borrowing, associated types, trait objects, and general coherence remain open.
 - Native/MLIR qualification remains bounded and external-toolchain dependent.
-- Hosted CI, Windows/macOS/AArch64/WASM runtime qualification, physical GPU/NPU/OpenVINO execution, `cargo-audit`, signing, and provenance remain open.
+- Hosted CI, Windows/macOS/AArch64/WASM runtime qualification, physical GPU/NPU/OpenVINO hardware/service execution, signing, and provenance remain open. Current local cargo-audit root/fuzz scans pass with zero findings; current bounded MLIR/OpenVINO checks pass within documented scope.
 
 ## Decision
 

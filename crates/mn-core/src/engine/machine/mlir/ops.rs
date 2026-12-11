@@ -164,7 +164,20 @@ impl Writer {
                 locals.push(args[0].clone());
                 return Ok(None);
             }
-            Local(id) => locals[id].name.clone(),
+            BindAt(slot) => {
+                if slot != locals.len() {
+                    return Err(unsupported(
+                        span,
+                        "non-contiguous local binding is not supported by MLIR",
+                    ));
+                }
+                locals.push(args[0].clone());
+                return Ok(None);
+            }
+            Local(id) => locals
+                .get(id)
+                .map(|value| value.name.clone())
+                .ok_or_else(|| invalid("invalid MLIR local slot"))?,
             Const(k) => match &m.constants[k] {
                 Literal::Int(x) => self.integer(*x),
                 Literal::Float(bits) => self.val(format!("arith.constant 0x{bits:016X} : f64")),
@@ -271,6 +284,12 @@ impl Writer {
                             ty,
                             "i64",
                         )
+                    }
+                    Some(DataOp::Field(_)) => {
+                        return Err(unsupported(
+                            span,
+                            "multi-field nominal field access is not supported by MLIR",
+                        ))
                     }
                     None => return Err(invalid("invalid MIR nominal instruction")),
                 }

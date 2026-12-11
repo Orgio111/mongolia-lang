@@ -1,7 +1,7 @@
 # C02 Semantic Amendment
 
 **Status: Accepted for bounded C02 subset**
-**Baseline:** C01 local bounded compiler baseline; implementation verified on branch `security-remediation-20261209` at uncommitted HEAD `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Verification baseline:** C01 local bounded compiler baseline; C02 implementation verified on branch `security-remediation-20261209` at committed HEAD `8fb30456542294745f40af203c5a13b196bf0a25`
 **Scope:** Conditional and bounded sequence control flow for the immutable v0.1 scalar/rank-2 subset.
 
 ## Supported syntax

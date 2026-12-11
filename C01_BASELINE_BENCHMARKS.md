@@ -1,7 +1,7 @@
 # C01 Baseline Benchmarks
 
 **Result:** PASS for a local reproducibility baseline
-**HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767`
+**Benchmark artifact HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767` (historical benchmark snapshot; not current source HEAD)
 **Host:** 13th Gen Intel Core i5-13420H, Linux x86-64, CachyOS
 **Python:** 3.13.15
 **NumPy:** 2.2.6
@@ -13,7 +13,7 @@ The Phase 8 benchmark was rerun after adding the extracted Python runtime direct
 
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-LD_LIBRARY_PATH=/tmp/mn-python313/usr/lib:/tmp/mn-openvino-2025.4.0/root/openvino/libs \
+LD_LIBRARY_PATH=/tmp/mn-python313/usr/lib:/tmp/mn-openvino-2025.4.0/runtime/lib/intel64:/tmp/mn-openvino-2025.4.0/runtime/3rdparty/tbb/lib \
 /tmp/mn-openvino-venv313/bin/python scripts/phase8_benchmark.py \
 > /tmp/mn-c01-phase8-benchmark.json
 ```

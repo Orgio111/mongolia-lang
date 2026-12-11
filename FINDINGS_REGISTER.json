@@ -1,7 +1,7 @@
 {
   "schema": "mongolia.security.finding.v1",
   "repository": "Orgio111/mongolia-lang",
-  "generated_at": "2026-12-10",
+  "generated_at": "2026-12-11",
   "release_gate": "HOLD",
   "findings": [
     {
@@ -34,7 +34,7 @@
       "root_cause": "serde_json 1.0.145 was pinned below current RustSec fixes.",
       "remediation": "Updated direct dependency and Cargo.lock to serde_json 1.0.157, then regenerated release inventory.",
       "evidence": ["crates/mn-lsp/Cargo.toml", "Cargo.lock", "release/SBOM.spdx.json"],
-      "test_result": "PASS: cargo-audit reports zero vulnerabilities for Cargo.lock and fuzz/Cargo.lock",
+      "test_result": "PASS: cargo-audit 0.22.1 reports zero findings for Cargo.lock and fuzz/Cargo.lock; hosted scheduled repetition remains open",
       "residual_risk": "Future advisories require periodic scans.",
       "closure": "closed"
     },
@@ -67,9 +67,9 @@
       "component": "mn-backend-openvino",
       "root_cause": "Historical local environment lacked the pinned OpenVINO C SDK.",
       "remediation": "Historical local qualification covered the OpenVINO 2025.4.0 C SDK, CPU/GPU enumeration, ONNX/IR, quantized, invalid-input, unavailable-NPU, and cache behavior. Current source additionally implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter; current SDK-backed execution remains environment-dependent.",
-      "evidence": ["tools/openvino/conformance.py", "scripts/security/check_native_environment.py", "PHASE_21_1_REPORT.md"],
-      "test_result": "HISTORICAL PASS: OpenVINO 2025.4.0; conformance completed with ONNX 1.19.1 and NumPy 2.2.6; CPU/GPU enumerated. CURRENT: SDK-backed tests BLOCKED because OPENVINO_ROOT and optional Python dependencies are unavailable; source/unit checks only.",
-      "residual_risk": "Physical GPU/NPU numerical execution, cancellation, persistent sessions, cache corruption/concurrency, and distributed service qualification remain separate; in-process request limiting is covered by a unit test.",
+      "evidence": ["tools/openvino/conformance.py", "scripts/security/check_native_environment.py", "PHASE_21_1_REPORT.md", "C01_BUILD_VERIFICATION.md"],
+      "test_result": "CURRENT PASS: OpenVINO 2025.4.0 SDK preflight and mn-backend-openvino SDK-backed tests passed 4/4; local device discovery reported CPU/GPU. Historical Python conformance remains dated evidence.",
+      "residual_risk": "Physical GPU/NPU numerical execution, live cancellation, persistent-session load, cache corruption/concurrency under failure, and distributed service qualification remain separate; in-process request limiting is covered by a unit test.",
       "closure": "open"
     },
     {
@@ -79,7 +79,7 @@
       "priority": "P0",
       "confidence": "high",
       "status": "NOT_EXECUTED",
-      "verification": "HISTORICAL",
+      "verification": "STATICALLY CONFIRMED",
       "commit": "1a3f631",
       "component": "GitHub Actions and release targets",
       "root_cause": "User requested skipping hosted CI billing/rerun; local target runtime execution is unavailable for the full matrix.",

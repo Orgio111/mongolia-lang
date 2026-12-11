@@ -2,7 +2,7 @@
 
 **Status:** Executed as bounded development phase
 **Branch:** `security-remediation-20261209`
-**Baseline:** `3c8a983b567bda4c64bf8bc84446d613f638cf09`
+**Verification HEAD:** `8fb30456542294745f40af203c5a13b196bf0a25`
 **Release gate:** `HOLD`
 
 ## Scope
@@ -25,7 +25,7 @@ Deferred:
 
 - Ownership, borrowing, mutable fields, recursive records.
 - Tuple fields, mixed field types, arbitrary enums and general pattern matching.
-- Native/MLIR lowering of multi-field values.
+- Native/MLIR lowering of multi-field values; current MLIR lowering rejects these explicitly with a controlled diagnostic.
 - Stable ABI claims for nominal layouts.
 
 ## Implementation order

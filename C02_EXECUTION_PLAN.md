@@ -2,7 +2,7 @@
 
 **Status:** COMPLETED / ACCEPTED FOR BOUNDED SUBSET
 **Depends on:** C01 local bounded baseline
-**Baseline:** branch `security-remediation-20261209`, HEAD `3c8a983b567bda4c64bf8bc84446d613f638cf09`; work remains uncommitted
+**Verification:** branch `security-remediation-20261209`, HEAD `8fb30456542294745f40af203c5a13b196bf0a25`; C02 implementation is committed
 
 ## 1. Objective
 
@@ -94,4 +94,4 @@ Recursive calls and loops must not create an unbounded denial-of-service path in
 
 C02 can be accepted only when the approved subset is implemented in the source, tested in the reference path, differentially tested in MNVM where applicable, documented in canonical specs, and existing baseline tests still pass. If closure capture depends on an ownership model that is not ready, defer closure execution rather than introduce unsound semantics.
 
-C02 is accepted for the bounded development subset. Reference runtime and MNVM/MNBC parity are verified by `crates/mn-core/tests/c02.rs`. Native/MLIR control-flow lowering, `while`, `loop`, assignment, closures, ownership, and broader control-flow AD remain deferred. See `C02_ACCEPTANCE_DECISION.md` for residual risks and release status.
+C02 is accepted for the bounded development subset. Reference runtime and MNVM/MNBC parity are verified by `crates/mn-core/tests/c02.rs`. Native/MLIR control-flow lowering, `while`, `loop`, assignment, closures, ownership, and broader control-flow AD remain deferred. Current external MLIR suites qualify only their existing bounded subset. See `C02_ACCEPTANCE_DECISION.md` for residual risks and release status.

@@ -1,6 +1,6 @@
 # Mongolia-lang current security remediation
 
-Date: 2026-12-10
+Date: 2026-12-11
 
 Scope: current local remediation branch, with prior `main` commit `0449c0da53a9318f18229f0dc28f11f0fdcdbb0d` as baseline. Historical audit statements are not treated as current evidence unless rechecked.
 
@@ -34,7 +34,7 @@ The local default workspace, `.mn` conformance checks, root/fuzz advisory scans,
 - Five fuzz targets completed bounded 5,000-run campaigns without a crash artifact. This is bounded local evidence, not exhaustive fuzz qualification.
 - Miri completed `mn-core` library tests: 50 passed, 3 ignored. ASan stress completed 3 tests.
 - Process-level LSP protocol regression passed for UTF-8, UTF-16, diagnostics, formatting, and shutdown.
-- Native/OpenVINO and MLIR execution passed on local x86_64 Linux. OpenVINO conformance enumerated CPU/GPU and passed ONNX/IR, dynamic shape, quantized, invalid-input, unavailable-NPU, and cache checks. `MAX_CONCURRENT_REQUESTS = 4` now bounds in-process adapter requests and its regression test passes. Physical GPU/NPU numerical execution, cancellation, persistent sessions, cache corruption/concurrency, and distributed service qualification remain out of scope.
+- Native/OpenVINO boundary tests and MLIR execution passed on local x86_64 Linux. OpenVINO SDK preflight found CPU/GPU devices and four backend tests passed; historical Python conformance is retained as dated evidence. `MAX_CONCURRENT_REQUESTS = 4` bounds in-process adapter requests and its regression test passes. Physical GPU/NPU numerical execution, live cancellation/load, persistent sessions under load, cache corruption/concurrency, and distributed service qualification remain out of scope.
 
 ## Validation
 
@@ -49,7 +49,7 @@ Executed with pinned Rust `1.100.0`, isolated HOME/Cargo configuration, empty `R
 - `cargo-audit 0.22.1` on `Cargo.lock` and `fuzz/Cargo.lock` -> 0 advisories (both exit 0)
 - `python3 scripts/phase22_protocol.py target/debug/mn-lsp` -> passed
 - `python3 scripts/security/check_workflows.py` -> passed
-- `OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/root/openvino MN_MLIR_TOOLS=/tmp/mn-llvm-19.1.7/bin python3 scripts/security/check_native_environment.py` -> PASS
+- `OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/runtime MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin python3 scripts/security/check_native_environment.py` -> PASS (dependency preflight only)
 - `cargo check -p mn-lsp --offline`
 - `scripts/release/inventory.py` -> 28 registry hashes/licenses, 23 production packages, 39 notices
 - `scripts/release/check_sbom.py` -> production identities and archive digests agree
@@ -58,13 +58,13 @@ Executed with pinned Rust `1.100.0`, isolated HOME/Cargo configuration, empty `R
 - `cargo tree --workspace --locked --offline` -> current locked dependency tree has no `serde 1.0.229` reference
 - JSON parsing for generated release inventories passed
 - `tools/openvino/conformance.py target/release/mn-infer` -> PASS; OpenVINO 2025.4.0, ONNX 1.19.1, NumPy 2.2.6; CPU/GPU enumerated
-- `scripts/phase16_mlir.py target/release/mn /tmp/mn-llvm-19.1.7/bin` -> PASS; 23 deterministic modules
-- `scripts/phase17_native.py target/release/mn /tmp/mn-llvm-19.1.7/bin --all-levels` -> PASS; 27 cases x 4 profiles
+- `scripts/phase16_mlir.py target/release/mn /home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin` -> PASS; 23 deterministic modules
+- `scripts/phase17_native.py target/release/mn /home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin --all-levels` -> PASS; 27 cases x 4 profiles
 - `scripts/phase18_kernel_check.py` -> PASS; 3,322 shape/input cases per optimization/dispatch lane
 - `cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored` -> 1 passed
 - `git diff --check` passed
 
-Hosted CI, signing/provenance, and target runtime release qualification remain separate gates and must not be inferred from this report. Local pinned compile checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; native OpenVINO and MLIR execution evidence covers local x86_64 Linux only. See `SECURITY_TEST_MATRIX.md`, `REMEDIATION_MATRIX.md`, `RELEASE_QUALIFICATION.md`, and `FINDINGS_REGISTER.json`.
+Hosted CI, signing/provenance, physical GPU/NPU, and target runtime release qualification remain separate gates and must not be inferred from this report. Local pinned compile checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; native OpenVINO and MLIR execution evidence covers local x86_64 Linux only. See `SECURITY_TEST_MATRIX.md`, `REMEDIATION_MATRIX.md`, `RELEASE_QUALIFICATION.md`, and `FINDINGS_REGISTER.json`.
 
 ## Release recommendation
 
