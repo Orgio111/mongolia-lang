@@ -18,8 +18,9 @@ Current source is a development release. This document records local evidence fo
 | ASan stress | PASS | 3 tests |
 | LSP transport regression | PASS | unit plus `scripts/phase22_protocol.py` |
 | Workflow policy | PASS | `scripts/security/check_workflows.py` |
-| Native OpenVINO CPU | PASS / PARTIAL | C09 SDK-backed tests passed 11/11 with one fixture-gated live test ignored; host admission, deadline, cancellation-aware waits, monotonic native timeout, and cleanup regressions passed. Prior live CPU model evidence is historical/bounded and was not rerun in C09. |
-| OpenVINO GPU/NPU | NOT QUALIFIED | Device enumeration only; no Intel GPU/NPU hardware execution evidence |
+| Native OpenVINO CPU | PASS / PARTIAL | C09 SDK-backed tests passed 13/13; separate external-fixture live run passed CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation. Python static/dynamic/INT8 conformance passed against ONNX references. |
+| OpenVINO physical GPU | PASS, bounded | OpenVINO Add inference passed on enumerated `GPU.0` Intel UHD iGPU and `GPU.1` NVIDIA RTX 4050 dGPU; generic `GPU` alias also resolved and passed. This is not broad backend qualification. |
+| OpenVINO NPU | NOT QUALIFIED | No Intel NPU hardware/plugin execution evidence |
 | OpenVINO distributed service | NOT IMPLEMENTED / NOT APPLICABLE | No service/API/worker protocol exists in repository |
 | Physical CUDA | PASS, bounded | RTX 4050 Laptop GPU, CUDA 13.5.79/NVRTC 13, `compute_89`; f64 VM comparison and sanitizer checks passed for documented workloads |
 | MLIR | PASS / PARTIAL | LLVM/MLIR 19.1.7 current toolchain; Phase 16/17/18 and runner differential pass for bounded Linux x86-64 CPU scope |
@@ -29,10 +30,10 @@ Current source is a development release. This document records local evidence fo
 
 ## C09 qualification note
 
-The C09 Python OpenVINO conformance harness was `BLOCKED` because `numpy`, `onnx`, and `openvino` Python modules were unavailable. The ignored live model test was `NOT EXECUTED` because no model/input fixtures were supplied. No physical Intel GPU/NPU, distributed service, hosted CI, cross-platform runtime, signing, or hosted provenance evidence is claimed.
+The C09 Python OpenVINO conformance harness passed in an isolated local Python environment with NumPy/ONNX and an external OpenVINO 2025.4.0 wheel. It generated static, dynamic, and INT8 synthetic fixtures and compared results with ONNX reference values. A separate live run with external `/tmp/mn-openvino-live/add.xml` and `heavy.xml` fixtures passed CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation. Bounded GPU inference passed on `GPU.0` and `GPU.1`; NPU, distributed service, hosted CI, cross-platform runtime, signing, and hosted provenance evidence remain open.
 
 ## Decision
 
 `RELEASE GATE: HOLD`.
 
-Local compiler and `.mn` regression evidence is current for x86_64 Linux. C09 host-runtime checks are current within their bounded SDK scope. This is not evidence for hosted CI, target runtime/archive behavior, Intel OpenVINO GPU/NPU execution, distributed OpenVINO service behavior, or signed provenance.
+Local compiler and `.mn` regression evidence is current for x86_64 Linux. C09 host-runtime checks and bounded OpenVINO CPU/GPU checks are current within their SDK scope. This is not evidence for hosted CI, target runtime/archive behavior, Intel NPU execution, distributed OpenVINO service behavior, or signed provenance.

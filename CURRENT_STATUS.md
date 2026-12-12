@@ -33,9 +33,9 @@ The following checks passed in an isolated Cargo environment using the declared 
 Additional bounded local evidence recorded in the linked reports:
 
 - `cargo-audit 0.22.1` scanned `Cargo.lock` and `fuzz/Cargo.lock`; both reported zero findings.
-- OpenVINO 2025.4.0 SDK-backed C09 tests passed: 11 tests covering bounded admission, one deadline budget, cancellation-aware waits, session identity, and native timeout budget handling. The live model test remains fixture-gated and was ignored in this run; prior bounded CPU evidence remains historical/bounded.
+- OpenVINO 2025.4.0 SDK-backed C09 tests passed: 13 tests covering bounded admission, one deadline budget, cancellation-aware waits, session identity, native timeout budget handling, device alias resolution, and unavailable-device rejection. A separate external-fixture live run passed CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation; Python static/dynamic/INT8 conformance passed against ONNX references.
 - LLVM/MLIR 19.1.7 bounded Linux x86-64 qualification passed for the documented subset; C07/C08 phase16/17 suites pass with native tool override, CFG diagnostic, stdout-failure, and private C ABI consumer coverage.
-- Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification.
+- Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 
 ## Explicit qualification boundaries
@@ -46,8 +46,8 @@ These states are intentional and must not be reported as PASS:
 |---|---|---|
 | Hosted GitHub Actions runtime | `NOT_EXECUTED` | Workflow source/static policy checks pass locally; hosted runner/billing execution was not run. |
 | Windows/macOS/AArch64/WASM runtime | `NOT_EXECUTED` | Local cross-target compile checks exist, but native runtime/archive qualification was not run. |
-| Physical Intel GPU | `NOT QUALIFIED` | OpenVINO device enumeration is not physical Intel GPU inference evidence. |
-| Physical Intel NPU | `NOT QUALIFIED` | No NPU hardware execution was available. |
+| Physical Intel GPU | `PASS, bounded` | OpenVINO Add inference executed on enumerated `GPU.0` Intel UHD iGPU; this does not qualify all models, device loss, or production load. |
+| Physical Intel NPU | `NOT QUALIFIED` | No NPU hardware/plugin execution was available. |
 | OpenVINO distributed service | `NOT IMPLEMENTED / NOT APPLICABLE` | The repository has no distributed service/worker protocol to qualify. |
 | Artifact signing and hosted provenance | `NOT EXECUTED` | No authorized signing key or hosted attestation was supplied. Verification-only tooling is present. |
 | General ownership/borrowing and package registry | `NOT_IMPLEMENTED` | These are compiler roadmap gaps, not fixed by documentation or bounded runtime scope. |
@@ -76,6 +76,6 @@ The local bounded development baseline is healthy within the stated Linux scope,
 RELEASE GATE: HOLD
 ```
 
-Open release blockers are hosted CI evidence, cross-platform runtime qualification, physical Intel GPU/NPU qualification, authorized artifact signing/provenance, and the intentionally unsupported compiler/ecosystem scope documented in `COMPILER_FEATURE_REGISTRY.json` and `KNOWN_LIMITATIONS.md`.
+Open release blockers are hosted CI evidence, cross-platform runtime qualification, Intel NPU qualification, authorized artifact signing/provenance, broad backend qualification, and the intentionally unsupported compiler/ecosystem scope documented in `COMPILER_FEATURE_REGISTRY.json` and `KNOWN_LIMITATIONS.md`.
 
 See `C09_BUILD_VERIFICATION.md`, `C09_ACCEPTANCE_DECISION.md`, `C08_BUILD_VERIFICATION.md`, `C08_INTEROPERABILITY_REPORT.md`, `C07_BUILD_VERIFICATION.md`, `C07_NATIVE_COMPILER_REPORT.md`, `RELEASE_QUALIFICATION.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, and `COMPILER_COMPLETION_MATRIX.md` for the detailed matrices.

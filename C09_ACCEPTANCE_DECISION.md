@@ -19,13 +19,13 @@ C09 fixes the verified host-side concurrency defects in the existing optional Op
 - native timeout accounting uses monotonic elapsed time rather than requested poll durations;
 - cancellation and timeout drain native requests before returning;
 - newly compiled sessions are not published after a caller deadline/cancellation expires;
-- regression tests cover deadline reuse, native budget reduction, lock cancellation/timeout, and request admission cancellation.
+- regression tests cover deadline reuse, native budget reduction, lock cancellation/timeout, request admission cancellation, device alias resolution, and unavailable-device rejection.
 
 ## Evidence executed
 
 ```text
 cargo check --locked -p mn-backend-openvino --features sdk: PASS
-cargo test --locked -p mn-backend-openvino --features sdk -- --nocapture: PASS (11 passed, 0 failed, 1 ignored)
+cargo test --locked -p mn-backend-openvino --features sdk -- --nocapture: PASS (13 passed, 0 failed, 1 ignored)
 cargo clippy --locked -p mn-backend-openvino --features sdk --all-targets -- -D warnings: PASS
 OpenVINO bridge direct C11 compile with -Wall -Wextra -Werror: PASS
 cargo test --workspace --all-features --locked: PASS
@@ -38,7 +38,7 @@ git diff --check: PASS
 
 ## Not claimed
 
-The ignored live model test was not executed for this C09 change because the repository does not contain a live model fixture and the required environment variables were not supplied. The Python conformance harness was blocked by missing optional Python dependencies. No physical Intel GPU/NPU, hosted CI, distributed service, cross-platform runtime, signing, or hosted provenance evidence is claimed.
+The default live model test remains ignored because fixtures are not committed, but a separate run with external `/tmp/mn-openvino-live/add.xml` and `heavy.xml` fixtures passed CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation. The Python conformance harness passed with an isolated local NumPy/ONNX environment and an external OpenVINO 2025.4.0 wheel using static, dynamic, and INT8 synthetic fixtures. Bounded Add inference passed on enumerated OpenVINO `GPU.0` (Intel UHD iGPU), `GPU.1` (NVIDIA RTX 4050 dGPU), and the generic `GPU` alias. Intel NPU, hosted CI, distributed service, cross-platform runtime, signing, and hosted provenance evidence remain unclaimed.
 
 The available OpenVINO C API remains cooperative: model compilation and the native request are not forcibly interrupted. A cancellation/timeout request is drained before resources are released, but a caller can remain blocked until the native API returns.
 

@@ -20,10 +20,12 @@
 |---|---|---|
 | `cargo fmt --all -- --check` | `PASS` | Current workspace. |
 | `cargo check --locked -p mn-backend-openvino --features sdk` | `PASS` | OpenVINO SDK-backed Rust/C build. |
-| `cargo test --locked -p mn-backend-openvino --features sdk -- --nocapture` | `PASS` | 11 passed, 0 failed, 1 ignored. The ignored test requires caller-supplied live model fixtures. |
+| `cargo test --locked -p mn-backend-openvino --features sdk -- --nocapture` | `PASS` | 13 passed, 0 failed, 1 ignored in the default run; the ignored live test also passed separately with external Add/heavy XML fixtures. |
 | `cargo clippy --locked -p mn-backend-openvino --features sdk --all-targets -- -D warnings` | `PASS` | No warnings. |
+| `tools/openvino/conformance.py target/release/mn-infer` | `PASS` | Local Python 3.14 environment with NumPy/ONNX and extracted OpenVINO 2025.4.0 wheel; static, dynamic, and INT8 synthetic fixtures matched ONNX reference values. |
+| Generic `GPU` live Add inference | `PASS, bounded` | OpenVINO resolved `GPU` to enumerated `GPU.0`; direct `GPU.0` Intel UHD iGPU and `GPU.1` NVIDIA RTX 4050 dGPU Add inference returned `[1, 4] [2.0, 4.0, 6.0, 8.0]`. |
 | Direct `cc -std=c11 -Wall -Wextra -Werror -fPIC -O2` bridge compile | `PASS` | `bridge.c` compiled against the OpenVINO 2025.4.0 headers. |
-| `cargo test --workspace --all-features --locked` | `PASS` | No failures; OpenVINO focused tests retained 11 passed and 1 ignored. |
+| `cargo test --workspace --all-features --locked` | `PASS` | No failures; OpenVINO focused tests retained 13 passed and 1 ignored. |
 | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` | `PASS` | No warnings. |
 
 ## Workspace regression results
@@ -47,10 +49,11 @@ The project diagnostics for `crates/mn-backend-openvino/src/runtime.rs` and `cra
 
 ## Not executed or blocked
 
-- `cargo-audit`: `cargo-audit` is not installed in the current environment; the existing repository baseline contains prior standalone scan evidence, but C09 does not claim a new advisory scan.
-- `tools/openvino/conformance.py`: `BLOCKED`; Python modules `numpy`, `onnx`, and `openvino` are unavailable. No model fixture was silently substituted.
-- Ignored live OpenVINO test: `NOT_EXECUTED` in this run; `MN_OV_LIVE_MODEL`, shape/input fixtures, and cancellation model fixtures were not supplied.
-- Physical Intel GPU/NPU: `NOT QUALIFIED`.
+- `cargo-audit 0.22.1`: `PASS`; root `Cargo.lock` and `fuzz/Cargo.lock` scans loaded 1,641 advisories and reported zero findings.
+- `tools/openvino/conformance.py`: `PASS`; local isolated Python environment ran static, dynamic, and INT8 synthetic fixtures against ONNX reference values.
+- Live OpenVINO stress/cancellation test: `PASS, bounded` when run with external `/tmp/mn-openvino-live/add.xml` and `heavy.xml` fixtures; CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation passed. Fixtures are not committed.
+- OpenVINO physical GPU: `PASS, bounded`; local `GPU.0` Intel UHD iGPU and `GPU.1` NVIDIA RTX 4050 dGPU Add inference passed. This does not qualify all models, device loss, NPU, or production load.
+- Intel NPU: `NOT QUALIFIED`; no NPU hardware/plugin evidence.
 - Hosted CI, cross-platform runtime, distributed service, signing, and hosted provenance: `NOT_EXECUTED` or `NOT APPLICABLE` as recorded in the current-status indexes.
 
 ## Scope decision
