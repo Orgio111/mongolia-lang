@@ -4,6 +4,7 @@
 **Scope:** C06-R1 standard-library contract and execution parity
 **Branch:** `security-remediation-20261209`
 **Baseline before C06:** `9f88fc60ca49936fd0d82855fecb4f7c9c2afa65`
+**C06 verification commit:** `04790fc335a04828d73fa2ee159143b0ebdbfb6d`
 **Release gate:** `HOLD`
 
 ## Accepted

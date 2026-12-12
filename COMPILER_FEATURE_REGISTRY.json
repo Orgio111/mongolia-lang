@@ -3,7 +3,7 @@
   "phase": "C06-R1",
   "generated_at": "2026-12-12",
   "repository": "Orgio111/mongolia-lang",
-  "head": "9f88fc6",
+  "head": "04790fc335a04828d73fa2ee159143b0ebdbfb6d",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -323,7 +323,7 @@
       "performance_implications": ["Persistent collection updates copy O(n) values; tensor/string operations charge work proportional to data where required."],
       "required_completion_work": ["Specify generic ownership, portability and package-delivery contracts before adding broader standard modules."],
       "acceptance_criteria": ["Every documented C06-R1 API has executed reference/MNVM/MNBC parity evidence; bilingual supported imports agree; invalid calls and resource failures return controlled diagnostics."],
-      "evidence": ["C06_ACCEPTANCE_DECISION.md", "C06_SEMANTIC_AMENDMENT.md", "5 focused C06 tests passed on 2026-12-12"]
+      "evidence": ["C06_ACCEPTANCE_DECISION.md", "C06_SEMANTIC_AMENDMENT.md", "5 focused C06 tests passed on 2026-12-12 at 04790fc335a04828d73fa2ee159143b0ebdbfb6d"]
     },
     {
       "id": "ecosystem.package_registry",

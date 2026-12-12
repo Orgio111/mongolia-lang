@@ -1,7 +1,7 @@
 # Compiler Completion Matrix
 
 **Phase baseline:** C06-R1 accepted bounded subset
-**Verification HEAD:** `9f88fc6`
+**C06 verification commit:** `04790fc335a04828d73fa2ee159143b0ebdbfb6d`
 **C06 decision:** `C06_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
