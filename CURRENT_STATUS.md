@@ -3,7 +3,7 @@
 **Status date:** 2026-12-12
 **Repository:** `Orgio111/mongolia-lang`
 **Branch:** `security-remediation-20261209`
-**Verification baseline before the C09 update:** `4ef3433de67afb0fb9621398b16f26b061be315e`
+**Verification baseline before the C10 update:** `394696f7764ea0be871b7a61ed4f042f99b5808a`
 **Workspace version:** `0.4.0-dev.3`
 **Release gate:** `HOLD`
 
@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C09 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling. Neither phase claims general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
+The bounded C02-C10 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -35,6 +35,7 @@ Additional bounded local evidence recorded in the linked reports:
 - `cargo-audit 0.22.1` scanned `Cargo.lock` and `fuzz/Cargo.lock`; both reported zero findings.
 - OpenVINO 2025.4.0 SDK-backed C09 tests passed: 13 tests covering bounded admission, one deadline budget, cancellation-aware waits, session identity, native timeout budget handling, device alias resolution, and unavailable-device rejection. A separate external-fixture live run passed CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation; Python static/dynamic/INT8 conformance passed against ONNX references.
 - LLVM/MLIR 19.1.7 bounded Linux x86-64 qualification passed for the documented subset; C07/C08 phase16/17 suites pass with native tool override, CFG diagnostic, stdout-failure, and private C ABI consumer coverage.
+- C10 CPU evidence passed: 23 MLIR modules, 27 native cases at O0-O3, 3,322 sanitizer kernel cases per dispatch lane, and two current strict 4x4 benchmark gates. See `C10_BUILD_VERIFICATION.md` and `verification/c10/`.
 - Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 
@@ -44,6 +45,7 @@ These states are intentional and must not be reported as PASS:
 
 | Area | Current state | Meaning |
 |---|---|---|
+| Bounded CPU optimization | `PASS, bounded` | C10 strict O0-O3, runtime-dispatch, forced-baseline, sanitizer and two current 4x4 benchmark gates pass on one Linux x86-64 host. See `C10_BUILD_VERIFICATION.md`. |
 | Hosted GitHub Actions runtime | `NOT_EXECUTED` | Workflow source/static policy checks pass locally; hosted runner/billing execution was not run. |
 | Windows/macOS/AArch64/WASM runtime | `NOT_EXECUTED` | Local cross-target compile checks exist, but native runtime/archive qualification was not run. |
 | Physical Intel GPU | `PASS, bounded` | OpenVINO Add inference executed on enumerated `GPU.0` Intel UHD iGPU; this does not qualify all models, device loss, or production load. |
@@ -79,4 +81,4 @@ RELEASE GATE: HOLD
 
 Open release blockers are hosted CI evidence, cross-platform runtime qualification, Intel NPU qualification, authorized artifact signing/provenance, broad backend qualification, and the intentionally unsupported compiler/ecosystem scope documented in `COMPILER_FEATURE_REGISTRY.json` and `KNOWN_LIMITATIONS.md`.
 
-See `C09_BUILD_VERIFICATION.md`, `C09_ACCEPTANCE_DECISION.md`, `C08_BUILD_VERIFICATION.md`, `C08_INTEROPERABILITY_REPORT.md`, `C07_BUILD_VERIFICATION.md`, `C07_NATIVE_COMPILER_REPORT.md`, `RELEASE_QUALIFICATION.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, and `COMPILER_COMPLETION_MATRIX.md` for the detailed matrices.
+See `C10_BUILD_VERIFICATION.md`, `C10_ACCEPTANCE_DECISION.md`, `C10_EXECUTION_PLAN.md`, `C09_BUILD_VERIFICATION.md`, `C09_ACCEPTANCE_DECISION.md`, `C08_BUILD_VERIFICATION.md`, `C08_INTEROPERABILITY_REPORT.md`, `C07_BUILD_VERIFICATION.md`, `C07_NATIVE_COMPILER_REPORT.md`, `RELEASE_QUALIFICATION.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, and `COMPILER_COMPLETION_MATRIX.md` for the detailed matrices.

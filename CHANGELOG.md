@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C10 CPU qualification
+
+Accepted bounded Linux x86-64 CPU optimization evidence for strict O0-O3 native builds, runtime AVX2 dispatch with baseline fallback, sanitizer kernel checks, MLIR/native differential tests, and two current 4x4 benchmark gates. General SIMD, other targets, hosted CI, and release provenance remain outside this qualification.
+
 ## 0.4.0-dev.3 · Phase 18
 
 Native O0–O3 builds use LLVM optimization pipelines and verified strict matmul. The four-column kernel selects AVX2 on capable CPUs. Explicit contract-matmul enables fused accumulation for that artifact. Added numerical, dispatch, PGO, link and performance tests. No source grammar or bytecode format change.

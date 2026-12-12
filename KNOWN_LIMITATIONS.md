@@ -8,7 +8,7 @@ Eight-token untrained fixture; one sequence per call; host-side decoder; coopera
 
 # Known limits · 0.4.0-dev.3
 
-Phase 18 performance evidence is local to one virtualized Linux AMD x86-64 host. AVX2 fallback has forced-path coverage. Non-AVX2 hardware, ARM, controlled thermal conditions, hardware counters and hosted CI remain outstanding. PGO, LTO and object reuse are isolated experiments. The opt-in fused numerical mode is specific to native matmul.
+Historical Phase 18 performance evidence is local to one Linux AMD x86-64 host. C10 adds two current Linux x86-64 Intel i5-13420H benchmark samples with runtime-dispatch and forced-baseline coverage. These samples do not qualify non-AVX2 hardware, ARM, controlled thermal conditions, hardware counters, or hosted CI. PGO, LTO and object reuse are isolated experiments. The opt-in fused numerical mode is specific to native matmul.
 
 The Phase 17 native CPU target admits the Phase 16 acyclic subset only. It requires the pinned LLVM tools, Rust and a C linker to build. Execution has local Linux x86-64 GNU evidence; current pinned cross-target checks are compile-only. Standalone apps embed diagnostic excerpts in the selected language. General loops, strings, collection builtins, training, static libc, shared-library output and GPU kernels are outside this target.
 

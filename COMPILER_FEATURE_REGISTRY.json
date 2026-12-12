@@ -1,9 +1,9 @@
 {
   "registry_version": 1,
-  "phase": "C09-R1",
+  "phase": "C10",
   "generated_at": "2026-12-12",
   "repository": "Orgio111/mongolia-lang",
-  "head": "8ec8b7ebed7b90e8741d989df9de430511beba13",
+  "head": "394696f7764ea0be871b7a61ed4f042f99b5808a",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -256,6 +256,23 @@
       "required_completion_work": ["Implement block arguments or equivalent SSA transport only after a bounded semantic contract is ratified; expand lowering only after common verifier contracts are stable."],
       "acceptance_criteria": ["Qualified tools report 19.1.7 and bounded MLIR results match MNVM/reference outputs; unsupported CFG values return source-level diagnostics."],
       "evidence": ["C07_BUILD_VERIFICATION.md", "C07_NATIVE_COMPILER_REPORT.md", "Phase 16: 23 deterministic modules and bounded CFG rejection passed", "MLIR CFG runner differential passed", "Current toolchain: LLVM/MLIR 19.1.7 under MN_MLIR_TOOLS"]
+    },
+    {
+      "id": "backend.cpu_optimization_bounded",
+      "category": "cpu_optimization",
+      "name": "Bounded native CPU optimization and dispatch",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "specification": ["CPU_OPTIMIZATION_SPECIFICATION.md", "SIMD_TARGET_MATRIX.md", "C10_EXECUTION_PLAN.md", "C10_ACCEPTANCE_DECISION.md"],
+      "source_files": ["crates/mn-cli/src/native/bridge.c", "crates/mn-cli/src/native/mod.rs", "crates/mn-cli/src/native/runtime.rs"],
+      "tests": ["scripts/phase18_kernel_check.py", "scripts/phase16_mlir.py", "scripts/phase17_native.py --all-levels", "benchmarks/phase18_gate.py", "verification/c10/C10_CPU_BENCHMARK.json", "verification/c10/C10_CPU_BENCHMARK_2.json"],
+      "backends": ["Linux x86-64 GNU", "LLVM/MLIR 19.1.7", "GCC 16.2.1"],
+      "known_limitations": ["Qualification is bounded to one local Linux x86-64 host and the admitted acyclic native subset.", "Runtime AVX2 dispatch and forced baseline are correctness-qualified, not a universal AVX2 speedup claim.", "Other CPU targets, general vectorization, production PGO/LTO/object caching, hosted CI, and cross-platform runtime remain open."],
+      "dependencies": ["LLVM/MLIR 19.1.7 external tools", "Rust 1.100.0", "C compiler and linker"],
+      "security_risks": ["Generated code and runtime dispatch require continued strict numerical, fallback, ABI, pointer, and tool-version validation."],
+      "performance_implications": ["O0-O3 pipeline choice and the fixed four-column kernel affect bounded native runtime; results are host and toolchain specific."],
+      "required_completion_work": ["Qualify additional physical CPU targets and broaden optimization only after target-specific semantic and numerical gates exist."],
+      "acceptance_criteria": ["23 MLIR modules and 27 native cases match MNVM; O0-O3 runtime-dispatch and forced-baseline lanes pass 3,322 cases under ASan/UBSan; two current strict 4x4 benchmark gates pass."],
+      "evidence": ["C10_BUILD_VERIFICATION.md", "C10_ACCEPTANCE_DECISION.md", "C10_EXECUTION_PLAN.md", "verification/c10/C10_CPU_BENCHMARK.json", "verification/c10/C10_CPU_BENCHMARK_2.json"]
     },
     {
       "id": "backend.native_cpu_bounded",
