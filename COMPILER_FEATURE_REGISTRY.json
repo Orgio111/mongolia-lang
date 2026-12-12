@@ -1,9 +1,9 @@
 {
   "registry_version": 1,
-  "phase": "C08-R1",
+  "phase": "C09-R1",
   "generated_at": "2026-12-12",
   "repository": "Orgio111/mongolia-lang",
-  "head": "16ad151ba490f6df8d355d96ccaa12af110564e8",
+  "head": "PENDING_C09_IMPLEMENTATION_SHA",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -281,15 +281,15 @@
       "status": "IMPLEMENTED_PARTIAL",
       "specification": ["PHASE_21_1_REPORT.md", "MLIR_TOOLCHAIN_MATRIX.md", "RELEASE_QUALIFICATION.md"],
       "source_files": ["crates/mn-backend-openvino/build.rs", "crates/mn-backend-openvino/src/lib.rs", "crates/mn-backend-openvino/src/runtime.rs", "crates/mn-backend-openvino/bridge.c"],
-      "tests": ["cargo test --workspace --all-features --locked with OPENVINO_ROOT", "tools/openvino/conformance.py", "cargo clippy --workspace --all-targets --all-features --locked"],
+      "tests": ["cargo test --workspace --all-features --locked with OPENVINO_ROOT", "cargo test --locked -p mn-backend-openvino --features sdk -- --nocapture", "tools/openvino/conformance.py", "cargo clippy --workspace --all-targets --all-features --locked"],
       "backends": ["OpenVINO 2025.4.0", "local CPU", "device enumeration"],
-      "known_limitations": ["SDK is external; current source implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter. Bounded live CPU qualification covers inference, eight same-process callers, bad-cache recovery, and cancellation. Physical Intel GPU/NPU execution, cross-process/production cache behavior, and distributed service semantics remain unqualified."],
+      "known_limitations": ["SDK is external; current source implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, a four-request limiter, admission before worker creation, cancellation-aware host locks, one absolute timeout budget, and monotonic native timeout tracking. The C09 live model test was not executed because fixtures were not supplied. Physical Intel GPU/NPU execution, cross-process/production cache behavior, and distributed service semantics remain unqualified."],
       "dependencies": ["OPENVINO_ROOT", "openvino.h", "libopenvino_c.so.2540", "LD_LIBRARY_PATH"],
       "security_risks": ["Native FFI contracts, model inputs, output capacity, and external SDK provenance require continued validation."],
       "performance_implications": ["Inference depends on external runtime/device configuration and was not benchmark-qualified across hardware."],
       "required_completion_work": ["Keep SDK preflight explicit and qualify additional hardware/service behaviors only with actual environments."],
-      "acceptance_criteria": ["SDK-qualified tests and documented local conformance pass; missing SDK fails closed with a clear diagnostic."],
-      "evidence": ["Current SDK preflight: OpenVINO 2025.4 runtime header/core/C libraries found", "Current source tests: request limiter, cancellation-aware waiting, cancellation token, session-key identity, and model-fingerprint regression tests", "Current SDK-backed backend tests: 4 passed", "Ignored live CPU qualification: inference, eight concurrent same-process callers, bad-cache recovery, and cancellation passed", "Local device discovery: CPU and GPU; this is not physical Intel GPU/NPU inference qualification"]
+      "acceptance_criteria": ["SDK-qualified tests and documented local conformance pass; missing SDK fails closed with a clear diagnostic; host admission, deadline, cancellation, and native cleanup regressions pass."],
+      "evidence": ["C09_BUILD_VERIFICATION.md", "C09_ACCEPTANCE_DECISION.md", "Current SDK preflight: OpenVINO 2025.4 runtime header/core/C libraries found", "C09 source tests: 11 passed, 1 ignored; request limiter, deadline reuse, native timeout budget reduction, cancellation-aware waiting, cancellation token, session-key identity, and model-fingerprint regression tests", "Workspace all-features tests and strict Clippy passed", "Python conformance BLOCKED by missing numpy, onnx, and openvino modules; live model qualification NOT_EXECUTED because fixtures were not supplied", "Local device discovery is not physical Intel GPU/NPU inference qualification"]
     },
     {
       "id": "tooling.lsp_bounded",

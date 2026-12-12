@@ -63,13 +63,13 @@
       "confidence": "high",
       "status": "IMPLEMENTED_PARTIAL",
       "verification": "DYNAMICALLY CONFIRMED",
-      "commit": "6e90ae5a277d2e66c8f17a0f2ed84884a59114e3",
+      "commit": "PENDING_C09_IMPLEMENTATION_SHA",
       "component": "mn-backend-openvino",
       "root_cause": "OpenVINO is an external optional SDK and broader hardware/service semantics are outside the bounded adapter.",
-      "remediation": "Added checked C FFI/session lifecycle, cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, request limiting, and an environment-gated live qualification test. Exact OpenVINO 2025.4.0 wheel hash was verified before SDK build.",
+      "remediation": "Added checked C FFI/session lifecycle, cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, request limiting, admission before worker creation, one absolute deadline, cancellation-aware host waits, monotonic native timeout tracking, request drain on cancellation/timeout, and an environment-gated live qualification test. Exact OpenVINO 2025.4.0 SDK path was verified before SDK build.",
       "evidence": ["crates/mn-backend-openvino/src/runtime.rs", "crates/mn-backend-openvino/bridge.c", "tools/openvino/SDK_SHA256SUMS", "SECURITY_TEST_MATRIX.md", "GPU_CAPABILITY_MATRIX.md"],
-      "test_result": "PASS, bounded: SDK unit tests 4/4; live CPU Add/heavy-model test passed inference, 8-thread session/cache load, bad-cache recovery, and native cancellation. Device discovery reported CPU/GPU; no Intel GPU/NPU or distributed service execution.",
-      "residual_risk": "Intel GPU/NPU numerical execution, physical device loss, persistent sessions across processes, distributed service behavior, and production-scale load remain unqualified.",
+      "test_result": "PASS, bounded: C09 SDK-backed tests 11 passed, 0 failed, 1 fixture-gated live test ignored; deadline, admission, cancellation-aware waits, session identity, and native timeout budget regressions passed. Python conformance BLOCKED by missing numpy/onnx/openvino modules; live model qualification NOT_EXECUTED in C09 because fixtures were not supplied. Prior live CPU Add/heavy-model evidence remains historical/bounded. Device discovery is not physical Intel GPU/NPU evidence; no distributed service execution.",
+      "residual_risk": "Hard interruption, Intel GPU/NPU numerical execution, physical device loss, persistent sessions across processes, distributed service behavior, and production-scale load remain unqualified.",
       "closure": "open"
     },
     {

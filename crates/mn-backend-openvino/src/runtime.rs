@@ -2,10 +2,91 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const LIMIT: usize = 1_000_000;
+const CONTROL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+#[derive(Clone, Copy, Debug)]
+struct Deadline {
+    started: Instant,
+    timeout: Option<Duration>,
+}
+
+impl Deadline {
+    fn new(timeout: Option<Duration>) -> Self {
+        Self {
+            started: Instant::now(),
+            timeout,
+        }
+    }
+
+    fn remaining(&self) -> Option<Duration> {
+        self.timeout.map(|limit| {
+            let elapsed = self.started.elapsed();
+            if elapsed >= limit {
+                Duration::ZERO
+            } else {
+                limit - elapsed
+            }
+        })
+    }
+
+    fn check(&self, cancellation: Option<&CancellationToken>) -> Result<(), String> {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err("inference cancelled".into());
+        }
+        if self
+            .remaining()
+            .is_some_and(|remaining| remaining.is_zero())
+        {
+            return Err("inference timed out".into());
+        }
+        Ok(())
+    }
+
+    fn poll_wait(&self) -> Duration {
+        self.remaining()
+            .map(|remaining| remaining.min(CONTROL_POLL_INTERVAL))
+            .unwrap_or(CONTROL_POLL_INTERVAL)
+    }
+
+    fn native_timeout_ms(&self) -> Result<u64, String> {
+        let Some(remaining) = self.remaining() else {
+            return Ok(0);
+        };
+        if remaining.is_zero() {
+            return Err("inference timed out".into());
+        }
+        Ok(u64::try_from(remaining.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1))
+    }
+
+    #[cfg(test)]
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+}
+
+fn lock_with_control<'a, T>(
+    mutex: &'a Mutex<T>,
+    deadline: &Deadline,
+    cancellation: Option<&CancellationToken>,
+) -> Result<MutexGuard<'a, T>, String> {
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                deadline.check(cancellation)?;
+                std::thread::sleep(deadline.poll_wait());
+            }
+        }
+    }
+}
+
 pub const MAX_CONCURRENT_REQUESTS: usize = 4;
 const MAX_CACHED_SESSIONS: usize = 16;
 
@@ -24,35 +105,20 @@ impl RequestLimiter {
 
     fn acquire(
         &self,
+        deadline: &Deadline,
         cancellation: Option<&CancellationToken>,
-        timeout: Option<Duration>,
     ) -> Result<RequestPermit<'_>, String> {
-        let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut active = lock_with_control(&self.active, deadline, cancellation)?;
         loop {
-            if cancellation.is_some_and(CancellationToken::is_cancelled) {
-                return Err("inference cancelled".into());
-            }
+            deadline.check(cancellation)?;
             if *active < MAX_CONCURRENT_REQUESTS {
                 *active += 1;
                 return Ok(RequestPermit { limiter: self });
             }
 
-            let wait = match deadline {
-                Some(deadline) => deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(25)),
-                None => Duration::from_millis(25),
-            };
-            if wait.is_zero() {
-                return Err("inference timed out".into());
-            }
             let (guard, _) = self
                 .available
-                .wait_timeout(active, wait)
+                .wait_timeout(active, deadline.poll_wait())
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             active = guard;
         }
@@ -222,22 +288,13 @@ impl Session {
         &self,
         shape: &[i64],
         input: &[f32],
-        timeout: Option<Duration>,
+        deadline: &Deadline,
         cancellation: Option<&CancellationToken>,
     ) -> Result<Tensor, String> {
-        if cancellation.is_some_and(CancellationToken::is_cancelled) {
-            return Err("inference cancelled".into());
-        }
-        let _call = self
-            .call
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cancellation.is_some_and(CancellationToken::is_cancelled) {
-            return Err("inference cancelled".into());
-        }
-        let timeout_ms = timeout
-            .map(|value| u64::try_from(value.as_millis()).unwrap_or(u64::MAX).max(1))
-            .unwrap_or(0);
+        deadline.check(cancellation)?;
+        let _call = lock_with_control(&self.call, deadline, cancellation)?;
+        deadline.check(cancellation)?;
+        let timeout_ms = deadline.native_timeout_ms()?;
         let (callback, context) = match cancellation {
             Some(token) => (
                 Some(cancellation_requested as unsafe extern "C" fn(*mut c_void) -> c_int),
@@ -304,11 +361,10 @@ fn cached_session(
     device: &str,
     cache: &str,
     shape: &[i64],
+    deadline: &Deadline,
     cancellation: Option<&CancellationToken>,
 ) -> Result<Arc<Session>, String> {
-    if cancellation.is_some_and(CancellationToken::is_cancelled) {
-        return Err("inference cancelled".into());
-    }
+    deadline.check(cancellation)?;
     let key = SessionKey {
         path: path.to_string(),
         device: device.to_string(),
@@ -316,15 +372,17 @@ fn cached_session(
         shape: shape.to_vec(),
         fingerprint: model_fingerprint(path),
     };
-    let mut entries = session_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut entries = lock_with_control(session_cache(), deadline, cancellation)?;
     if let Some(session) = entries.get(&key) {
         return Ok(Arc::clone(session));
     }
     // The cache mutex deliberately covers compilation. This prevents two
     // threads in one process from writing the same OpenVINO CACHE_DIR entry.
     let session = Arc::new(Session::open(path, device, cache, shape)?);
+    // OpenVINO compilation is not interruptible through this C API. If the
+    // caller was cancelled or the deadline elapsed while compiling, discard
+    // the newly opened session rather than publishing it to the cache.
+    deadline.check(cancellation)?;
     if entries.len() >= MAX_CACHED_SESSIONS {
         // HashMap iteration is intentionally arbitrary; this is a bounded cache,
         // not an LRU policy. A future eviction policy must preserve session
@@ -357,6 +415,28 @@ pub fn infer(
     infer_with_options(path, device, cache, shape, input, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn infer_with_permit<'a>(
+    _permit: RequestPermit<'a>,
+    path: &str,
+    device: &str,
+    cache: &str,
+    shape: &[i64],
+    input: &[f32],
+    deadline: &Deadline,
+    cancellation: Option<&CancellationToken>,
+) -> Result<Tensor, String> {
+    deadline.check(cancellation)?;
+    let found = devices()?;
+    deadline.check(cancellation)?;
+    let device = if device == "auto" { "CPU" } else { device };
+    if !found.iter().any(|available| available == device) {
+        return Err(format!("unavailable device: {device}"));
+    }
+    let session = cached_session(path, device, cache, shape, deadline, cancellation)?;
+    session.infer(shape, input, deadline, cancellation)
+}
+
 pub fn infer_with_options(
     path: &str,
     device: &str,
@@ -380,17 +460,18 @@ pub fn infer_with_options(
     if !path.ends_with(".onnx") && !path.ends_with(".xml") {
         return Err("expected .onnx or .xml model".into());
     }
-    if cancellation.is_some_and(CancellationToken::is_cancelled) {
-        return Err("inference cancelled".into());
-    }
-    let found = devices()?;
-    let device = if device == "auto" { "CPU" } else { device };
-    if !found.iter().any(|available| available == device) {
-        return Err(format!("unavailable device: {device}"));
-    }
-    let _permit = request_limiter().acquire(cancellation, timeout)?;
-    let session = cached_session(path, device, cache, shape, cancellation)?;
-    session.infer(shape, input, timeout, cancellation)
+    let deadline = Deadline::new(timeout);
+    let permit = request_limiter().acquire(&deadline, cancellation)?;
+    infer_with_permit(
+        permit,
+        path,
+        device,
+        cache,
+        shape,
+        input,
+        &deadline,
+        cancellation,
+    )
 }
 
 pub fn submit(
@@ -410,16 +491,28 @@ pub fn submit_with_options(
     timeout: Option<Duration>,
     cancellation: Option<CancellationToken>,
 ) -> std::io::Result<std::thread::JoinHandle<Result<Tensor, String>>> {
+    let deadline = Deadline::new(timeout);
+    let permit = request_limiter()
+        .acquire(&deadline, cancellation.as_ref())
+        .map_err(|message| {
+            let kind = match message.as_str() {
+                "inference cancelled" => std::io::ErrorKind::Interrupted,
+                "inference timed out" => std::io::ErrorKind::TimedOut,
+                _ => std::io::ErrorKind::Other,
+            };
+            std::io::Error::new(kind, message)
+        })?;
     std::thread::Builder::new()
         .name("mn-openvino".into())
         .spawn(move || {
-            infer_with_options(
+            infer_with_permit(
+                permit,
                 &path,
                 &device,
                 &cache,
                 &input.shape,
                 &input.data,
-                timeout,
+                &deadline,
                 cancellation.as_ref(),
             )
         })
@@ -431,20 +524,109 @@ mod tests {
     use std::sync::{mpsc, Arc};
 
     #[test]
+    fn deadline_preserves_one_budget_across_wait_stages() {
+        let deadline = Deadline::new(Some(Duration::from_millis(40)));
+        std::thread::sleep(Duration::from_millis(10));
+        let first = deadline.remaining().expect("bounded deadline");
+        std::thread::sleep(Duration::from_millis(10));
+        let second = deadline.remaining().expect("bounded deadline");
+        assert!(second < first);
+        assert!(deadline.elapsed() >= Duration::from_millis(20));
+    }
+
+    #[test]
+    fn zero_deadline_expires_before_work() {
+        let deadline = Deadline::new(Some(Duration::ZERO));
+        assert_eq!(deadline.check(None), Err("inference timed out".into()));
+        assert_eq!(
+            deadline.native_timeout_ms(),
+            Err("inference timed out".into())
+        );
+    }
+
+    #[test]
+    fn very_large_deadline_is_bounded_not_unlimited() {
+        let deadline = Deadline::new(Some(Duration::MAX));
+        assert!(deadline.check(None).is_ok());
+        assert!(deadline.native_timeout_ms().is_ok());
+    }
+
+    #[test]
+    fn native_timeout_uses_remaining_budget() {
+        let deadline = Deadline::new(Some(Duration::from_millis(100)));
+        let first = deadline.native_timeout_ms().expect("deadline is active");
+        std::thread::sleep(Duration::from_millis(20));
+        let second = deadline.native_timeout_ms().expect("deadline is active");
+        assert!(second < first);
+        assert!(second > 0);
+    }
+
+    #[test]
+    fn lock_wait_honors_cancellation() {
+        let mutex = Arc::new(Mutex::new(()));
+        let guard = mutex.lock().expect("test lock should succeed");
+        let token = CancellationToken::new();
+        let worker_mutex = Arc::clone(&mutex);
+        let worker_token = token.clone();
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let deadline = Deadline::new(None);
+            let result =
+                lock_with_control(&worker_mutex, &deadline, Some(&worker_token)).map(|_| ());
+            sender.send(result).expect("receiver remains alive");
+        });
+        std::thread::sleep(CONTROL_POLL_INTERVAL * 2);
+        token.cancel();
+        let result = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cancelled lock waiter should finish");
+        assert_eq!(
+            result.expect_err("lock must be cancelled"),
+            "inference cancelled"
+        );
+        drop(guard);
+        thread.join().expect("lock waiter should not panic");
+    }
+
+    #[test]
+    fn lock_wait_honors_timeout() {
+        let mutex = Arc::new(Mutex::new(()));
+        let guard = mutex.lock().expect("test lock should succeed");
+        let worker_mutex = Arc::clone(&mutex);
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let deadline = Deadline::new(Some(Duration::from_millis(10)));
+            let result = lock_with_control(&worker_mutex, &deadline, None).map(|_| ());
+            sender.send(result).expect("receiver remains alive");
+        });
+        let result = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("timed-out lock waiter should finish");
+        assert_eq!(
+            result.expect_err("lock must time out"),
+            "inference timed out"
+        );
+        drop(guard);
+        thread.join().expect("lock waiter should not panic");
+    }
+
+    #[test]
     fn request_limit_blocks_after_bound() {
         let limiter = Arc::new(RequestLimiter::new());
+        let deadline = Deadline::new(None);
         let mut permits = (0..MAX_CONCURRENT_REQUESTS)
             .map(|_| {
                 limiter
-                    .acquire(None, None)
+                    .acquire(&deadline, None)
                     .expect("permit should be available")
             })
             .collect::<Vec<_>>();
         let (sender, receiver) = mpsc::channel();
         let waiting = Arc::clone(&limiter);
         let thread = std::thread::spawn(move || {
+            let deadline = Deadline::new(None);
             let _permit = waiting
-                .acquire(None, None)
+                .acquire(&deadline, None)
                 .expect("released permit should become available");
             sender.send(()).expect("test receiver remains alive");
         });
@@ -458,10 +640,11 @@ mod tests {
     #[test]
     fn request_limit_wait_honors_cancellation() {
         let limiter = Arc::new(RequestLimiter::new());
+        let deadline = Deadline::new(None);
         let _permits = (0..MAX_CONCURRENT_REQUESTS)
             .map(|_| {
                 limiter
-                    .acquire(None, None)
+                    .acquire(&deadline, None)
                     .expect("permit should be available")
             })
             .collect::<Vec<_>>();
@@ -470,7 +653,8 @@ mod tests {
         let waiting = Arc::clone(&limiter);
         let (sender, receiver) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            let result = waiting.acquire(Some(&worker_token), None).map(|_| ());
+            let deadline = Deadline::new(None);
+            let result = waiting.acquire(&deadline, Some(&worker_token)).map(|_| ());
             sender.send(result).expect("test receiver remains alive");
         });
 

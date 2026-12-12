@@ -1,7 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if defined(__clang__)
 #    if __has_include(<openvino/c/openvino.h>)
@@ -192,9 +195,37 @@ static int mn_ov_cancel_and_drain(ov_infer_request_t *request, char *err,
     return 0;
 }
 
+static int mn_ov_elapsed_ms(const struct timespec *started, uint64_t *elapsed) {
+    struct timespec now;
+    if (started == NULL || elapsed == NULL || clock_gettime(CLOCK_MONOTONIC, &now) != 0 ||
+        now.tv_sec < started->tv_sec ||
+        (now.tv_sec == started->tv_sec && now.tv_nsec < started->tv_nsec)) {
+        return 0;
+    }
+    time_t seconds = now.tv_sec - started->tv_sec;
+    long nanos = now.tv_nsec - started->tv_nsec;
+    if (nanos < 0) {
+        if (seconds == 0) {
+            return 0;
+        }
+        --seconds;
+        nanos += 1000000000L;
+    }
+    if ((uintmax_t)seconds > UINT64_MAX / 1000ULL ||
+        (uintmax_t)seconds * 1000ULL > UINT64_MAX - (uintmax_t)nanos / 1000000ULL) {
+        *elapsed = UINT64_MAX;
+    } else {
+        *elapsed = (uint64_t)seconds * 1000ULL + (uint64_t)nanos / 1000000ULL;
+    }
+    return 1;
+}
+
 static int mn_ov_wait(ov_infer_request_t *request, uint64_t timeout_ms,
-                      mn_ov_cancel_fn cancel, void *cancel_context, char *err) {
-    uint64_t elapsed = 0;
+                      const struct timespec *started, mn_ov_cancel_fn cancel,
+                      void *cancel_context, char *err) {
+    if (timeout_ms != 0 && started == NULL) {
+        return mn_ov_cancel_and_drain(request, err, "missing monotonic deadline");
+    }
     for (;;) {
         if (cancel != NULL && cancel(cancel_context) != 0) {
             return mn_ov_cancel_and_drain(request, err, "inference cancelled");
@@ -202,6 +233,10 @@ static int mn_ov_wait(ov_infer_request_t *request, uint64_t timeout_ms,
 
         int64_t wait_ms = 25;
         if (timeout_ms != 0) {
+            uint64_t elapsed = 0;
+            if (!mn_ov_elapsed_ms(started, &elapsed)) {
+                return mn_ov_cancel_and_drain(request, err, "monotonic clock unavailable");
+            }
             if (elapsed >= timeout_ms) {
                 return mn_ov_cancel_and_drain(request, err, "inference timed out");
             }
@@ -219,9 +254,6 @@ static int mn_ov_wait(ov_infer_request_t *request, uint64_t timeout_ms,
             return 1;
         }
         if (status == RESULT_NOT_READY) {
-            if (timeout_ms != 0) {
-                elapsed += (uint64_t)wait_ms;
-            }
             continue;
         }
         if (status == INFER_CANCELLED) {
@@ -360,6 +392,7 @@ int mn_ov_session_infer(void *opaque, const int64_t *dims, size_t rank,
     size_t bytes = 0;
     size_t expected_bytes;
     void *buffer = NULL;
+    struct timespec started;
     int ok = 0;
 
     if (err == NULL) {
@@ -379,6 +412,10 @@ int mn_ov_session_infer(void *opaque, const int64_t *dims, size_t rank,
     REQUIRE(session->output_count <= SIZE_MAX / sizeof(float),
             "output byte size overflow");
     expected_bytes = session->output_count * sizeof(float);
+    if (timeout_ms != 0 && clock_gettime(CLOCK_MONOTONIC, &started) != 0) {
+        snprintf(err, 256, "%s", "monotonic clock unavailable");
+        return 0;
+    }
     if (cancel != NULL && cancel(cancel_context) != 0) {
         snprintf(err, 256, "%s", "inference cancelled");
         return 0;
@@ -391,9 +428,22 @@ int mn_ov_session_infer(void *opaque, const int64_t *dims, size_t rank,
     CHECK(ov_tensor_data(input_tensor, &buffer));
     REQUIRE(buffer != NULL, "missing input storage");
     memcpy(buffer, input, bytes);
+    if (timeout_ms != 0) {
+        uint64_t elapsed = 0;
+        if (!mn_ov_elapsed_ms(&started, &elapsed)) {
+            snprintf(err, 256, "%s", "monotonic clock unavailable");
+            goto done;
+        }
+        if (elapsed >= timeout_ms) {
+            snprintf(err, 256, "%s", "inference timed out");
+            goto done;
+        }
+    }
     CHECK(ov_infer_request_start_async(request));
-    REQUIRE(mn_ov_wait(request, timeout_ms, cancel, cancel_context, err),
-            "inference did not complete");
+    if (!mn_ov_wait(request, timeout_ms, timeout_ms != 0 ? &started : NULL,
+                    cancel, cancel_context, err)) {
+        goto done;
+    }
     CHECK(ov_infer_request_get_output_tensor(request, &output_tensor));
     CHECK(ov_tensor_get_shape(output_tensor, &actual));
     REQUIRE(actual.rank >= 0 && actual.rank <= 8, "output rank limit");
