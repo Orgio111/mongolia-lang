@@ -26,7 +26,7 @@ The first implementation gap that should be specified before coding is C02 langu
 | C02 | Closures and explicit capture semantics | No complete closure capture model | Not implemented | Specify captures, lifetime/ownership dependency, and VM representation |
 | C03 | General multi-field structs, tuples, arbitrary enums and patterns | Current data/nominal implementation is bounded | Partial / gap | Design layout, matching, diagnostics, and execution invariants |
 | C04 | Full generics and traits | Bounded scalar/nominal subset only | Partial / gap | Define inference, specialization, coherence, associated types, and resource limits |
-| C05 | Ownership, borrowing, lifetimes and aliasing | No supported ownership language model | Not implemented | Separate memory-model specification and safety proof obligations |
+| C05 | Source ownership, borrowing, lifetimes and aliasing | Still no supported ownership language model. C05-R1 now hardens internal immutable runtime scope checkpoints and charged value-read boundaries | Ownership language remains `NOT_IMPLEMENTED`; C05-R1 runtime hardening is implemented and verified | Separate source memory model and safety proof obligations before adding syntax |
 | C06 | Complete generic standard library | Small host/builtin surface only | Partial / gap | Establish allocation, ownership, error, complexity and portability contracts |
 | C07 | General native compiler | Native AOT accepts a bounded Linux x86-64 subset | Partial / gap | Broaden MIR/SSA and backend coverage only after semantics stabilize |
 | C08 | Stable C/Rust ABI and general FFI | Selected audited adapters exist | Partial / gap | Ratify ABI/layout/unwinding/ownership contracts |
@@ -69,4 +69,4 @@ The following are release blockers or qualification gaps, not C02 implementation
 - Artifact signing/provenance key and authorized signature are absent.
 - Physical GPU/NPU execution and distributed OpenVINO service behavior remain outside qualification. Current source-level cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, request limiting, and four SDK-backed/unit tests do not replace live hardware or distributed-service tests.
 
-The correct release recommendation remains **HOLD**.
+C05-R1 does not change the release blockers. Hosted CI, target runtime execution, physical GPU/NPU/OpenVINO service qualification, signing, and provenance remain open. The correct release recommendation remains **HOLD**.

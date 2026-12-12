@@ -7,6 +7,49 @@ use super::{
 };
 use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt};
 use std::{borrow::Cow, collections::HashMap};
+
+/// Immutable lexical bindings used by the reference runtime.
+///
+/// Blocks keep a checkpoint into one binding stack instead of cloning every
+/// visible value. Tensor and string copies therefore remain explicit at
+/// `values::read`; source-level references, views, mutation, and ownership syntax
+/// remain unsupported.
+struct Scope<'ast> {
+    bindings: Vec<(&'ast str, Value<'ast>)>,
+}
+
+impl<'ast> Scope<'ast> {
+    fn new() -> Self {
+        Self {
+            bindings: Vec::new(),
+        }
+    }
+
+    fn mark(&self) -> usize {
+        self.bindings.len()
+    }
+
+    fn bind(&mut self, name: &'ast str, value: Value<'ast>, span: &Span) -> Result<(), Error> {
+        self.bindings
+            .try_reserve(1)
+            .map_err(|_| error(span, "E_ALLOCATION", "scope allocation failed"))?;
+        self.bindings.push((name, value));
+        Ok(())
+    }
+
+    fn restore(&mut self, mark: usize) {
+        self.bindings.truncate(mark);
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Value<'ast>> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|(bound_name, _)| *bound_name == name)
+            .map(|(_, value)| value)
+    }
+}
+
 struct Machine<'table, 'ast> {
     signatures: &'table Signatures<'ast>,
     derivatives: &'ast HashMap<String, crate::frontend::Function>,
@@ -58,13 +101,11 @@ impl<'ast> Machine<'_, 'ast> {
             .map(|&(_, f)| f)
             .or_else(|| self.derivatives.get(name))
             .ok_or_else(|| error(span, "E_NAME", "function unavailable"))?;
-        let mut env = HashMap::new();
-        env.try_reserve(args.len())
-            .map_err(|_| error(span, "E_ALLOCATION", "frame allocation failed"))?;
+        let mut env = Scope::new();
         for ((name, _), value) in function.params.iter().zip(args) {
-            env.insert(name.as_str(), value);
+            env.bind(name.as_str(), value, span)?;
         }
-        match self.exec_block(&function.body, &env, depth)? {
+        match self.exec_block(&function.body, &mut env, depth)? {
             Flow::Normal => Ok(Value::Unit),
             Flow::Return(value) => Ok(value),
             Flow::Break | Flow::Continue => Err(error(
@@ -78,116 +119,120 @@ impl<'ast> Machine<'_, 'ast> {
     fn exec_block(
         &mut self,
         statements: &'ast [Stmt],
-        parent: &HashMap<&'ast str, Value<'ast>>,
+        env: &mut Scope<'ast>,
         depth: usize,
     ) -> Result<Flow<'ast>, Error> {
-        let mut env = parent.clone();
-        env.try_reserve(statements.len())
-            .map_err(|_| error(&Span::default(), "E_ALLOCATION", "block allocation failed"))?;
-        for statement in statements {
-            self.fuel.tick(1, &Span::default())?;
-            let flow = match statement {
-                Stmt::TryLet(name, _, expr) => {
-                    match values::propagate(self.eval(expr, &env, depth + 1)?)? {
-                        std::ops::ControlFlow::Continue(value) => {
-                            env.insert(name.as_str(), value);
-                            Flow::Normal
+        let mark = env.mark();
+        let result = (|| {
+            for statement in statements {
+                self.fuel.tick(1, &Span::default())?;
+                let flow = match statement {
+                    Stmt::TryLet(name, _, expr) => {
+                        match values::propagate(self.eval(expr, env, depth + 1)?)? {
+                            std::ops::ControlFlow::Continue(value) => {
+                                env.bind(name.as_str(), value, &expr.span)?;
+                                Flow::Normal
+                            }
+                            std::ops::ControlFlow::Break(value) => Flow::Return(value),
                         }
-                        std::ops::ControlFlow::Break(value) => Flow::Return(value),
                     }
-                }
-                Stmt::Let(name, _, expr) => {
-                    let value = self.eval(expr, &env, depth + 1)?;
-                    env.insert(name.as_str(), value);
-                    Flow::Normal
-                }
-                Stmt::Each(seq, handler) => {
-                    let Value::Seq(data) = self.eval(seq, &env, depth + 1)? else {
-                        return Err(error(&seq.span, "E_TYPE", "invalid iteration value"));
-                    };
-                    for &v in data.iter() {
-                        self.fuel.tick(1, &seq.span)?;
-                        self.call(handler, vec![Value::Int(v)], depth + 1, &seq.span)?;
+                    Stmt::Let(name, _, expr) => {
+                        let value = self.eval(expr, env, depth + 1)?;
+                        env.bind(name.as_str(), value, &expr.span)?;
+                        Flow::Normal
                     }
-                    Flow::Normal
-                }
-                Stmt::If {
-                    condition,
-                    then_body,
-                    else_body,
-                    ..
-                } => {
-                    let condition = self.eval(condition, &env, depth + 1)?;
-                    let Value::Bool(condition) = condition else {
-                        return Err(error(
-                            &Span::default(),
-                            "E_TYPE",
-                            "if condition must be bool",
-                        ));
-                    };
-                    let body = if condition {
-                        then_body.as_slice()
-                    } else {
-                        else_body.as_deref().unwrap_or(&[])
-                    };
-                    self.exec_block(body, &env, depth + 1)?
-                }
-                Stmt::For {
-                    binder,
-                    sequence,
-                    body,
-                    ..
-                } => {
-                    let Value::Seq(data) = self.eval(sequence, &env, depth + 1)? else {
-                        return Err(error(
-                            &sequence.span,
-                            "E_TYPE",
-                            "for requires an integer sequence",
-                        ));
-                    };
-                    let mut loop_flow = Flow::Normal;
-                    for &value in data.iter() {
-                        self.fuel.tick(1, &sequence.span)?;
-                        let mut iteration = env.clone();
-                        iteration.insert(binder.as_str(), Value::Int(value));
-                        match self.exec_block(body, &iteration, depth + 1)? {
-                            Flow::Normal | Flow::Continue => {}
-                            Flow::Break => break,
-                            Flow::Return(value) => {
-                                loop_flow = Flow::Return(value);
-                                break;
+                    Stmt::Each(seq, handler) => {
+                        let Value::Seq(data) = self.eval(seq, env, depth + 1)? else {
+                            return Err(error(&seq.span, "E_TYPE", "invalid iteration value"));
+                        };
+                        for &v in data.iter() {
+                            self.fuel.tick(1, &seq.span)?;
+                            self.call(handler, vec![Value::Int(v)], depth + 1, &seq.span)?;
+                        }
+                        Flow::Normal
+                    }
+                    Stmt::If {
+                        condition,
+                        then_body,
+                        else_body,
+                        ..
+                    } => {
+                        let condition = self.eval(condition, env, depth + 1)?;
+                        let Value::Bool(condition) = condition else {
+                            return Err(error(
+                                &Span::default(),
+                                "E_TYPE",
+                                "if condition must be bool",
+                            ));
+                        };
+                        let body = if condition {
+                            then_body.as_slice()
+                        } else {
+                            else_body.as_deref().unwrap_or(&[])
+                        };
+                        self.exec_block(body, env, depth + 1)?
+                    }
+                    Stmt::For {
+                        binder,
+                        sequence,
+                        body,
+                        ..
+                    } => {
+                        let Value::Seq(data) = self.eval(sequence, env, depth + 1)? else {
+                            return Err(error(
+                                &sequence.span,
+                                "E_TYPE",
+                                "for requires an integer sequence",
+                            ));
+                        };
+                        let mut loop_flow = Flow::Normal;
+                        for &value in data.iter() {
+                            self.fuel.tick(1, &sequence.span)?;
+                            let iteration_mark = env.mark();
+                            env.bind(binder.as_str(), Value::Int(value), &sequence.span)?;
+                            let iteration_result = self.exec_block(body, env, depth + 1);
+                            env.restore(iteration_mark);
+                            match iteration_result? {
+                                Flow::Normal | Flow::Continue => {}
+                                Flow::Break => break,
+                                Flow::Return(value) => {
+                                    loop_flow = Flow::Return(value);
+                                    break;
+                                }
                             }
                         }
+                        loop_flow
                     }
-                    loop_flow
+                    Stmt::Break(_) => Flow::Break,
+                    Stmt::Continue(_) => Flow::Continue,
+                    Stmt::Return(expr) => Flow::Return(if let Some(expr) = expr {
+                        self.eval(expr, env, depth + 1)?
+                    } else {
+                        Value::Unit
+                    }),
+                    Stmt::Expr(expr) => {
+                        self.eval(expr, env, depth + 1)?;
+                        Flow::Normal
+                    }
+                    Stmt::Print(expr) => {
+                        let value = self.eval(expr, env, depth + 1)?;
+                        value.print_line(&mut self.output, &expr.span)?;
+                        Flow::Normal
+                    }
+                };
+                if !matches!(flow, Flow::Normal) {
+                    return Ok(flow);
                 }
-                Stmt::Break(_) => Flow::Break,
-                Stmt::Continue(_) => Flow::Continue,
-                Stmt::Return(expr) => Flow::Return(if let Some(expr) = expr {
-                    self.eval(expr, &env, depth + 1)?
-                } else {
-                    Value::Unit
-                }),
-                Stmt::Expr(expr) => {
-                    self.eval(expr, &env, depth + 1)?;
-                    Flow::Normal
-                }
-                Stmt::Print(expr) => {
-                    let value = self.eval(expr, &env, depth + 1)?;
-                    value.print_line(&mut self.output, &expr.span)?;
-                    Flow::Normal
-                }
-            };
-            if !matches!(flow, Flow::Normal) {
-                return Ok(flow);
             }
-        }
-        Ok(Flow::Normal)
+            Ok(Flow::Normal)
+        })();
+        env.restore(mark);
+        result
     }
     fn eval(
         &mut self,
         expr: &'ast Expr,
-        env: &HashMap<&'ast str, Value<'ast>>,
+        env: &Scope<'ast>,
         depth: usize,
     ) -> Result<Value<'ast>, Error> {
         if depth > MAX_DEPTH {
@@ -201,7 +246,7 @@ impl<'ast> Machine<'_, 'ast> {
             ExprKind::Str(v) => Ok(Value::Str(Cow::Borrowed(v.as_str()))),
             ExprKind::Var(name) => {
                 let value = env
-                    .get(name.as_str())
+                    .lookup(name.as_str())
                     .ok_or_else(|| error(&expr.span, "E_NAME", "binding unavailable"))?;
                 values::read(value, &mut self.fuel, &expr.span)
             }

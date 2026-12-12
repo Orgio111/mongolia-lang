@@ -1,11 +1,11 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C04 accepted bounded subset
-**Verification HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
-**C04 decision:** `C04_ACCEPTANCE_DECISION.md`
+**Phase baseline:** C05-R1 accepted bounded subset
+**Verification HEAD:** pending final C05 commit
+**C05 decision:** `C05_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
-This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through accepted C04 scope, not the ambition of the universal compiler prompt.
+This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C05-R1 scope, not the ambition of the universal compiler prompt.
 
 ## Status vocabulary
 
@@ -25,7 +25,7 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | Lexer/Unicode | `IMPLEMENTED_AND_VERIFIED` | UTF-8, NFC, XID, bilingual aliases, spans, selected confusable checks | `SPEC.md`, `grammar.ebnf`, `crates/mn-core/src/frontend/lexer.rs` | Broader Unicode security policy |
 | Parser/AST | `IMPLEMENTED_PARTIAL` | Bounded expressions/functions/tensors/data/project forms plus C02 `if/else`, ordinary `for`, `break`, and `continue` | `SPEC.md`, `grammar.ebnf`, `C02_SEMANTIC_AMENDMENT.md`, parser source | Broader expressions, loops, closures, and pattern syntax |
 | Type/shape checking | `IMPLEMENTED_PARTIAL` | Scalar and positive static rank-2 tensor checks plus C02 condition, loop-target, scope, return-path, and reachability checks | `SPEC.md`, `C02_SEMANTIC_AMENDMENT.md`, `TYPE_SYSTEM_SPECIFICATION.md`, checker source | Define broader type/control-flow invariants |
-| Reference runtime | `IMPLEMENTED_AND_VERIFIED` | Validated AST execution with depth/fuel/output/allocation bounds and accepted C02 control flow | `SPEC.md`, `C02_ACCEPTANCE_DECISION.md`, runtime source | Broader semantics and differential expansion |
+| Reference runtime | `IMPLEMENTED_AND_VERIFIED` | Validated AST execution with depth/fuel/output/allocation bounds, accepted C02-C04 semantics, and C05-R1 fallible lexical checkpoints that avoid block-wide value cloning | `SPEC.md`, `C02_ACCEPTANCE_DECISION.md`, `C05_SEMANTIC_AMENDMENT.md`, runtime source | Broader semantics and differential expansion |
 | MNVM/MNBC | `IMPLEMENTED_PARTIAL` | Version 5 codec/verifier/executor for accepted C03 multi-field nominal records and C02 scoped control flow; MNBC 1–4 remain decodable for legacy images | `C03_ACCEPTANCE_DECISION.md`, `BYTECODE_SPECIFICATION.md`, `VM_ARCHITECTURE.md`, machine source | Broader control-flow/value support and native parity |
 | Modules/project | `IMPLEMENTED_PARTIAL` | Trusted local project/module path behavior | `MODULE_SYSTEM_SPECIFICATION.md`, project source | Separate compilation and package identity |
 | Generics/traits/nominal data | `IMPLEMENTED_PARTIAL` | Function-level generics support one or two independent scalar parameters over i64, f64, bool, and string with eager specialization; local unary traits and C03 immutable same-scalar records remain bounded | `GENERICS_SPECIFICATION.md`, `TRAIT_SYSTEM_SPECIFICATION.md`, `C04_SEMANTIC_AMENDMENT.md`, `C03_SEMANTIC_AMENDMENT.md` | Generic records with independent parameters, nested generic storage, associated types, trait objects, blanket implementations, and broader coherence |
@@ -37,8 +37,8 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | Package/build ecosystem | `IMPLEMENTED_PARTIAL` | Local project marker/path support; no general registry | `PACKAGE_MANIFEST_SPEC.md`, `PACKAGE_SECURITY_MODEL.md` | Resolver, lockfile, provenance, signatures |
 | Security/supply chain | `IMPLEMENTED_PARTIAL` | Local workflow/SBOM/fuzz/Miri/ASan/runtime gates exist; current cargo-audit scans pass for root/fuzz lockfiles with zero findings | `SECURITY.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, `C01_BUILD_VERIFICATION.md` | Hosted CI repetition, signing, provenance, process isolation |
 | Cross-platform/release | `BLOCKED` | Local cross-target checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; runtime/hosted/signing gates remain HOLD | `V1_RELEASE_READINESS.md`, `RELEASE_QUALIFICATION.md`, `C01_BUILD_VERIFICATION.md` | Hosted target execution and authenticated artifacts |
-| Ownership/borrowing | `NOT_IMPLEMENTED` | Design material only; no supported ownership language | `RUNTIME_MEMORY_MODEL.md`, `DEVICE_RESOURCE_STATE_MACHINE.md` | Normative memory model and implementation |
-| Async/concurrency | `NOT_IMPLEMENTED` | No complete executable language contract | `ASYNC_EXECUTION_MODEL.md`, concurrency proposals | Memory model before syntax |
+| Immutable runtime scope lifetime | `IMPLEMENTED_AND_VERIFIED` | C05-R1 binding stack/checkpoints restore lexical scopes on all block exits; tensor/string reads remain explicit charged copies; no source ownership syntax added | `C05_SEMANTIC_AMENDMENT.md`, `C05_ACCEPTANCE_DECISION.md`, `RUNTIME_MEMORY_MODEL.md` | Broader runtime/resource boundaries only with separate scope |
+| Ownership/borrowing | `NOT_IMPLEMENTED` | No supported source-level ownership, move, borrowing, lifetime, reference, view, mutation, or unsafe language | `RUNTIME_MEMORY_MODEL.md`, `C01_FEATURE_GAP_REPORT.md` | Normative memory model and implementation |
 | GPU hardware | `IMPLEMENTED_PARTIAL` | Bounded physical NVIDIA CUDA worker evidence exists for documented f64 workloads; general GPU backend and Intel OpenVINO GPU/NPU remain unqualified | `GPU_CAPABILITY_MATRIX.md`, `tools/cuda/README.md` | Broaden backend contract and qualify additional hardware/workloads |
 | JIT/hybrid | `DEFERRED_BY_DESIGN` | Proposal only | `COMPILER_ARCHITECTURE.md`, `UNIFIED_ARCHITECTURE.md` | Stable interpreter/VM/native semantics |
 
@@ -48,4 +48,4 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 RELEASE GATE: HOLD
 ```
 
-C04 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use the registry and `C04_ACCEPTANCE_DECISION.md` for exact feature-level evidence, limitations, and acceptance criteria; C03 remains the nominal-data prerequisite.
+C05 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use the registry and `C05_ACCEPTANCE_DECISION.md` for exact feature-level evidence, limitations, and acceptance criteria. Source-level ownership/borrowing remains unimplemented; hosted CI, platform runtime, physical device, signing, and provenance gates keep release `HOLD`.
