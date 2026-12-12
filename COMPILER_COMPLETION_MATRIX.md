@@ -1,11 +1,11 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C05-R1 accepted bounded subset
-**Verification HEAD:** `bb76e61`
-**C05 decision:** `C05_ACCEPTANCE_DECISION.md`
+**Phase baseline:** C06-R1 accepted bounded subset
+**Verification HEAD:** `9f88fc6`
+**C06 decision:** `C06_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
-This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C05-R1 scope, not the ambition of the universal compiler prompt.
+This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C06-R1 scope, not the ambition of the universal compiler prompt.
 
 ## Status vocabulary
 
@@ -33,7 +33,7 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | MLIR/native CPU | `IMPLEMENTED_PARTIAL` | Optional LLVM/MLIR 19.1.7 bounded subsets pass current Phase 16–18 and runner differential on Linux x86-64; C03 multi-field nominal operations return an explicit unsupported diagnostic | `MLIR_TOOLCHAIN_MATRIX.md`, `NATIVE_ABI_SPECIFICATION.md`, `C03_ACCEPTANCE_DECISION.md` | Define native multi-field lowering and broader target support |
 | OpenVINO | `IMPLEMENTED_PARTIAL` | Optional C SDK bridge has cancellation, persistent in-process sessions, bounded request/cache handling; SDK tests pass 4/4 and bounded live CPU qualification covers inference, eight-caller session/cache load, bad-cache recovery, and cancellation | `PHASE_21_1_REPORT.md`, backend source, `C01_BUILD_VERIFICATION.md` | Qualify Intel physical GPU/NPU, cross-process/production cache behavior, and distributed service semantics |
 | LSP/developer tools | `IMPLEMENTED_PARTIAL` | Bounded LSP/debug paths and CLI tooling | `LSP_PROTOCOL_SUPPORT.md`, `DEBUGGER_ARCHITECTURE.md` | Multi-document/full semantic tooling |
-| Standard library | `IMPLEMENTED_PARTIAL` | Small host/builtin/training surface | `STANDARD_LIBRARY_SPECIFICATION.md`, `std/` | Generic portable library contracts |
+| Standard library | `IMPLEMENTED_PARTIAL` | Compiler-owned `std::core`, `math`, `collections`, `string`, `error`, `tensor`, and `nn` surface; C06-R1 verifies documented APIs across reference/MNVM/MNBC and bilingual imports | `STANDARD_LIBRARY_SPECIFICATION.md`, `C06_SEMANTIC_AMENDMENT.md`, `crates/mn-core/tests/c06.rs`, `std/` | Generic portable collections, IO/filesystem/time/random/convert modules, package delivery, and broader tensor/library contracts |
 | Package/build ecosystem | `IMPLEMENTED_PARTIAL` | Local project marker/path support; no general registry | `PACKAGE_MANIFEST_SPEC.md`, `PACKAGE_SECURITY_MODEL.md` | Resolver, lockfile, provenance, signatures |
 | Security/supply chain | `IMPLEMENTED_PARTIAL` | Local workflow/SBOM/fuzz/Miri/ASan/runtime gates exist; current cargo-audit scans pass for root/fuzz lockfiles with zero findings | `SECURITY.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, `C01_BUILD_VERIFICATION.md` | Hosted CI repetition, signing, provenance, process isolation |
 | Cross-platform/release | `BLOCKED` | Local cross-target checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; runtime/hosted/signing gates remain HOLD | `V1_RELEASE_READINESS.md`, `RELEASE_QUALIFICATION.md`, `C01_BUILD_VERIFICATION.md` | Hosted target execution and authenticated artifacts |
@@ -48,4 +48,4 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 RELEASE GATE: HOLD
 ```
 
-C05 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use the registry and `C05_ACCEPTANCE_DECISION.md` for exact feature-level evidence, limitations, and acceptance criteria. Source-level ownership/borrowing remains unimplemented; hosted CI, platform runtime, physical device, signing, and provenance gates keep release `HOLD`.
+C06 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use the registry and `C06_ACCEPTANCE_DECISION.md` for exact feature-level evidence, limitations, and acceptance criteria. Source-level ownership/borrowing remains unimplemented; hosted CI, platform runtime, physical device, signing, and provenance gates keep release `HOLD`.
