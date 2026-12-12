@@ -46,7 +46,7 @@ impl Value<'_> {
             Self::Str(v) => append(v)?,
             Self::Maybe(x) => match x {
                 Some(v) => append(&format!("Some({v})"))?,
-                None => append("None")?,
+                Option::None => append("None")?,
             },
             Self::Outcome(x) => append(&format!("{x:?}"))?,
             Self::Seq(v) | Self::Set(v) => {
@@ -80,7 +80,7 @@ impl Value<'_> {
             Self::Nominal(tag, fields) => {
                 append_output(
                     out,
-                    match tag {
+                    match *tag {
                         0 => "Record(",
                         1 => "First(",
                         _ => "Second(",
@@ -330,7 +330,8 @@ pub(super) fn data<'a>(
             _ => Err(error(span, "E_TYPE", "invalid nominal payload")),
         },
         Tag => match values.as_slice() {
-            [Value::Nominal(tag @ (1 | 2), _)] => Ok(Value::Int(i64::from(*tag - 1))),
+            [Value::Nominal(1, _)] => Ok(Value::Int(0)),
+            [Value::Nominal(2, _)] => Ok(Value::Int(1)),
             _ => Err(error(span, "E_TYPE", "invalid nominal tag")),
         },
         Field(index) => match values.as_slice() {
@@ -363,7 +364,7 @@ pub(super) fn propagate(
     use std::ops::ControlFlow;
     match value {
         Value::Maybe(Some(x)) | Value::Outcome(Ok(x)) => Ok(ControlFlow::Continue(Value::Int(x))),
-        v @ (Value::Maybe(None) | Value::Outcome(Err(_))) => Ok(ControlFlow::Break(v)),
+        v @ (Value::Maybe(Option::None) | Value::Outcome(Err(_))) => Ok(ControlFlow::Break(v)),
         _ => Err(error(
             &Span::default(),
             "E_TYPE",
