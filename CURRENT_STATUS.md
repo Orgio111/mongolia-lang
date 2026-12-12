@@ -1,0 +1,81 @@
+# Mongolia-lang current status
+
+**Status date:** 2026-12-12
+**Repository:** `Orgio111/mongolia-lang`
+**Branch:** `security-remediation-20261209`
+**Verification baseline before this documentation update:** `0721fba67d12469316e6bf30e22c4359cacd2b38`
+**Workspace version:** `0.4.0-dev.3`
+**Release gate:** `HOLD`
+
+This is the canonical current-status index. Earlier phase, V1, and audit reports are historical evidence for the snapshot named in each report; they do not override this document or the actual source tree. The exact commit used for any later release decision must be captured with `git rev-parse HEAD` at verification time.
+
+## Implemented and locally verified
+
+The bounded C02-C06 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations.
+
+The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
+
+- `cargo metadata --locked`
+- `cargo check --workspace --locked`
+- `cargo build --workspace --locked`
+- `cargo build --workspace --release --locked`
+- `cargo test --workspace --locked`
+- `cargo test --workspace --release --locked`
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `python3 scripts/verify.py`
+- `python3 scripts/verify_install.py`
+- `python3 scripts/security/check_workflows.py`
+- `python3 scripts/release/check_sbom.py`
+- `python3 -m compileall -q scripts tools`
+- `git diff --check`
+
+Additional bounded local evidence recorded in the linked reports:
+
+- `cargo-audit 0.22.1` scanned `Cargo.lock` and `fuzz/Cargo.lock`; both reported zero findings.
+- OpenVINO 2025.4.0 SDK-backed tests passed, including bounded CPU inference, same-process session/cache reuse, concurrent callers, bad-cache recovery, and cooperative cancellation.
+- LLVM/MLIR 19.1.7 bounded Linux x86-64 qualification passed for the documented subset.
+- Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification.
+- Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
+
+## Explicit qualification boundaries
+
+These states are intentional and must not be reported as PASS:
+
+| Area | Current state | Meaning |
+|---|---|---|
+| Hosted GitHub Actions runtime | `NOT_EXECUTED` | Workflow source/static policy checks pass locally; hosted runner/billing execution was not run. |
+| Windows/macOS/AArch64/WASM runtime | `NOT_EXECUTED` | Local cross-target compile checks exist, but native runtime/archive qualification was not run. |
+| Physical Intel GPU | `NOT QUALIFIED` | OpenVINO device enumeration is not physical Intel GPU inference evidence. |
+| Physical Intel NPU | `NOT QUALIFIED` | No NPU hardware execution was available. |
+| OpenVINO distributed service | `NOT IMPLEMENTED / NOT APPLICABLE` | The repository has no distributed service/worker protocol to qualify. |
+| Artifact signing and hosted provenance | `NOT EXECUTED` | No authorized signing key or hosted attestation was supplied. Verification-only tooling is present. |
+| General ownership/borrowing and package registry | `NOT_IMPLEMENTED` | These are compiler roadmap gaps, not fixed by documentation or bounded runtime scope. |
+| JIT/hybrid execution | `DEFERRED_BY_DESIGN` | No executable JIT is claimed. |
+
+The OpenVINO SDK and MLIR tools are external prerequisites, not repository binaries. The currently qualified local paths were selected explicitly:
+
+```text
+OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/openvino
+MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin
+```
+
+Their preflight availability does not replace workload, hardware, hosted, or release qualification.
+
+## Known documentation/source caveat
+
+One remaining `panic!` occurrence is in a test-only impossible branch at `crates/mn-core/src/frontend/project.rs:662`. It is not on the production user-input path. Current documentation must describe this accurately; no claim is made that every test-only assertion or `unwrap`/`expect` has been removed.
+
+The user-global Cargo configuration injects nightly-only flags and a wrapper, so reproducible local validation uses isolated `HOME`, `CARGO_HOME`, target directory, and wrapper variables. This is an environment hazard outside the repository, not a source failure.
+
+## Release decision
+
+The local bounded development baseline is healthy within the stated Linux scope, but the project is not an authenticated v1.0 release candidate. Keep:
+
+```text
+RELEASE GATE: HOLD
+```
+
+Open release blockers are hosted CI evidence, cross-platform runtime qualification, physical Intel GPU/NPU qualification, authorized artifact signing/provenance, and the intentionally unsupported compiler/ecosystem scope documented in `COMPILER_FEATURE_REGISTRY.json` and `KNOWN_LIMITATIONS.md`.
+
+See `RELEASE_QUALIFICATION.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, and `COMPILER_COMPLETION_MATRIX.md` for the detailed matrices.

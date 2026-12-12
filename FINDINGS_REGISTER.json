@@ -1,7 +1,7 @@
 {
   "schema": "mongolia.security.finding.v1",
   "repository": "Orgio111/mongolia-lang",
-  "generated_at": "2026-12-11",
+  "generated_at": "2026-12-12",
   "release_gate": "HOLD",
   "findings": [
     {
@@ -17,7 +17,7 @@
       "root_cause": "Committed inventory and SPDX data did not match both locked workspaces.",
       "remediation": "Regenerated inventory, SPDX, third-party notices, and license review from Cargo.lock.",
       "evidence": ["scripts/release/inventory.py", "scripts/release/check_sbom.py"],
-      "test_result": "PASS: 28 registry identities, 23 production packages, 38 notices",
+      "test_result": "PASS: 28 registry identities, 23 production packages, 39 notices",
       "residual_risk": "SBOM does not replace signed provenance.",
       "closure": "closed"
     },

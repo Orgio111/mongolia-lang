@@ -2,7 +2,7 @@
 
 Candidate version: `0.4.0-dev.3`
 
-Current source is a development release. This document records local evidence and does not promote it to `v1.0.0`.
+Current source is a development release. This document records local evidence for the `0.4.0-dev.3` bounded Linux x86-64 scope and does not promote it to `v1.0.0`. The canonical status index is [`CURRENT_STATUS.md`](CURRENT_STATUS.md).
 
 ## Required gates
 
@@ -24,7 +24,7 @@ Current source is a development release. This document records local evidence an
 | Physical CUDA | PASS, bounded | RTX 4050 Laptop GPU, CUDA 13.5.79/NVRTC 13, `compute_89`; f64 VM comparison and sanitizer checks passed for documented workloads |
 | MLIR | PASS / PARTIAL | LLVM/MLIR 19.1.7 current toolchain; Phase 16/17/18 and runner differential pass for bounded Linux x86-64 CPU scope |
 | Cross-platform archives | BLOCKED / PARTIAL | Pinned local `cargo check` passed for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; runtime/archive and hosted execution not run |
-| Artifact signing | NOT EXECUTED | no authorized key supplied; BUILD.json now records source commit and optional hosted workflow identity |
+| Artifact signing | NOT EXECUTED | no authorized key supplied; unsigned archive metadata/checksums verify, but `verify_provenance.py` correctly returns `HOLD` without a signature |
 | Hosted CI | NOT EXECUTED | no hosted run evidence in this qualification |
 
 ## Decision

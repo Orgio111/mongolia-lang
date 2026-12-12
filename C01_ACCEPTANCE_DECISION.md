@@ -1,9 +1,11 @@
 # C01 Acceptance Decision
 
 **Phase:** C01 — Repository Recovery and Baseline
-**Verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
+**Historical verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Branch:** `security-remediation-20261209`
-**Date:** 2026-12-11
+**Date:** 2026-12-11 (historical C01 decision)
+
+> Current status and later local evidence are indexed by [`CURRENT_STATUS.md`](CURRENT_STATUS.md).
 
 ## Decision
 

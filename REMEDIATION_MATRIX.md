@@ -1,6 +1,6 @@
 # Remediation matrix
 
-Date: 2026-12-11
+Date: 2026-12-12
 
 | Finding / area | Root fix | Evidence | State |
 |---|---|---|---|

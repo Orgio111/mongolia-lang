@@ -1,6 +1,8 @@
 # C01 Security Findings and Residual Risks
 
-**Verification baseline:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
+**Historical verification baseline:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
+
+> For current status and post-baseline evidence, see [`CURRENT_STATUS.md`](CURRENT_STATUS.md) and [`RELEASE_QUALIFICATION.md`](RELEASE_QUALIFICATION.md).
 **Assessment type:** Defensive repository and compiler baseline review
 **Important:** These are evidence-based residual risks and qualification gaps. They are not all confirmed exploitable vulnerabilities, and no new VXN identifier or CVSS score is assigned by C01.
 
@@ -65,9 +67,9 @@ Current default workspace checks pass. OpenVINO 2025.4 SDK-backed boundary tests
 
 - **Status:** FIXED AND VERIFIED LOCALLY
 - **Impact:** A violated internal transformation invariant could terminate the process rather than return a diagnostic.
-- **Evidence:** The two reported `panic!` sites were replaced with an AST assertion in the parser test and `Result<_, Error>` diagnostics in project source/test helper paths. `grep -R "panic!(" crates --include='*.rs'` returns no matches.
-- **Remediation:** Preserve Result-based diagnostics for source/project paths; keep ordinary invalid input covered by regression and stress tests.
-- **Verification:** Pinned debug/release workspace tests and strict Clippy pass; no crate `panic!` occurrences remain. This does not claim that all `.unwrap()`/`.expect()` in test-only or invariant code are audited.
+- **Evidence:** The production source/project paths use `Result<_, Error>` diagnostics. One test-only impossible branch remains at `crates/mn-core/src/frontend/project.rs:662` and is not reachable from ordinary user input.
+- **Remediation:** Preserve Result-based diagnostics for source/project paths; keep ordinary invalid input covered by regression and stress tests. Treat test-only assertions separately from production input handling.
+- **Verification:** Pinned debug/release workspace tests and strict Clippy pass. A source grep finds one test-only `panic!`; no production user-input panic was identified. This does not claim that all `.unwrap()`/`.expect()` in test-only or invariant code are audited.
 
 ### Unicode confusable policy is intentionally limited
 

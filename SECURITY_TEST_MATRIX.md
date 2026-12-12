@@ -1,6 +1,6 @@
 # Security test matrix
 
-Date: 2026-12-11
+Date: 2026-12-12
 
 Status values are evidence states, not forecasts. `PASS` means command executed and returned success.
 
@@ -14,7 +14,7 @@ Status values are evidence states, not forecasts. `PASS` means command executed 
 | LSP unit tests | `cargo test -p mn-lsp --locked` | PASS | 4 tests |
 | LSP process protocol | `python3 scripts/phase22_protocol.py target/debug/mn-lsp` | PASS | UTF-8, UTF-16, diagnostics, formatting, shutdown |
 | Advisory scan | standalone `cargo-audit 0.22.1 audit --file Cargo.lock` and fuzz lockfile | PASS | 1,641 advisories loaded; 23 + 16 dependencies scanned; 0 findings |
-| SBOM identity | `scripts/release/inventory.py`, `check_sbom.py` | PASS | 28 registry identities, 23 production packages, 38 notices |
+| SBOM identity | `scripts/release/inventory.py`, `check_sbom.py` | PASS | 28 registry identities, 23 production packages, 39 notices |
 | Miri | `cargo +nightly miri test -p mn-core --lib` | PASS | 50 passed, 3 ignored; Rust code only |
 | AddressSanitizer | nightly `mn-core` stress test | PASS | 3 tests; local Linux |
 | Fuzz targets | `cargo +nightly fuzz run`, 5,000 runs each | PASS | lexer, parser, runtime, bytecode, project; no crash found in bounded runs |

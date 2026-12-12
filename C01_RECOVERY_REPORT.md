@@ -1,7 +1,9 @@
 # C01 Recovery Report
 
+> Historical C01 report. Current source status and later evidence are indexed by [`CURRENT_STATUS.md`](CURRENT_STATUS.md).
+
 **Repository:** `Orgio111/mongolia-lang`
-**Verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
+**Historical verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Branch:** `security-remediation-20261209`
 **Date:** 2026-12-11
 
@@ -34,7 +36,7 @@ The recovery does not mean the universal compiler mandate is complete. It establ
 
 ## 3. Git and source integrity
 
-The C02–C04 implementation commits are present at the recorded HEAD. Current remediation has three source/checker files and documentation updates pending commit; no user changes were overwritten. No force push, tag, or release operation was performed.
+The C02–C04 implementation commits are present at the recorded historical HEAD. The later remediation was committed separately; no user changes were overwritten. No force push, tag, or release operation was performed for this historical report.
 
 `git grep` found no tracked source/configuration merge conflict markers. Broad filesystem matches were intentional content in a fuzz corpus and a third-party license, not unresolved conflicts. Cargo manifests and lockfile remained intact; no blind lockfile regeneration was used.
 

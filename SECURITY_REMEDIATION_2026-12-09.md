@@ -34,7 +34,7 @@ The local default workspace, `.mn` conformance checks, root/fuzz advisory scans,
 - Five fuzz targets completed bounded 5,000-run campaigns without a crash artifact. This is bounded local evidence, not exhaustive fuzz qualification.
 - Miri completed `mn-core` library tests: 50 passed, 3 ignored. ASan stress completed 3 tests.
 - Process-level LSP protocol regression passed for UTF-8, UTF-16, diagnostics, formatting, and shutdown.
-- Native/OpenVINO boundary tests and MLIR execution passed on local x86_64 Linux. OpenVINO SDK preflight found CPU/GPU devices and four backend tests passed; historical Python conformance is retained as dated evidence. `MAX_CONCURRENT_REQUESTS = 4` bounds in-process adapter requests and its regression test passes. Physical GPU/NPU numerical execution, live cancellation/load, persistent sessions under load, cache corruption/concurrency, and distributed service qualification remain out of scope.
+- Native/OpenVINO boundary tests and MLIR execution passed on local x86_64 Linux. OpenVINO SDK preflight found CPU/GPU devices and four backend tests passed; historical Python conformance is retained as dated evidence. `MAX_CONCURRENT_REQUESTS = 4` bounds in-process adapter requests and its regression test passes. The bounded live CPU qualification also covers cancellation, persistent same-process sessions/cache reuse, eight concurrent callers, and bad-cache recovery. Physical Intel GPU/NPU numerical execution, cross-process/production cache semantics, and distributed service qualification remain out of scope.
 
 ## Validation
 

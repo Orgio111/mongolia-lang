@@ -1,5 +1,9 @@
 # Current development status
 
+> **Canonical current status:** See [`CURRENT_STATUS.md`](CURRENT_STATUS.md) for the 0.4.0-dev.3 source baseline, local verification results, open qualification gaps, and release decision. The dated phase entries below are historical snapshots unless they explicitly identify the current source.
+
+The current workspace version is `0.4.0-dev.3`. The local bounded C02-C06 implementation and security qualification pass within the Linux x86-64 boundaries recorded in `CURRENT_STATUS.md`; `RELEASE GATE: HOLD` remains in effect.
+
 Phase 17 develops the optional Linux x86-64 CPU executable target on phase-17-native-cpu. See PHASE_17_REPORT.md for the local gate and external verification limits. The following entries describe their named snapshots.
 
 Phase 16 targets 0.4.0-dev.1 on phase-16-mlir. The optional MLIR 19.1.7 path passes the local Linux CPU conformance gate for the documented subset. PHASE_16_REPORT.md and MLIR_TOOLCHAIN_MATRIX.md describe what ran. V0.3_RELEASE_READINESS.md retains the prior public release decision.
@@ -16,7 +20,7 @@ The recovered Phase 12 branch includes verified typed MIR and MNBC 1 execution. 
 
 Current branch: Phase 11 development, 0.2.0-dev.1. See PHASE_11_REPORT.md and TEST_VERIFICATION_REPORT.md. The earlier entries describe their named snapshots.
 
-**Current compiler 0.1.2.** Phase 10 prepared the release kit. [Release readiness](RELEASE_READINESS.md) is the current gate decision. Earlier entries below record earlier snapshots.
+**Historical compiler 0.1.2.** Phase 10 prepared the release kit. [Release readiness](RELEASE_READINESS.md) records that historical gate decision. The current workspace status is in [`CURRENT_STATUS.md`](CURRENT_STATUS.md).
 
 **Compiler v0.1.1 · architecture edition v3.0.** Phase 9 stabilized the validated AST interpreter. See the [Phase 9 results](PHASE_9_REPORT.md), [release limits](KNOWN_LIMITATIONS.md) and [Phase 10 entry criteria](PHASE_10_READINESS.md).
 

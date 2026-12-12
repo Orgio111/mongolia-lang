@@ -1,8 +1,10 @@
 # C01 Build Verification
 
-**Verification baseline HEAD:** `6e90ae5a277d2e66c8f17a0f2ed84884a59114e3`
+**Historical verification baseline HEAD:** `6e90ae5a277d2e66c8f17a0f2ed84884a59114e3`
 **Branch:** `security-remediation-20261209`
-**Date:** 2026-12-11
+**Date:** 2026-12-11 (historical C01 report)
+
+> Current status and later local evidence are indexed by [`CURRENT_STATUS.md`](CURRENT_STATUS.md) and [`RELEASE_QUALIFICATION.md`](RELEASE_QUALIFICATION.md).
 **Environment:** Linux x86-64, CachyOS, glibc 2.44, pinned Rust `1.100.0` (`rustc 1.100.0`, `cargo 1.100.0`); commands used isolated HOME/Cargo config to avoid user-global nightly-only flags
 
 ## Current remediation status

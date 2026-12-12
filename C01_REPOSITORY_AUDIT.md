@@ -1,5 +1,6 @@
-# C01 Repository Auditrajim4.
+# C01 Repository Audit
 
+> Historical C01 report. Current source status and later evidence are indexed by [`CURRENT_STATUS.md`](CURRENT_STATUS.md).
 
 **Phase:** C01 — Repository Recovery and Baseline
 **Decision scope:** Source audit, implementation inventory, baseline verification, and recovery planning only
@@ -7,7 +8,7 @@
 **Repository:** `Orgio111/mongolia-lang`
 **Remote:** `git@github.com:Orgio111/mongolia-lang.git`
 **Branch:** `security-remediation-20261209`
-**Verification baseline HEAD:** `6e90ae5a277d2e66c8f17a0f2ed84884a59114e3`
+**Historical verification baseline HEAD:** `6e90ae5a277d2e66c8f17a0f2ed84884a59114e3`
 **Verification HEAD subject:** `Complete bounded compiler phases C02-C04`
 
 ## Current remediation note
@@ -177,7 +178,7 @@ C01 preserves dated reports for provenance. Current pinned build/audit evidence 
 - `Cargo.toml` parsed and workspace metadata succeeded under `--locked`.
 - `Cargo.lock` is usable for locked builds; no blind lockfile regeneration was performed.
 - `git grep` found no tracked merge conflict markers in source/configuration files. The broad filesystem matches were intentional fuzz-corpus/license text.
-- The worktree was clean before the current remediation edits; source/checker and report updates are now pending commit.
+- The worktree was clean before the historical remediation edits; those source/checker and report updates were committed after this snapshot.
 - No missing source module was fabricated and no empty backend crate was created.
 
 ## 10. C01 boundary and next phase

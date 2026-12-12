@@ -1,6 +1,8 @@
 # C01 Feature Gap Report
 
-**Verification baseline:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
+> Historical C01 gap report. Current source status and later evidence are indexed by [`CURRENT_STATUS.md`](CURRENT_STATUS.md).
+
+**Historical verification baseline:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
 **Purpose:** Compare the universal compiler mandate with actual source evidence without starting C02.
 
 ## Current remediation note

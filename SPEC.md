@@ -1,6 +1,8 @@
 # Mongolia v0.1 language specification
 
-For compiler 0.2.0-dev.1 the normative LANGUAGE_SPECIFICATION_UPDATE.md extends the foundation below. grammar.ebnf includes explicit numeric conversions.
+> This is the normative supported-subset specification, not the workspace release version. The current workspace is `0.4.0-dev.3`; see [`CURRENT_STATUS.md`](CURRENT_STATUS.md) for current implementation and qualification status.
+
+For the historical compiler 0.2.0-dev.1, `LANGUAGE_SPECIFICATION_UPDATE.md` extended the foundation below. grammar.ebnf includes explicit numeric conversions.
 
 **Specification 0.1, revision 1.** Compiler 0.1.2 implements the same source language and observables as compiler 0.1.1. The historical foundation rules below are normative. The compiler and specification use separate version identifiers. See [VERSIONING.md](VERSIONING.md).
 

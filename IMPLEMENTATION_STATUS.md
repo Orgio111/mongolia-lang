@@ -1,6 +1,8 @@
-# Implementation status after Phase 8
+# Historical implementation status after Phase 8
 
-**Current patch level is v0.1.1.** See [Phase 9](PHASE_9_REPORT.md) for new verification. The remainder records the Phase 8 capability inventory.
+> This document preserves the Phase 8/9 snapshot. It is not the current repository status. See [`CURRENT_STATUS.md`](CURRENT_STATUS.md) and the source-linked C06 registry for the current `0.4.0-dev.3` bounded implementation.
+
+**Historical patch level:** v0.1.1. See [Phase 9](PHASE_9_REPORT.md) for the verification belonging to that snapshot. The remainder records the Phase 8 capability inventory.
 
 | Classification | Capabilities | Verification boundary |
 |---|---|---|
