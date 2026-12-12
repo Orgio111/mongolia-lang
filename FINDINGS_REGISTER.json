@@ -63,7 +63,7 @@
       "confidence": "high",
       "status": "IMPLEMENTED_PARTIAL",
       "verification": "DYNAMICALLY CONFIRMED",
-      "commit": "PENDING_C09_IMPLEMENTATION_SHA",
+      "commit": "6836d7c3ba91ec090af9d5b8bfa354bd2485162a",
       "component": "mn-backend-openvino",
       "root_cause": "OpenVINO is an external optional SDK and broader hardware/service semantics are outside the bounded adapter.",
       "remediation": "Added checked C FFI/session lifecycle, cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, request limiting, admission before worker creation, one absolute deadline, cancellation-aware host waits, monotonic native timeout tracking, request drain on cancellation/timeout, and an environment-gated live qualification test. Exact OpenVINO 2025.4.0 SDK path was verified before SDK build.",
