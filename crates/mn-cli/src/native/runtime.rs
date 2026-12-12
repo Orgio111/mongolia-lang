@@ -63,11 +63,14 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr().lock(), "{}", trap_message(trap));
         return ExitCode::from(1);
     }
-    if out.failed || io::stdout().lock().write_all(out.text.as_bytes()).is_err() {
+    if out.failed {
         let _ = writeln!(io::stderr().lock(), "Native output failed");
-        ExitCode::from(2)
-    } else {
-        ExitCode::SUCCESS
+        return ExitCode::from(2);
     }
+    if let Err(error) = io::stdout().lock().write_all(out.text.as_bytes()) {
+        let _ = writeln!(io::stderr().lock(), "{error}");
+        return ExitCode::from(2);
+    }
+    ExitCode::SUCCESS
 }
 include!("sites.rs");

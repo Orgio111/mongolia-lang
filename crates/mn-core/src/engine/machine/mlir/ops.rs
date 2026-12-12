@@ -177,7 +177,12 @@ impl Writer {
             Local(id) => locals
                 .get(id)
                 .map(|value| value.name.clone())
-                .ok_or_else(|| invalid("invalid MLIR local slot"))?,
+                .ok_or_else(|| {
+                    unsupported(
+                        span,
+                        "local read across MLIR block boundary is not supported",
+                    )
+                })?,
             Const(k) => match &m.constants[k] {
                 Literal::Int(x) => self.integer(*x),
                 Literal::Float(bits) => self.val(format!("arith.constant 0x{bits:016X} : f64")),

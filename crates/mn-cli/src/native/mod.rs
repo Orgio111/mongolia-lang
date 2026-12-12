@@ -116,14 +116,26 @@ fn run(command: &mut Command) -> io::Result<()> {
 }
 
 fn tool(name: &str) -> io::Result<PathBuf> {
-    let path = match env::var_os("MN_MLIR_TOOLS") {
-        Some(dir) => fs::canonicalize(dir)?.join(name),
-        None => PathBuf::from(format!("{name}-19")),
+    let path = if name == "mlir-opt" {
+        match env::var_os("MN_MLIR_OPT") {
+            Some(path) => fs::canonicalize(path).map_err(|e| {
+                io::Error::other(format!("MN_MLIR_OPT: LLVM 19.1.7 required ({e})"))
+            })?,
+            None => match env::var_os("MN_MLIR_TOOLS") {
+                Some(dir) => fs::canonicalize(dir)?.join(name),
+                None => PathBuf::from(format!("{name}-19")),
+            },
+        }
+    } else {
+        match env::var_os("MN_MLIR_TOOLS") {
+            Some(dir) => fs::canonicalize(dir)?.join(name),
+            None => PathBuf::from(format!("{name}-19")),
+        }
     };
     let v = Command::new(&path)
         .arg("--version")
         .output()
-        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+        .map_err(|e| io::Error::other(format!("{}: LLVM 19.1.7 required ({e})", path.display())))?;
     if !v.status.success()
         || !String::from_utf8_lossy(&v.stdout).lines().any(|l| {
             l.split_whitespace()

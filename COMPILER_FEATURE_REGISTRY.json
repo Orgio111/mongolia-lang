@@ -1,9 +1,9 @@
 {
   "registry_version": 1,
-  "phase": "C06-R1",
+  "phase": "C07-R1",
   "generated_at": "2026-12-12",
   "repository": "Orgio111/mongolia-lang",
-  "head": "0721fba67d12469316e6bf30e22c4359cacd2b38",
+  "head": "d33bccdd1bbb13085d8e2795e3b03a4cd760baaa",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -247,15 +247,15 @@
       "status": "IMPLEMENTED_PARTIAL",
       "specification": ["MLIR_TOOLCHAIN_MATRIX.md", "MIR_TO_MLIR_LOWERING.md"],
       "source_files": ["crates/mn-core/src/engine/machine/mlir/mod.rs", "crates/mn-core/src/engine/machine/mlir/ops.rs", "crates/mn-cli/src/mlir.rs"],
-      "tests": ["scripts/phase16_mlir.py", "mlir_cfg_runner_differential", "cargo build --release -p mn-cli --features mlir"],
+      "tests": ["scripts/phase16_mlir.py", "mlir_cfg_runner_differential", "cargo build --locked --release -p mn-cli --features mlir"],
       "backends": ["LLVM/MLIR 19.1.7", "Linux x86-64 CPU"],
-      "known_limitations": ["External tools are required; current qualification uses LLVM/MLIR 19.1.7; supported modules and operations are bounded; C03 multi-field nominal operations are explicitly unsupported; no GPU or cross-platform runtime qualification."],
-      "dependencies": ["MN_MLIR_TOOLS", "mlir-opt 19.1.7", "LLVM runtime libraries"],
+      "known_limitations": ["External tools are required; current qualification uses LLVM/MLIR 19.1.7; supported modules and operations are bounded; cross-block local reads are rejected with E_MLIR until block arguments are implemented; C03 multi-field nominal operations are explicitly unsupported; no GPU or cross-platform runtime qualification."],
+      "dependencies": ["MN_MLIR_TOOLS", "optional MN_MLIR_OPT", "mlir-opt 19.1.7", "LLVM runtime libraries"],
       "security_risks": ["External executables are a trust boundary and must be version-checked and sourced safely."],
       "performance_implications": ["Lowering and external process startup add build/runtime overhead; measurements are local."],
-      "required_completion_work": ["Expand lowering only after common semantics and verifier contracts are stable."],
-      "acceptance_criteria": ["Qualified tools report 19.1.7 and bounded MLIR results match MNVM/reference outputs."],
-      "evidence": ["Current qualification: Phase 16 verified 23 deterministic modules", "Current qualification: Phase 17 verified 27 cases x 4 profiles", "Current qualification: Phase 18 verified 3,322 cases per lane", "Current qualification: MLIR CFG runner differential 1 passed", "Current toolchain: LLVM/MLIR 19.1.7 under MN_MLIR_TOOLS"]
+      "required_completion_work": ["Implement block arguments or equivalent SSA transport only after a bounded semantic contract is ratified; expand lowering only after common verifier contracts are stable."],
+      "acceptance_criteria": ["Qualified tools report 19.1.7 and bounded MLIR results match MNVM/reference outputs; unsupported CFG values return source-level diagnostics."],
+      "evidence": ["C07_BUILD_VERIFICATION.md", "C07_NATIVE_COMPILER_REPORT.md", "Phase 16: 23 deterministic modules and bounded CFG rejection passed", "MLIR CFG runner differential passed", "Current toolchain: LLVM/MLIR 19.1.7 under MN_MLIR_TOOLS"]
     },
     {
       "id": "backend.native_cpu_bounded",
@@ -264,15 +264,15 @@
       "status": "IMPLEMENTED_PARTIAL",
       "specification": ["NATIVE_ABI_SPECIFICATION.md", "LINKER_INTEGRATION.md", "PHASE_17_REPORT.md"],
       "source_files": ["crates/mn-cli/src/native/mod.rs", "crates/mn-cli/src/native/runtime.rs"],
-      "tests": ["scripts/phase17_native.py", "scripts/phase18_kernel_check.py"],
+      "tests": ["scripts/phase17_native.py --all-levels", "scripts/phase18_kernel_check.py", "C07_BUILD_VERIFICATION.md"],
       "backends": ["Linux x86-64 GNU", "LLVM/MLIR 19.1.7"],
-      "known_limitations": ["Acyclic bounded subset only; C03 multi-field nominal lowering is not implemented; no general language lowering, cross-compilation, shared-library output, or GPU kernels."],
+      "known_limitations": ["Acyclic bounded subset only; cross-block local reads are rejected with E_MLIR; C03 multi-field nominal lowering is not implemented; no general language lowering, cross-compilation, shared-library output, or GPU kernels."],
       "dependencies": ["MLIR/LLVM tools", "Rust 1.100.0 contract", "C linker"],
       "security_risks": ["Generated/native boundaries require ABI and trap/error-contract validation."],
       "performance_implications": ["Native path is the basis for local optimization measurements but is not a general performance qualification."],
-      "required_completion_work": ["Broaden common MIR/SSA and target support only after language semantics are specified."],
-      "acceptance_criteria": ["Bounded native cases match MNVM across qualified optimization levels and reject unsupported input."],
-      "evidence": ["Current bounded qualification: Phase 16 verified 23 deterministic modules", "Current bounded qualification: Phase 17 verified 27 cases x 4 profiles", "Current bounded qualification: Phase 18 verified 3,322 cases per lane", "Current bounded qualification: MLIR CFG runner differential 1 passed", "External LLVM/MLIR 19.1.7 toolchain remains a prerequisite outside the repository"]
+      "required_completion_work": ["Broaden common MIR/SSA, block-value transport, and target support only after language semantics are specified."],
+      "acceptance_criteria": ["Bounded native cases match MNVM across qualified optimization levels and reject unsupported input with source-level diagnostics; tool selection and output failures are deterministic."],
+      "evidence": ["C07_BUILD_VERIFICATION.md", "C07_NATIVE_COMPILER_REPORT.md", "Phase 17: 27 cases x O0-O3 matched MNVM with ABI/ELF/cleanup checks", "Native MN_MLIR_OPT override and stdout-failure parity passed", "External LLVM/MLIR 19.1.7 toolchain remains a prerequisite outside the repository"]
     },
     {
       "id": "backend.openvino_local_sdk",

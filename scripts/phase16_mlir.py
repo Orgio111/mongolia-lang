@@ -2,11 +2,11 @@
 
 import argparse
 import os
-from pathlib import Path
 import random
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSES = [
@@ -20,7 +20,14 @@ PASSES = [
 
 
 def run(*args, data=None, env=None):
-    return subprocess.run(args, input=data, capture_output=True, timeout=40, env=env)
+    return subprocess.run(
+        args,
+        input=data,
+        capture_output=True,
+        timeout=40,
+        env=env,
+        check=False,
+    )
 
 
 def ok(*args, **options):
@@ -59,7 +66,10 @@ def compare(binary, tools, runtime, source, env):
         vm.stderr,
     )
     if vm.returncode:
-        code = re.search(rb"Error\[(\w+)\]", vm.stderr)[1]
+        error = re.search(rb"Error\[(\w+)\]", vm.stderr)
+        if error is None:
+            raise AssertionError(vm.stderr)
+        code = error[1]
         trap = re.fullmatch(rb"(\w+) @(\d+)\.\.(\d+)\n", result.stderr)
         assert trap and trap[1] == code
         start, end = map(int, trap.groups()[1:])
@@ -153,6 +163,7 @@ def main():
         )
         negatives = [
             (program("print([[1.0,2.0]] @ [[1.0]]);"), "E_SHAPE"),
+            (program("let x=1;if true{print(x);}print(x);"), "E_MLIR"),
             (program("let r=main();"), "E_MLIR"),
             (program("print(i64(2.5));"), "E_MLIR"),
             (program("print([[" + ",".join(["1.0"] * 17) + "]]);"), "E_MLIR"),

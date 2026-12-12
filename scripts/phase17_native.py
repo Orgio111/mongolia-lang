@@ -1,17 +1,36 @@
 """Compare host ELF executables against MNVM. Requires the Phase 17 build toolchain."""
 import argparse
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 from phase16_mlir import ROOT, program, scalar_and_tensor_cases
 
 
 def run(*args, env=None):
-    p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+    p = subprocess.run(
+        args,
+        env=env,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
     return p.returncode, p.stdout, p.stderr
+
+
+def run_to_full(*args, env=None):
+    with open("/dev/full", "wb") as sink:
+        p = subprocess.run(
+            args,
+            env=env,
+            stdout=sink,
+            stderr=subprocess.PIPE,
+            timeout=60,
+            check=False,
+        )
+    return p.returncode, b"", p.stderr
 
 
 def verify(mn, tools, tmp, all_levels=False):
@@ -58,6 +77,7 @@ def verify(mn, tools, tmp, all_levels=False):
             assert run(exe) == (0, b"[[-5.551115123125783e-17]]\n", b"")
             exe.unlink()
     for text, code in [(program("print([[1.0,2.0]] @ [[1.0]]);"), b"E_SHAPE"),
+                       (program("let x=1;if true{print(x);}print(x);"), b"E_MLIR"),
                        (program("print(i64(2.5));"), b"E_MLIR")]:
         src.write_text(text)
         status, out, err = build()
@@ -65,6 +85,8 @@ def verify(mn, tools, tmp, all_levels=False):
 
     src.write_bytes((ROOT / "examples/matmul.mn").read_bytes())
     assert build(environment=dict(env, MN_MLIR_TOOLS=str(tmp / "missing")))[0] == 2
+    invalid_opt = build(environment=dict(env, MN_MLIR_OPT=str(tmp / "missing-opt")))
+    assert invalid_opt[0] == 2 and b"19.1.7" in invalid_opt[2] and not exe.exists()
     wrong = tmp / "incompatible-llvm"
     wrong.mkdir()
     (wrong / "mlir-opt").symlink_to("/bin/true")
@@ -111,6 +133,11 @@ def verify(mn, tools, tmp, all_levels=False):
         job.communicate(timeout=60)
     assert sorted(job.returncode for job in jobs) == [0, 2]
     assert run(dst) == run(exe) and not list(other.glob(".mn-native-*"))
+
+    if Path("/dev/full").exists():
+        expected_full = run_to_full(mn, "run", src, "--backend", "vm")
+        native_full = run_to_full(exe)
+        assert expected_full[0] == native_full[0] == 2 and expected_full[1:] == native_full[1:]
 
     # Installed standalone application, no compiler, original source or tools in PATH.
     installed = other / "app"

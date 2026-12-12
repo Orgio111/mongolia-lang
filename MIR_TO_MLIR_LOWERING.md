@@ -1,6 +1,6 @@
 # MIR legality and observable behavior
 
-Start from a validated, closed program with a unit entry. Verify every MIR function, then lower only functions reachable through calls or either match arm from entry. Traverse all blocks in each retained function and preserve function, block and evaluation order. Local bindings and temporary windows map to typed SSA values. At block entries only function parameters remain available.
+Start from a validated, closed program with a unit entry. Verify every MIR function, then lower only functions reachable through calls or either match arm from entry. Traverse all blocks in each retained function and preserve function, block and evaluation order. Local bindings and temporary windows map to typed SSA values within the block that defines them. At block entries only function parameters remain available; a local read that crosses a CFG edge is rejected with a source-level E_MLIR diagnostic until block arguments or equivalent SSA transport is implemented.
 
 | MIR family | Lowering |
 | --- | --- |
@@ -9,7 +9,7 @@ Start from a validated, closed program with a unit entry. Verify every MIR funct
 | Numeric comparisons and Boolean operators | Signed integer or ordered float comparison. Boolean conjunction and complement operate on i1. |
 | Static rank-two f64 tensors | At most 16 elements per value. Pack row-major cells in a fixed vector. Matmul uses separate multiplies and adds in ascending contraction index from positive zero. No FMA or reassociation. |
 | Calls and returns | One internal func per retained MIR function. Stable numeric symbols and block names. |
-| Forward Jump/Branch | cf branches, no values carried across edges. Back edges are rejected. |
+| Forward Jump/Branch | cf branches; no values are carried across edges, and cross-block local reads are rejected before emission. Back edges are rejected. |
 | Two-arm match on i64 payloads | Two-lane i64 representation holds arm and payload. scf.if executes exactly the selected handler. |
 | Output and traps | Private host functions handle buffered formatting and the first language error. Error calls carry the original half-open source byte span. Commit output only after entry returns. |
 

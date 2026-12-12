@@ -3,7 +3,7 @@
 **Status date:** 2026-12-12
 **Repository:** `Orgio111/mongolia-lang`
 **Branch:** `security-remediation-20261209`
-**Verification baseline before this documentation update:** `0721fba67d12469316e6bf30e22c4359cacd2b38`
+**Verification baseline before the C07 update:** `d33bccdd1bbb13085d8e2795e3b03a4cd760baaa`
 **Workspace version:** `0.4.0-dev.3`
 **Release gate:** `HOLD`
 
@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C06 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations.
+The bounded C02-C07 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 specifically qualifies the existing Linux x86-64 native AOT subset; it does not claim a general native compiler.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -34,7 +34,7 @@ Additional bounded local evidence recorded in the linked reports:
 
 - `cargo-audit 0.22.1` scanned `Cargo.lock` and `fuzz/Cargo.lock`; both reported zero findings.
 - OpenVINO 2025.4.0 SDK-backed tests passed, including bounded CPU inference, same-process session/cache reuse, concurrent callers, bad-cache recovery, and cooperative cancellation.
-- LLVM/MLIR 19.1.7 bounded Linux x86-64 qualification passed for the documented subset.
+- LLVM/MLIR 19.1.7 bounded Linux x86-64 qualification passed for the documented subset; C07 phase16/17 suites passed after native tool override, CFG diagnostic, and stdout-failure fixes.
 - Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 
@@ -78,4 +78,4 @@ RELEASE GATE: HOLD
 
 Open release blockers are hosted CI evidence, cross-platform runtime qualification, physical Intel GPU/NPU qualification, authorized artifact signing/provenance, and the intentionally unsupported compiler/ecosystem scope documented in `COMPILER_FEATURE_REGISTRY.json` and `KNOWN_LIMITATIONS.md`.
 
-See `RELEASE_QUALIFICATION.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, and `COMPILER_COMPLETION_MATRIX.md` for the detailed matrices.
+See `C07_BUILD_VERIFICATION.md`, `C07_NATIVE_COMPILER_REPORT.md`, `RELEASE_QUALIFICATION.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, and `COMPILER_COMPLETION_MATRIX.md` for the detailed matrices.
