@@ -24,14 +24,13 @@ Phase 15 trains one seven-parameter 1→2→1 square-activation model on CPU f64
 
 Experimental MLIR output admits acyclic closed CPU programs, 512 expanded MIR instructions, up to 16 cells per static f64 matrix, and the operations listed in MIR_TO_MLIR_LOWERING.md. The external conformance runner is verified on Linux x86-64. Native executable distribution, GPU lowering, runtime bufferization, large shapes and full standard-library lowering remain open.
 
-## Phase 20 development checkpoint
+## Phase 20/C13 device qualification checkpoint
 
-Unverified GPU hardware. Single operation per context, synchronous pageable transfers, no pinned host buffers, cross-device copies, shared pool, or aggregate VRAM limit.
+C13 re-executed the existing strict-f64 CUDA worker on an NVIDIA GeForce RTX 4050 Laptop GPU using CUDA 13.5.79/NVRTC `compute_89`. English/Mongolian parity, rectangular matmul, elementwise operations, sum, malformed protocol, bounded failures, cleanup, and `compute-sanitizer` passed. This remains one-operation-per-context development infrastructure with synchronous pageable transfers, no pinned host buffers, persistent residency, stream overlap, context reuse, device-loss recovery, aggregate VRAM limit, f32 support, or performance qualification.
 
-## Phase 21
+## Phase 21 WebGPU
 
-Only native WebGPU on software Vulkan has executed transpose. Browser, physical
-GPU, arithmetic and cross-device CUDA comparisons remain open.
+The WebGPU worker remains transpose-only and external-dependency based. Historical Mesa/lavapipe evidence exists, but the C13 rerun was blocked because the current Python environment has no `wgpu` module. Browser WebGPU, current physical WebGPU, arithmetic, and cross-device comparisons remain open.
 
 ## Phase 22
 

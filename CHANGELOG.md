@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C13 bounded GPU/device qualification
+
+Re-executed the existing strict-f64 CUDA worker on an NVIDIA RTX 4050 with CUDA 13.5.79/NVRTC `compute_89`. English/Mongolian parity, rectangular matmul, elementwise arithmetic, sum, malformed protocol rejection, bounded failure diagnostics, cleanup, and `compute-sanitizer` passed. Fixed `tools/cuda/check_host.sh` executable mode. Current WebGPU rerun is blocked because Python `wgpu` is not installed. General GPU, NPU, hosted CI, cross-platform runtime, signing, and provenance remain outside qualification. See `C13_BUILD_VERIFICATION.md` and `C13_ACCEPTANCE_DECISION.md`.
+
 ## 0.4.0-dev.3 · C12 automatic differentiation qualification
 
 Accepted bounded first-order pure scalar and static rank-2 `f64` AD evidence. Added six Rust regression tests for `grad`, `jvp`, `vjp`, bilingual aliases, graph-edge behavior, controlled rejection, and reference/MNVM/MNBC parity. Independent analytical and centered finite-difference checks passed. Fixed benchmark Cargo artifact discovery for hashed release `.rlib` output. Higher-order, control-flow/effect, multi-parameter, dynamic tensor, hosted, cross-platform, signing, and provenance gates remain outside scope. See `C12_BUILD_VERIFICATION.md` and `C12_ACCEPTANCE_DECISION.md`.

@@ -1,8 +1,8 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C12 accepted bounded first-order AD qualification after C11 static rank-2 tensor qualification
-**C12 verification baseline:** `f56a232e7937da1f4a8b339bdb9644f25e0849ef`
-**C12 decision:** `C12_ACCEPTANCE_DECISION.md`
+**Phase baseline:** C13 accepted bounded physical CUDA qualification after C12 bounded first-order AD qualification
+**C13 verification baseline:** `b44a577b829b1b614bc820a563cb9472e15fe401`
+**C13 decision:** `C13_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
 This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C12 scope, not the ambition of the universal compiler prompt.
@@ -41,7 +41,7 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | Immutable runtime scope lifetime | `IMPLEMENTED_AND_VERIFIED` | C05-R1 binding stack/checkpoints restore lexical scopes on all block exits; tensor/string reads remain explicit charged copies | `C05_SEMANTIC_AMENDMENT.md`, `C05_ACCEPTANCE_DECISION.md`, `RUNTIME_MEMORY_MODEL.md` | Broader runtime/resource boundaries only with separate scope |
 | Explicit immutable move | `IMPLEMENTED_AND_VERIFIED` | C05-R2 consumes local/parameter string and rank-2 tensor bindings; read-after-move and repeated move return `E_MOVE`; reference/MNVM/MNBC parity and MNBC v6 opcode 37 verified | `SPEC.md`, `C05_SEMANTIC_AMENDMENT.md`, `C05_ACCEPTANCE_DECISION.md`, `BYTECODE_SPECIFICATION.md` | Add only with separate contracts: borrowing, lifetimes, mutation, collections, native/device ownership |
 | Ownership/borrowing | `IMPLEMENTED_PARTIAL` | Bounded explicit move exists; general ownership, borrowing, lifetimes, references/views, mutation, implicit moves, and unsafe language remain unsupported | `SPEC.md`, `RUNTIME_MEMORY_MODEL.md`, `C01_FEATURE_GAP_REPORT.md` | Normative borrow/alias/drop model and implementation |
-| GPU hardware | `IMPLEMENTED_PARTIAL` | Bounded physical NVIDIA CUDA worker evidence exists for documented f64 workloads; OpenVINO Add inference passed on local Intel UHD `GPU.0` and NVIDIA RTX 4050 `GPU.1`; general GPU backend, NPU, and broad workloads remain unqualified | `GPU_CAPABILITY_MATRIX.md`, `tools/cuda/README.md`, `C09_BUILD_VERIFICATION.md` | Broaden backend contract and qualify additional hardware/workloads |
+| GPU hardware | `IMPLEMENTED_PARTIAL` | C13 re-executed bounded physical NVIDIA CUDA worker evidence on RTX 4050 for f64 elementwise, sum, rectangular matmul, malformed protocol, failure diagnostics, cleanup, and sanitizer checks; WebGPU is blocked because Python `wgpu` is absent; OpenVINO Add inference remains bounded on local Intel UHD `GPU.0` and NVIDIA RTX 4050 `GPU.1`; NPU and broad GPU semantics remain unqualified | `C13_BUILD_VERIFICATION.md`, `C13_ACCEPTANCE_DECISION.md`, `GPU_CAPABILITY_MATRIX.md`, `tools/cuda/README.md` | Qualify WebGPU when its external dependency is available and define any broader backend contract before implementation |
 | JIT/hybrid | `DEFERRED_BY_DESIGN` | Proposal only | `COMPILER_ARCHITECTURE.md`, `UNIFIED_ARCHITECTURE.md` | Stable interpreter/VM/native semantics |
 
 ## Release gate
@@ -50,4 +50,4 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 RELEASE GATE: HOLD
 ```
 
-C12 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for exact AD evidence; use `C11_ACCEPTANCE_DECISION.md` for tensor evidence and `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing and public FFI remain unimplemented; hosted CI, platform runtime, physical device, signing, and provenance gates keep release `HOLD`.
+C13 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C13_ACCEPTANCE_DECISION.md` and `C13_BUILD_VERIFICATION.md` for exact device evidence; use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for AD evidence, `C11_ACCEPTANCE_DECISION.md` for tensor evidence, and `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing and public FFI remain unimplemented; WebGPU, hosted CI, platform runtime, NPU, signing, and provenance gates keep release `HOLD`.

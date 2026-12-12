@@ -22,7 +22,8 @@ Current source is a development release. This document records local evidence fo
 | OpenVINO physical GPU | PASS, bounded | OpenVINO Add inference passed on enumerated `GPU.0` Intel UHD iGPU and `GPU.1` NVIDIA RTX 4050 dGPU; generic `GPU` alias also resolved and passed. This is not broad backend qualification. |
 | OpenVINO NPU | NOT QUALIFIED | No Intel NPU hardware/plugin execution evidence |
 | OpenVINO distributed service | NOT IMPLEMENTED / NOT APPLICABLE | No service/API/worker protocol exists in repository |
-| Physical CUDA | PASS, bounded | RTX 4050 Laptop GPU, CUDA 13.5.79/NVRTC 13, `compute_89`; f64 VM comparison and sanitizer checks passed for documented workloads |
+| Physical CUDA | PASS, bounded, C13 re-executed | RTX 4050 Laptop GPU, driver `620.85.02`, CUDA 13.5.79/NVRTC 13, `compute_89`; English/Mongolian parity, f64 elementwise/sum, rectangular matmul, malformed protocol, bounded failures, cleanup, and `compute-sanitizer` checks passed for documented workloads. See `C13_BUILD_VERIFICATION.md`. |
+| WebGPU | BLOCKED | C13 worker probe/conformance could not start because Python `wgpu` is not installed; no current adapter evidence. Historical bounded lavapipe evidence remains separate. |
 | MLIR | PASS / PARTIAL | LLVM/MLIR 19.1.7 current toolchain; Phase 16/17/18 and runner differential pass for bounded Linux x86-64 CPU scope |
 | Cross-platform archives | BLOCKED / PARTIAL | Pinned local `cargo check` passed for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; runtime/archive and hosted execution not run |
 | Artifact signing | NOT EXECUTED | no authorized key supplied; unsigned archive metadata/checksums verify, but `verify_provenance.py` correctly returns `HOLD` without a signature |

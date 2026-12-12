@@ -3,7 +3,7 @@
 **Status date:** 2026-12-13
 **Repository:** `Orgio111/mongolia-lang`
 **Branch:** `security-remediation-20261209`
-**Verification baseline before the C12 update:** `f56a232e7937da1f4a8b339bdb9644f25e0849ef`
+**Verification baseline before the C13 update:** `b44a577b829b1b614bc820a563cb9472e15fe401`
 **Workspace version:** `0.4.0-dev.3`
 **Release gate:** `HOLD`
 
@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C12 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
+The bounded C02-C13 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C13 re-executes the existing physical CUDA worker contract on the local RTX 4050 and records WebGPU as blocked when its external Python dependency is absent. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -42,7 +42,7 @@ Additional bounded local evidence recorded in the linked reports:
 - `C10 CPU evidence passed: 23 MLIR modules, 27 native cases at O0-O3, 3,322 sanitizer kernel cases per dispatch lane, and two current strict 4x4 benchmark gates. See `C10_BUILD_VERIFICATION.md` and `verification/c10/`.
 - `C11` tensor evidence passed: 8 focused tests cover bilingual rank-2 `f64` arithmetic, rectangular matmul, transpose/sum, static diagnostics, limits, dynamic/N-D rejection, C05 move compatibility, and reference/MNVM/MNBC parity. See `C11_BUILD_VERIFICATION.md` and `verification/c11/`.
 - `C12` AD evidence passed: 6 focused tests cover scalar/tensor `grad`, `jvp`, `vjp`, bilingual aliases, repeated/disconnected graph edges, rejection limits, and reference/MNVM/MNBC parity. Independent numerical checks covered 24 scalar and 6 tensor coordinates; benchmark artifact resolution and 12 workloads passed. See `C12_BUILD_VERIFICATION.md` and `verification/c12/`.
-- Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
+- C13 physical NVIDIA CUDA evidence passed for the documented RTX 4050 f64 worker workloads, including bilingual/rectangular parity, malformed protocol, failure diagnostics, cleanup, and `compute-sanitizer`; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 
 ## Explicit qualification boundaries
@@ -62,6 +62,7 @@ These states are intentional and must not be reported as PASS:
 | General ownership/borrowing and package registry | `NOT_IMPLEMENTED` | Borrowing, lifetimes, references/views, mutation, collection moves, and registry behavior remain compiler roadmap gaps. |
 | JIT/hybrid execution | `DEFERRED_BY_DESIGN` | No executable JIT is claimed. |
 | C11 tensor scope | `PASS, bounded` | Static positive rank-2 CPU `f64` tensor behavior and backend parity passed; dynamic/N-D/view/device features remain outside scope. See `C11_ACCEPTANCE_DECISION.md`. |
+| C13 physical CUDA | `PASS, bounded` | RTX 4050 worker parity, protocol rejection, failure diagnostics, cleanup, partial-block operations, and `compute-sanitizer` passed. WebGPU rerun is blocked by missing Python `wgpu`; see `C13_BUILD_VERIFICATION.md`. |
 
 The OpenVINO SDK and MLIR tools are external prerequisites, not repository binaries. The current C09 local paths are explicit and bounded; they do not replace live workload, hardware, hosted, or release qualification:
 
@@ -71,6 +72,10 @@ MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin
 ```
 
 Their preflight availability does not replace workload, hardware, hosted, or release qualification.
+
+## C13 device qualification caveat
+
+The C13 CUDA result is limited to the strict-f64 worker and recorded Linux RTX 4050 workloads. The WebGPU worker could not be rerun because the current Python environment has no `wgpu` module. No general GPU, NPU, f32, device residency, stream overlap, device-loss, or hardware performance claim is made.
 
 ## Known documentation/source caveat
 

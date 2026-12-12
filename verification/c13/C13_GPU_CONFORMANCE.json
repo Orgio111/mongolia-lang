@@ -1,0 +1,59 @@
+{
+  "phase": "C13",
+  "scope": "bounded GPU and device qualification",
+  "verification_date": "2026-12-13",
+  "repository": "Orgio111/mongolia-lang",
+  "source_baseline": "b44a577b829b1b614bc820a563cb9472e15fe401",
+  "branch": "security-remediation-20261209",
+  "target": "x86_64-unknown-linux-gnu",
+  "release_gate": "HOLD",
+  "cuda": {
+    "status": "PASS_BOUNDED",
+    "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "driver": "620.85.02",
+    "compute_capability": "8.9",
+    "cuda_toolkit": "13.5.79",
+    "ptx_architecture": "compute_89",
+    "workloads": [
+      "English VM parity matmul",
+      "Mongolian VM parity matmul",
+      "rectangular 2x3 @ 3x2 matmul",
+      "f64 elementwise add/subtract/multiply/divide",
+      "f64 sum",
+      "partial-block 65-cell element operation",
+      "exceptional signed-zero input",
+      "malformed/truncated/extra protocol rejection",
+      "budget and invalid-device failure diagnostics",
+      "independent worker concurrency"
+    ],
+    "sanitizer": {
+      "tool": "compute-sanitizer memcheck",
+      "status": "PASS",
+      "error_summary": "0 errors"
+    }
+  },
+  "cuda_host_driver_double": {
+    "status": "PASS",
+    "command": "bash tools/cuda/check_host.sh /tmp/mn-target-c13/debug/mn"
+  },
+  "webgpu": {
+    "status": "BLOCKED",
+    "reason": "Python module wgpu is not installed",
+    "observed_error": "ModuleNotFoundError: No module named 'wgpu'",
+    "physical_adapter": "NOT_EXECUTED"
+  },
+  "not_claimed": [
+    "general GPU compiler",
+    "f32",
+    "persistent device residency",
+    "stream overlap",
+    "context reuse",
+    "device-loss recovery",
+    "GPU performance qualification",
+    "NPU execution",
+    "hosted CI",
+    "cross-platform runtime",
+    "artifact signing",
+    "provenance"
+  ]
+}

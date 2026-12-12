@@ -1,10 +1,10 @@
 {
   "registry_version": 1,
-  "phase": "C12",
-  "status": "ACCEPTED_FOR_BOUNDED_SCOPE",
+  "phase": "C13",
+  "status": "ACCEPTED_FOR_BOUNDED_PHYSICAL_CUDA_SCOPE",
   "generated_at": "2026-12-13",
   "repository": "Orgio111/mongolia-lang",
-  "head": "17404ad795e0c54b2571b36277fd8ef1160bdb4d",
+  "head": "b44a577b829b1b614bc820a563cb9472e15fe401",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -435,15 +435,15 @@
       "status": "IMPLEMENTED_PARTIAL",
       "specification": ["GPU_CAPABILITY_MATRIX.md", "PORTABLE_GPU_ARCHITECTURE.md", "DEVICE_RESOURCE_STATE_MACHINE.md"],
       "source_files": ["crates/mn-core/src/engine/device.rs", "GPU_CAPABILITY_MATRIX.md"],
-      "tests": [],
-      "backends": [],
-      "known_limitations": ["Physical evidence is limited to the NVIDIA CUDA strict-f64 worker workloads documented in GPU_CAPABILITY_MATRIX.md; no general f32/residency/stream/device-loss/performance claim, and Intel OpenVINO GPU/NPU remains unqualified."],
+      "tests": ["C13_BUILD_VERIFICATION.md", "verification/c13/C13_GPU_CONFORMANCE.json", "bash tools/cuda/check_host.sh /tmp/mn-target-c13/debug/mn", "compute-sanitizer physical CUDA checks"],
+      "backends": ["NVIDIA CUDA 13.5.79", "NVIDIA GeForce RTX 4050", "strict f64 worker"],
+      "known_limitations": ["C13 physical evidence is limited to the recorded NVIDIA CUDA strict-f64 worker workloads; WebGPU rerun is blocked by missing Python wgpu; no general f32/residency/stream/device-loss/performance claim, and Intel OpenVINO NPU remains unqualified."],
       "dependencies": ["backend-specific compiler/runtime", "actual device and driver"],
       "security_risks": ["Device buffers, async lifetimes, device loss, and OOM handling are not qualified."],
       "performance_implications": ["No hardware speedup claim is valid without measured device execution."],
-      "required_completion_work": ["Define one backend contract, implement it, and qualify on actual hardware."],
+      "required_completion_work": ["Keep the bounded CUDA contract reproducible; qualify WebGPU only when its external dependency and adapter are available; define any broader backend contract before implementation."],
       "acceptance_criteria": ["Device discovery, allocation, dispatch, synchronization, errors, and cleanup pass on a named physical target."],
-      "evidence": ["GPU_CAPABILITY_MATRIX.md", "C01_BUILD_VERIFICATION.md", "tools/cuda/README.md"]
+      "evidence": ["C13_BUILD_VERIFICATION.md", "C13_ACCEPTANCE_DECISION.md", "verification/c13/C13_GPU_CONFORMANCE.json", "GPU_CAPABILITY_MATRIX.md", "tools/cuda/README.md"]
     },
     {
       "id": "runtime.jit_hybrid",
