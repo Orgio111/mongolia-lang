@@ -69,17 +69,20 @@ enum Op {
     Unreachable,
 }
 impl Op {
+    #[allow(clippy::match_like_matches_macro)]
     fn terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Jump(_)
-                | Self::Branch(..)
-                | Self::Return
-                | Self::UnitReturn
-                | Self::ForEnter(..)
-                | Self::ForNext(..)
-                | Self::Unreachable
-        )
+        if let Self::Jump(_)
+        | Self::Branch(..)
+        | Self::Return
+        | Self::UnitReturn
+        | Self::ForEnter(..)
+        | Self::ForNext(..)
+        | Self::Unreachable = self
+        {
+            true
+        } else {
+            false
+        }
     }
     fn symbol(self) -> Option<char> {
         Some(match self {
@@ -407,7 +410,7 @@ fn verify<T: Instruction>(
                                     locals.resize(index + 1, None);
                                 }
                                 match &locals[index] {
-                                    Some(Type::I64) | None => {
+                                    Some(Type::I64) | Option::None => {
                                         locals[index] = Some(Type::I64);
                                         true
                                     }

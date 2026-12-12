@@ -169,7 +169,7 @@ mod tests {
                 let actual = execute(&format!("fn main(){{print(({a}){op}({b}));}}"));
                 match expected {
                     Some(value) => assert_eq!(actual.unwrap(), format!("{value}\n")),
-                    None => assert!(actual.is_err()),
+                    Option::None => assert!(actual.is_err()),
                 }
             }
         }

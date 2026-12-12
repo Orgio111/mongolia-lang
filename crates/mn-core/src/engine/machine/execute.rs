@@ -191,8 +191,9 @@ impl Executable {
                             .ok_or_else(|| invalid("invalid constant index"))?,
                     )),
                     Local(k) => {
-                        let v = f
+                        let v: &Value<'_> = f
                             .locals
+                            .as_slice()
                             .get(k)
                             .ok_or_else(|| invalid("invalid local slot"))?;
                         if let Value::Tensor { data, .. } = v {
@@ -203,7 +204,7 @@ impl Executable {
                     Each(id) => {
                         let v = f.pop()?;
                         let (data, index) = match (f.iteration.take(), v) {
-                            (None, Value::Seq(data)) => (data, 0),
+                            (Option::None, Value::Seq(data)) => (data, 0),
                             (Some(state), Value::Unit) => state,
                             _ => return Err(invalid("invalid iteration continuation")),
                         };
@@ -307,7 +308,7 @@ impl Executable {
                             .len()
                             .checked_sub(n)
                             .ok_or_else(|| invalid("invalid builtin arity"))?;
-                        let args = &f.stack[start..];
+                        let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
                         let op = crate::frontend::Builtin::from_id(id)
                             .ok_or_else(|| invalid("unknown builtin"))?;
                         use crate::frontend::Builtin::{AdFill, Transpose};

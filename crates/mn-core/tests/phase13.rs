@@ -68,12 +68,10 @@ fn nominal_module_access_and_exhaustive_dispatch() {
     let files = [("types", lib)];
     let src="import types as t;fn bad(x:i64)->i64{return x/0;}fn double(x:i64)->i64{return x+x;}fn main(){let a:t::Cell<i64>=t::wrap(21);let b:t::Side<i64>=t::Side::Right(a.value);print(match b{Right(k)=>double(k),Left(j)=>bad(j)});}";
     parity(src, &files, "42\n");
-    reject(
-        &src.replace("Left(j)=>", "Right(j)=>"),
-        &files,
-        "E_EXHAUSTIVE",
-    );
-    reject(&src.replace("a.value", "a.hidden"), &files, "E_TYPE");
+    let missing_arm = src.replace("Left(j)=>", "Right(j)=>");
+    reject(missing_arm.as_str(), &files, "E_EXHAUSTIVE");
+    let hidden_field = src.replace("a.value", "a.hidden");
+    reject(hidden_field.as_str(), &files, "E_TYPE");
     reject(
         "struct A<T>{v:T}struct B<T>{v:T}fn main(){let x:B<i64>=A::new(1);}",
         &[],

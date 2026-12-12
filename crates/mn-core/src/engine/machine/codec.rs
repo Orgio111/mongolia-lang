@@ -192,7 +192,8 @@ impl Executable {
         let m = &self.0;
         let mut out = MAGIC.to_vec();
         let version = format_version(m);
-        out[4] = version;
+        *out.get_mut(4)
+            .ok_or_else(|| invalid("bytecode header is truncated"))? = version;
         word(&mut out, m.entry)?;
         word(&mut out, m.constants.len())?;
         let mut items = m
@@ -210,7 +211,8 @@ impl Executable {
                     out.push(2);
                     out.extend_from_slice(&x.to_le_bytes());
                 }
-                Literal::Bool(x) => out.extend_from_slice(&[3, u8::from(*x)]),
+                Literal::Bool(true) => out.extend_from_slice(&[3, 1]),
+                Literal::Bool(false) => out.extend_from_slice(&[3, 0]),
                 Literal::Text(x) => {
                     out.push(4);
                     word(&mut out, x.len())?;

@@ -46,7 +46,7 @@ impl Sources {
             .files
             .partition_point(|(base, _, _)| *base <= err.span.start)
             .checked_sub(1)?;
-        let (base, path, text) = &self.files[i];
+        let (base, path, text) = self.files.get(i)?;
         let mut local = err.clone();
         local.span = Span {
             start: err.span.start - base,
@@ -361,7 +361,7 @@ fn resolve_statements(
             Stmt::Print(e) | Stmt::Return(Some(e)) | Stmt::Expr(e) => {
                 resolve(e, module, scopes, &local, names, 0)?;
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(None) => {}
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(Option::None) => {}
         }
     }
     Ok(())
@@ -657,8 +657,9 @@ mod derivative_resolution {
             ["$ad:grad:алдагдал", "$ad:jvp:алдагдал", "$ad:vjp:алдагдал"]
         );
         let p = parser::parse(src).unwrap();
-        let Stmt::Print(expr) = &p[0].body[0] else {
-            unreachable!()
+        let expr = match p.first().and_then(|function| function.body.first()) {
+            Some(Stmt::Print(expr)) => expr,
+            _ => panic!("expected print statement"),
         };
         assert_eq!(
             src.get(expr.span.start..expr.span.end),
@@ -685,7 +686,8 @@ mod derivative_resolution {
         let src = "import lib; fn main(){print(vjp(lib::loss)(1.0, [[2.0]]));}";
         let lib = "module lib; fn loss(x:f64)->f64{return x;}";
         assert_eq!(calls(src, lib).unwrap_err().code, "E_PRIVATE");
-        let e = calls(src, &lib.replace("fn", "pub fn")).unwrap_err();
+        let public_lib = lib.replace("fn", "pub fn");
+        let e = calls(src, public_lib.as_str()).unwrap_err();
         assert_eq!(e.code, "E_TYPE");
         assert_eq!(src.get(e.span.start..e.span.end), Some("[[2.0]]"));
     }
