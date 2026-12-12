@@ -29,12 +29,24 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def core_rlib(release):
+    canonical = release / "libmn_core.rlib"
+    if canonical.is_file():
+        return canonical
+    candidates = sorted(release.rglob("libmn_core-*.rlib"))
+    if len(candidates) != 1:
+        names = ", ".join(str(path) for path in candidates) or "none"
+        raise RuntimeError(f"expected one Cargo mn_core rlib under {release}, found {names}")
+    return candidates[0]
+
+
 def compile_probe(target, exe):
     release = target / "release"
+    artifact = core_rlib(release)
     search = sorted({p.parent for p in release.rglob("*.rlib")})
     paths = [part for directory in search for part in ("-L", f"dependency={directory}")]
     output("rustc", "--edition=2021", "-O", ROOT / "benchmarks/phase14_autodiff.rs",
-           "--extern", f"mn_core={release}/libmn_core.rlib", *paths, "-o", exe)
+           "--extern", f"mn_core={artifact}", *paths, "-o", exe)
 
 
 def fixtures():

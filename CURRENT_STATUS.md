@@ -3,7 +3,7 @@
 **Status date:** 2026-12-13
 **Repository:** `Orgio111/mongolia-lang`
 **Branch:** `security-remediation-20261209`
-**Verification baseline before the C11 update:** `23bcb004bef2977bf9847fbb5c92a80433e3bbaf`
+**Verification baseline before the C12 update:** `f56a232e7937da1f4a8b339bdb9644f25e0849ef`
 **Workspace version:** `0.4.0-dev.3`
 **Release gate:** `HOLD`
 
@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C11 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
+The bounded C02-C12 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -24,6 +24,7 @@ The following checks passed in an isolated Cargo environment using the declared 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - `cargo test --locked -p mn-core --test c11 -- --nocapture` (8 passed)
+- `cargo test --locked -p mn-core --test c12 -- --nocapture` (6 passed)
 - `cargo build --locked -p mn-cli`
 - `cargo build --locked --release -p mn-cli`
 - `python3 scripts/verify.py`
@@ -40,6 +41,7 @@ Additional bounded local evidence recorded in the linked reports:
 - LLVM/MLIR 19.1.7 bounded Linux x86-64 qualification passed for the documented subset; C07/C08 phase16/17 suites pass with native tool override, CFG diagnostic, stdout-failure, and private C ABI consumer coverage.
 - `C10 CPU evidence passed: 23 MLIR modules, 27 native cases at O0-O3, 3,322 sanitizer kernel cases per dispatch lane, and two current strict 4x4 benchmark gates. See `C10_BUILD_VERIFICATION.md` and `verification/c10/`.
 - `C11` tensor evidence passed: 8 focused tests cover bilingual rank-2 `f64` arithmetic, rectangular matmul, transpose/sum, static diagnostics, limits, dynamic/N-D rejection, C05 move compatibility, and reference/MNVM/MNBC parity. See `C11_BUILD_VERIFICATION.md` and `verification/c11/`.
+- `C12` AD evidence passed: 6 focused tests cover scalar/tensor `grad`, `jvp`, `vjp`, bilingual aliases, repeated/disconnected graph edges, rejection limits, and reference/MNVM/MNBC parity. Independent numerical checks covered 24 scalar and 6 tensor coordinates; benchmark artifact resolution and 12 workloads passed. See `C12_BUILD_VERIFICATION.md` and `verification/c12/`.
 - Physical NVIDIA CUDA evidence passed only for the documented RTX 4050 f64 worker workloads; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 

@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C12 automatic differentiation qualification
+
+Accepted bounded first-order pure scalar and static rank-2 `f64` AD evidence. Added six Rust regression tests for `grad`, `jvp`, `vjp`, bilingual aliases, graph-edge behavior, controlled rejection, and reference/MNVM/MNBC parity. Independent analytical and centered finite-difference checks passed. Fixed benchmark Cargo artifact discovery for hashed release `.rlib` output. Higher-order, control-flow/effect, multi-parameter, dynamic tensor, hosted, cross-platform, signing, and provenance gates remain outside scope. See `C12_BUILD_VERIFICATION.md` and `C12_ACCEPTANCE_DECISION.md`.
+
 ## 0.4.0-dev.3 · C11 tensor qualification
 
 Accepted bounded static rank-2 CPU `f64` tensor evidence. Added bilingual elementwise, rectangular matmul, transpose/sum, static diagnostic, checked-limit, dynamic/N-D rejection, C05 move, and reference/MNVM/MNBC parity tests. Dynamic/N-dimensional tensors, views, strides, broadcasting, and device ownership remain outside the current specification. See `C11_BUILD_VERIFICATION.md` and `C11_ACCEPTANCE_DECISION.md`.

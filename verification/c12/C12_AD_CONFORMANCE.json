@@ -1,0 +1,121 @@
+{
+  "phase": "C12",
+  "status": "ACCEPTED_FOR_BOUNDED_SCOPE",
+  "verification_date": "2026-12-13",
+  "repository": "Orgio111/mongolia-lang",
+  "branch": "security-remediation-20261209",
+  "source_baseline": "f56a232e7937da1f4a8b339bdb9644f25e0849ef",
+  "target": "x86_64-unknown-linux-gnu",
+  "toolchain": "Rust 1.100.0",
+  "cargo_environment": {
+    "cargo_home": "/tmp/mn-cargo",
+    "target_dir": "/tmp/mn-target-c12",
+    "rustflags": "",
+    "rustc_wrapper": ""
+  },
+  "commands": [
+    {
+      "command": "cargo test --locked -p mn-core --test c12 -- --nocapture",
+      "status": "PASS",
+      "tests_passed": 6,
+      "tests_failed": 0
+    },
+    {
+      "command": "cargo test --workspace --locked",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace --release --locked",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo build --locked -p mn-cli",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo build --locked --release -p mn-cli",
+      "status": "PASS"
+    },
+    {
+      "command": "python3 scripts/phase14_gradients.py /tmp/mn-target-c12/release/mn",
+      "status": "PASS",
+      "scalar_coordinates": 24,
+      "tensor_coordinates": 6,
+      "max_centered_difference_error": {
+        "scalar": 3.18739e-09,
+        "tensor": 2.00775e-10
+      }
+    },
+    {
+      "command": "python3 scripts/phase14_benchmark.py /tmp/mn-target-c11 /tmp/mn-target-c12 --rounds 2",
+      "status": "PASS",
+      "workloads": 12,
+      "rounds": 2,
+      "artifact_resolution": "canonical or exactly one hashed libmn_core rlib"
+    },
+    {
+      "command": "python3 scripts/verify.py",
+      "status": "PASS"
+    },
+    {
+      "command": "python3 scripts/verify_install.py",
+      "status": "PASS"
+    },
+    {
+      "command": "python3 -m compileall -q scripts benchmarks",
+      "status": "PASS"
+    },
+    {
+      "command": "git diff --check",
+      "status": "PASS"
+    }
+  ],
+  "supported_scope": [
+    "first-order pure unary scalar f64 AD",
+    "first-order pure unary positive static rank-2 f64 tensor AD",
+    "grad for scalar outputs",
+    "jvp and vjp for scalar and static rank-2 tensor outputs",
+    "English and Mongolian aliases",
+    "repeated-edge accumulation",
+    "zero derivative for disconnected inputs",
+    "reference/MNVM/MNBC parity",
+    "checked graph and generated-code limits"
+  ],
+  "rejection_coverage": [
+    "discrete target types",
+    "tensor output with grad",
+    "recursive call graph",
+    "effects/output in target",
+    "invalid vjp seed type",
+    "derivative expansion budget"
+  ],
+  "not_claimed": [
+    "higher-order or nested AD",
+    "branching, loops, propagation, mutation, or effects in differentiated code",
+    "multi-parameter or first-class derivative values",
+    "dynamic, symbolic, rank-0, rank-1, or N-dimensional tensor AD",
+    "views, strides, broadcasting, device, GPU, or NPU AD",
+    "hosted CI runtime evidence",
+    "Windows/macOS/AArch64/WASM runtime qualification",
+    "artifact signing and provenance"
+  ],
+  "release_gate": "HOLD",
+  "evidence": [
+    "C12_EXECUTION_PLAN.md",
+    "C12_BUILD_VERIFICATION.md",
+    "C12_ACCEPTANCE_DECISION.md",
+    "crates/mn-core/tests/c12.rs",
+    "scripts/phase14_gradients.py",
+    "scripts/phase14_benchmark.py",
+    "AUTODIFF_SPECIFICATION.md",
+    "AD_API_REFERENCE.md"
+  ]
+}

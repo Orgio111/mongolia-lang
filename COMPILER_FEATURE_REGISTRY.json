@@ -1,9 +1,10 @@
 {
   "registry_version": 1,
-  "phase": "C11",
+  "phase": "C12",
+  "status": "ACCEPTED_FOR_BOUNDED_SCOPE",
   "generated_at": "2026-12-13",
   "repository": "Orgio111/mongolia-lang",
-  "head": "23bcb004bef2977bf9847fbb5c92a80433e3bbaf",
+  "head": "3d5b1f8a71096543195292a2d2ef2ee163d176a4",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -230,15 +231,15 @@
       "status": "IMPLEMENTED_PARTIAL",
       "specification": ["AUTODIFF_SPECIFICATION.md", "AD_API_REFERENCE.md", "PHASE_14_REPORT.md"],
       "source_files": ["crates/mn-core/src/frontend/ad.rs", "crates/mn-core/src/engine/autodiff/graph.rs", "crates/mn-core/src/engine/autodiff/rules.rs"],
-      "tests": ["Phase 14 AD evidence", "AD unit/integration tests"],
-      "backends": ["reference AD path"],
-      "known_limitations": ["Pure unary/scalar/matrix subset only; recursion, effects, branching, discrete conversions, higher-order AD, and checkpointing remain open."],
-      "dependencies": ["typed expression graph", "numerical validation"],
-      "security_risks": ["Unsupported derivative targets must be rejected, not silently produce incorrect gradients."],
-      "performance_implications": ["Materialized derivative graphs increase memory and compile/runtime work."],
-      "required_completion_work": ["Define effects/control-flow differentiation and independent gradient verification before expansion."],
-      "acceptance_criteria": ["Supported derivatives agree with finite-difference/analytical references and unsupported cases return diagnostics."],
-      "evidence": ["PHASE_14_REPORT.md", "KNOWN_LIMITATIONS.md AD section"]
+      "tests": ["crates/mn-core/tests/c12.rs: 6 passed", "scripts/phase14_gradients.py", "scripts/phase14_benchmark.py", "AD unit/integration tests"],
+      "backends": ["reference runtime", "optimized MNVM", "unoptimized MNVM", "MNBC"],
+      "known_limitations": ["Pure unary/scalar/static rank-2 matrix subset only; recursion, effects, branching, discrete conversions, higher-order AD, multi-parameter AD, dynamic tensors, and checkpointing remain open."],
+      "dependencies": ["typed expression graph", "checked generated-code budgets", "numerical validation"],
+      "security_risks": ["Unsupported derivative targets must be rejected, not silently produce incorrect gradients; generated graph and code limits must remain bounded."],
+      "performance_implications": ["Materialized derivative graphs increase memory and compile/runtime work; local benchmark tooling is host-specific."],
+      "required_completion_work": ["Define effects/control-flow/multi-parameter differentiation and independent gradient verification before expansion."],
+      "acceptance_criteria": ["Supported derivatives agree with analytical and centered finite-difference references, English/Mongolian aliases and reference/MNVM/MNBC paths agree, and unsupported cases return diagnostics."],
+      "evidence": ["C12_EXECUTION_PLAN.md", "C12_BUILD_VERIFICATION.md", "C12_ACCEPTANCE_DECISION.md", "verification/c12/C12_AD_CONFORMANCE.json", "crates/mn-core/tests/c12.rs", "PHASE_14_REPORT.md", "KNOWN_LIMITATIONS.md AD section"]
     },
     {
       "id": "backend.mlir_bounded_cpu",
