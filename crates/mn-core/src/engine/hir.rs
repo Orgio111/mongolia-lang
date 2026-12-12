@@ -54,6 +54,7 @@ pub(super) enum Op {
     Float(u64),
     Bool(bool),
     Str(String),
+    Take(usize),
     Read(usize),
     Call(usize),
     Cast(Type),
@@ -122,6 +123,7 @@ impl Module {
                         Op::Float(v) => write!(out, "f64bits {v:016x}"),
                         Op::Bool(v) => write!(out, "bool {v}"),
                         Op::Str(v) => write!(out, "str {v:?}"),
+                        Op::Take(slot) => write!(out, "take {slot}"),
                         op => write!(out, "{op:?}"),
                     }
                     .expect("String writer");
@@ -185,6 +187,12 @@ fn verify_block(
                 return Err(invalid(node.span));
             }
             node.verify(module, active, &mut stack)?;
+            if let Op::Take(slot) = node.op {
+                if active.get(slot).is_none_or(Option::is_none) {
+                    return Err(invalid(node.span));
+                }
+                active[slot] = None;
+            }
         }
         falls = match (&statement.end, stack.as_slice()) {
             (End::Each(id), [Type::Array(_) | Type::VectorI64])
@@ -283,6 +291,13 @@ impl Node {
             Op::Bool(_) => Type::Bool,
             Op::Str(_) => Type::String,
             Op::Read(slot) => slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?,
+            Op::Take(slot) => {
+                let ty = slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?;
+                if !matches!(ty, Type::String | Type::Tensor(_, _)) {
+                    return Err(bad());
+                }
+                ty
+            }
             Op::Neg => {
                 let ty = stack.pop().ok_or_else(bad)?;
                 if !matches!(ty, Type::I64 | Type::F64) {

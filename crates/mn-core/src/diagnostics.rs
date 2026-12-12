@@ -76,6 +76,15 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
         }
         "statement after return" => Some("Буцаах үйлдлийн дараах өгүүлбэр гүйцэтгэгдэхгүй"),
         "non-unit function must return a value" => Some("Энэ функц утга буцаах ёстой"),
+        "a moved binding cannot be read or moved again" => {
+            Some("Шилжүүлсэн хувьсагчийг дахин унших эсвэл шилжүүлэх боломжгүй")
+        }
+        "move is not supported inside a branch or loop" => {
+            Some("Салаалалт эсвэл давталтын дотор move одоогоор дэмжигдэхгүй")
+        }
+        "move supports only string and tensor values" => {
+            Some("move нь зөвхөн мөр болон тензорын утгыг дэмжинэ")
+        }
         "integer division by zero" => Some("Бүхэл тоог тэгээр хувааж болохгүй"),
         "integer arithmetic overflow" | "integer negation overflow" => {
             Some("Бүхэл тооны үйлдлийн үр дүн зөвшөөрөгдсөн хязгаараас хэтэрлээ")

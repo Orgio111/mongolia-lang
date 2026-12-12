@@ -43,6 +43,14 @@ Both operations encode arity 2. Their numeric IDs are available to verified byte
 
 Version 4 requires branch targets and local slots to pass bytecode verification. Nested loops use a stack of iteration states. `continue` reaches `ForNext`; `break` clears the nearest state before jumping to the loop exit.
 
+## MNBC 6 bounded immutable move
+
+| ID | Name and immediates | Effect |
+|---|---|---|
+|37|`Take(slot)`|Consume a local or parameter `string`/rank-2 tensor value without the ordinary read-copy, mark the slot moved, and push the value. Later `Local(slot)` or `Take(slot)` operations trap with `E_MOVE`.|
+
+Opcode 37 requires MNBC version 6. The verifier rejects unsupported types, invalid slots, and any path that reads or moves a slot after `Take`. Move is deliberately unavailable in MLIR and AD lowering, and does not establish general ownership or borrowing semantics.
+
 ## MNBC 5 bounded C03 nominal records
 
 | ID | Name and immediates | Effect |

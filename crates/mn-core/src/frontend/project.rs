@@ -432,6 +432,7 @@ fn resolve(
             .get(n)
             .cloned()
             .ok_or_else(|| error(e.span, "E_NAME", format!("undefined identifier {n}")))?,
+        ExprKind::Move(x) => nested(x)?,
         ExprKind::Neg(x) => nested(x)?,
         ExprKind::Cast(t, x) => {
             nested(x)?;

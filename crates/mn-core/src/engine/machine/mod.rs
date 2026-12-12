@@ -34,6 +34,7 @@ enum Op {
     Enter(usize),
     Const(usize),
     Local(usize),
+    Take(usize),
     Bind,
     BindAt(usize),
     TryBind,
@@ -298,6 +299,20 @@ fn verify<T: Instruction>(
                             .and_then(Clone::clone)
                             .ok_or_else(fail)?
                     }),
+                    Take(k) => {
+                        let ty = if k < f.params.len() {
+                            f.params[k].clone()
+                        } else {
+                            locals
+                                .get(k - f.params.len())
+                                .and_then(Clone::clone)
+                                .ok_or_else(fail)?
+                        };
+                        if !matches!(ty, Type::String | Type::Tensor(_, _)) {
+                            return Err(fail());
+                        }
+                        Some(ty)
+                    }
                     Case(a, b, d) if d <= MAX_DEPTH => {
                         let Type::Data(layout) = args[0] else {
                             return Err(fail());
@@ -554,6 +569,7 @@ fn verify_definite_locals<T: Instruction>(f: &Function<T>) -> Result<(), Error> 
                         .ok_or_else(|| invalid("local slot count overflow"))?;
                 }
                 Op::Local(slot)
+                | Op::Take(slot)
                 | Op::BindAt(slot)
                 | Op::TryBindAt(slot)
                 | Op::ForEnter(slot, ..)
@@ -600,6 +616,12 @@ fn verify_definite_locals<T: Instruction>(f: &Function<T>) -> Result<(), Error> 
                     if !state.initialized.get(slot).copied().unwrap_or(false) {
                         return Err(invalid("read of uninitialized local"));
                     }
+                }
+                Op::Take(slot) => {
+                    if !state.initialized.get(slot).copied().unwrap_or(false) {
+                        return Err(invalid("move of uninitialized local"));
+                    }
+                    state.initialized[slot] = false;
                 }
                 Op::Bind | Op::TryBind => {
                     let slot = state

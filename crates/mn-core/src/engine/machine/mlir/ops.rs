@@ -183,6 +183,9 @@ impl Writer {
                         "local read across MLIR block boundary is not supported",
                     )
                 })?,
+            Take(_) => {
+                return Err(unsupported(span, "move is not supported by MLIR lowering"));
+            }
             Const(k) => match &m.constants[k] {
                 Literal::Int(x) => self.integer(*x),
                 Literal::Float(bits) => self.val(format!("arith.constant 0x{bits:016X} : f64")),

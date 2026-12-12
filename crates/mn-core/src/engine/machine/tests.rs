@@ -104,6 +104,80 @@ fn verifier_rejects_branch_local_used_at_join() {
 }
 
 #[test]
+fn verifier_enforces_move_types_reinitialization_and_cfg_joins() {
+    use Op::*;
+
+    let unsupported = image(vec![vec![Const(0), Bind, Take(0), Drop, UnitReturn]]);
+    assert!(Executable::new(unsupported).is_err());
+
+    let mut use_after = image(vec![vec![
+        Const(0),
+        Bind,
+        Take(0),
+        Drop,
+        Local(0),
+        Drop,
+        UnitReturn,
+    ]]);
+    use_after.constants[0] = Literal::Text("moved".into());
+    assert!(Executable::new(use_after).is_err());
+
+    let mut repeated = image(vec![vec![
+        Const(0),
+        Bind,
+        Take(0),
+        Drop,
+        Take(0),
+        Drop,
+        UnitReturn,
+    ]]);
+    repeated.constants[0] = Literal::Text("moved".into());
+    assert!(Executable::new(repeated).is_err());
+
+    let mut reinitialized = image(vec![vec![
+        Const(0),
+        Bind,
+        Take(0),
+        Drop,
+        Const(1),
+        BindAt(0),
+        Local(0),
+        Print,
+        UnitReturn,
+    ]]);
+    reinitialized.constants = vec![
+        Literal::Text("first".into()),
+        Literal::Text("second".into()),
+    ];
+    assert_eq!(
+        Executable::new(reinitialized).unwrap().run().unwrap(),
+        "second\n"
+    );
+
+    let mut joined = image(vec![
+        vec![Const(0), Bind, Const(2), Branch(1, 2)],
+        vec![Take(0), Drop, Jump(3)],
+        vec![Jump(3)],
+        vec![Local(0), Drop, UnitReturn],
+    ]);
+    joined.constants[0] = Literal::Text("moved".into());
+    assert!(Executable::new(joined).is_err());
+}
+
+#[test]
+fn malformed_move_indices_return_errors_instead_of_panicking() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use Op::*;
+    let mut module = image(vec![vec![Const(0), Bind, Take(99), Drop, UnitReturn]]);
+    module.constants[0] = Literal::Text("value".into());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        Executable(module).execute(Limits::default())
+    }));
+    assert!(result.is_ok());
+    assert!(result.unwrap().is_err());
+}
+
+#[test]
 fn malformed_runtime_indices_return_errors_instead_of_panicking() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let result = catch_unwind(AssertUnwindSafe(|| {

@@ -155,6 +155,7 @@ impl CfgBuilder {
                 H::Bool(x) => literal(Literal::Bool(*x)),
                 H::Str(x) => literal(Literal::Text(x.clone())),
                 H::Read(k) => Op::Local(*k),
+                H::Take(k) => Op::Take(*k),
                 H::Neg => Op::Neg,
                 H::Call(k) => Op::Call(*k, depths[j]),
                 H::Tensor(r, c) => Op::Tensor(*r, *c),

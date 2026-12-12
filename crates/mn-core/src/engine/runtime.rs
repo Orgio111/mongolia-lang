@@ -15,7 +15,7 @@ use std::{borrow::Cow, collections::HashMap};
 /// `values::read`; source-level references, views, mutation, and ownership syntax
 /// remain unsupported.
 struct Scope<'ast> {
-    bindings: Vec<(&'ast str, Value<'ast>)>,
+    bindings: Vec<(&'ast str, Option<Value<'ast>>)>,
 }
 
 impl<'ast> Scope<'ast> {
@@ -33,7 +33,7 @@ impl<'ast> Scope<'ast> {
         self.bindings
             .try_reserve(1)
             .map_err(|_| error(span, "E_ALLOCATION", "scope allocation failed"))?;
-        self.bindings.push((name, value));
+        self.bindings.push((name, Some(value)));
         Ok(())
     }
 
@@ -41,12 +41,28 @@ impl<'ast> Scope<'ast> {
         self.bindings.truncate(mark);
     }
 
-    fn lookup(&self, name: &str) -> Option<&Value<'ast>> {
-        self.bindings
+    fn read(&self, name: &str, span: &Span) -> Result<&Value<'ast>, Error> {
+        let (_, value) = self
+            .bindings
             .iter()
             .rev()
             .find(|(bound_name, _)| *bound_name == name)
-            .map(|(_, value)| value)
+            .ok_or_else(|| error(span, "E_NAME", "binding unavailable"))?;
+        value
+            .as_ref()
+            .ok_or_else(|| error(span, "E_MOVE", "a moved binding cannot be read"))
+    }
+
+    fn take(&mut self, name: &str, span: &Span) -> Result<Value<'ast>, Error> {
+        let (_, value) = self
+            .bindings
+            .iter_mut()
+            .rev()
+            .find(|(bound_name, _)| *bound_name == name)
+            .ok_or_else(|| error(span, "E_NAME", "binding unavailable"))?;
+        value
+            .take()
+            .ok_or_else(|| error(span, "E_MOVE", "a moved binding cannot be moved again"))
     }
 }
 
@@ -232,7 +248,7 @@ impl<'ast> Machine<'_, 'ast> {
     fn eval(
         &mut self,
         expr: &'ast Expr,
-        env: &Scope<'ast>,
+        env: &mut Scope<'ast>,
         depth: usize,
     ) -> Result<Value<'ast>, Error> {
         if depth > MAX_DEPTH {
@@ -245,10 +261,22 @@ impl<'ast> Machine<'_, 'ast> {
             ExprKind::Bool(v) => Ok(Value::Bool(*v)),
             ExprKind::Str(v) => Ok(Value::Str(Cow::Borrowed(v.as_str()))),
             ExprKind::Var(name) => {
-                let value = env
-                    .lookup(name.as_str())
-                    .ok_or_else(|| error(&expr.span, "E_NAME", "binding unavailable"))?;
+                let value = env.read(name.as_str(), &expr.span)?;
                 values::read(value, &mut self.fuel, &expr.span)
+            }
+            ExprKind::Move(value) => {
+                let ExprKind::Var(name) = &value.kind else {
+                    return Err(error(&expr.span, "E_MOVE", "move requires a local binding"));
+                };
+                let moved = env.take(name, &expr.span)?;
+                if !matches!(moved, Value::Str(_) | Value::Tensor { .. }) {
+                    return Err(error(
+                        &expr.span,
+                        "E_MOVE",
+                        "move supports only string and tensor values",
+                    ));
+                }
+                Ok(moved)
             }
             ExprKind::Cast(to, x) => values::cast(to, self.eval(x, env, depth + 1)?, &expr.span),
             ExprKind::Neg(x) => values::negate(self.eval(x, env, depth + 1)?, &expr.span),

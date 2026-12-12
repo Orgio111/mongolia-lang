@@ -1,18 +1,21 @@
-# C05 Semantic Amendment — Immutable Scope Lifetime Safety
+# C05 Semantic Amendment — Bounded Immutable Move and Scope Lifetime Safety
 
 ## 1. Status
 
-C05 accepts a bounded runtime hardening change called **C05-R1**. It changes implementation strategy, not source-language ownership semantics.
+C05 accepts two bounded changes: **C05-R1** runtime scope hardening and **C05-R2** explicit immutable move. C05-R1 changes implementation strategy. C05-R2 adds a deliberately narrow source transfer contract and does not claim general ownership safety.
 
-The supported source model remains:
+The supported source model includes:
 
 - immutable `let` bindings;
 - function-local frames;
 - lexical branch and loop scopes;
-- copied tensor and string values on variable reads;
+- copied tensor and string values on ordinary variable reads;
+- explicit `move`/`шилжүүлэх` for local or parameter `string` and rank-2 tensor values;
 - immutable collection derivation.
 
-The following remain unsupported and reserved: `mut`, assignment, source-level ownership, moves, borrowing, lifetimes, references, views, and `unsafe` syntax.
+C05-R2 rules are: the operand is a variable; only `string` and rank-2 tensor values are accepted; the consumed binding cannot be read or moved again; shadowing creates a new binding; moves in branches and loops are rejected; function argument and return transfers are supported. Reference, MNVM, and MNBC round-trip parity is qualified, with MNBC v6 opcode 37 `Take`.
+
+The following remain unsupported and reserved: `mut`, assignment, general ownership, borrowing, lifetimes, references, views, collection moves, implicit moves, and `unsafe` syntax. Move is rejected by current MLIR and AD lowering paths.
 
 ## 2. Scope representation
 

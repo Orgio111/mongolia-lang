@@ -53,6 +53,12 @@ C03 extends `struct` declarations to one through sixteen named fields. A declara
 
 Reference execution, MNVM execution, and MNBC v5 round trips are qualified for this bounded record subset. MNBC v1–v4 remain decodable for legacy single-field records and binary enums. Native/MLIR lowering of C03 multi-field values remains explicitly unsupported and must return a diagnostic rather than silently changing representation. See `C03_SEMANTIC_AMENDMENT.md` and `C03_ACCEPTANCE_DECISION.md` for the normative bounded contract and evidence.
 
+## C05 bounded explicit immutable move
+
+`move` / `шилжүүлэх` is implemented as an explicit transfer for a local or parameter binding whose type is `string` or rank-2 `Tensor<f64,[M,N]>`. The reference runtime consumes the binding without cloning it; a later read or second move reports `E_MOVE`. Ordinary reads retain their existing copy semantics. Move expressions are rejected in branches and loops, while function argument and return transfers are supported. Reference, optimized and unoptimized MNVM, and MNBC round-trip execution are qualified for this subset. MNBC version 6 uses opcode 37 (`Take`), and versions 1–5 reject move images.
+
+This bounded feature does not implement mutation, borrowing, references, views, lifetimes, implicit moves, collection ownership, unsafe code, or general Rust-like ownership. General ownership/borrowing remains partial and unsupported outside this exact transfer subset. MLIR and automatic differentiation explicitly reject move expressions in their current contracts.
+
 A function implementation of a trait is concrete. Each arm must reference its own binder. A leading nested bracket introduces a tensor literal. Array elements have type i64; [] has length zero. Postfix field selection binds tighter than arithmetic. The prior arithmetic precedence and evaluation order hold. A nominal type argument is a scalar or the enclosing scalar parameter. Aggregate names and library function names are identifiers. Qualified names traverse explicit module aliases or select local associated functions.
 
 | English | Mongolian | Context |

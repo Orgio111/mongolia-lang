@@ -41,6 +41,7 @@ struct Frame<'a> {
     iteration: Option<(std::rc::Rc<Vec<i64>>, usize)>,
     for_iterations: Vec<(std::rc::Rc<Vec<i64>>, usize)>,
     locals: Vec<Value<'a>>,
+    moved: Vec<bool>,
     stack: Vec<Value<'a>>,
 }
 impl<'a> Frame<'a> {
@@ -53,6 +54,7 @@ impl<'a> Frame<'a> {
             suspended,
             iteration: None,
             for_iterations: Vec::new(),
+            moved: vec![false; locals.len()],
             locals,
             stack: Vec::new(),
         }
@@ -191,6 +193,9 @@ impl Executable {
                             .ok_or_else(|| invalid("invalid constant index"))?,
                     )),
                     Local(k) => {
+                        if f.moved.get(k).copied().unwrap_or(false) {
+                            return Err(error(span, "E_MOVE", "a moved binding cannot be read"));
+                        }
                         let v: &Value<'_> = f
                             .locals
                             .as_slice()
@@ -200,6 +205,31 @@ impl Executable {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }
                         f.stack.push(values::read(v, &mut fuel, span)?);
+                    }
+                    Take(k) => {
+                        if f.moved.get(k).copied().unwrap_or(false) {
+                            return Err(error(
+                                span,
+                                "E_MOVE",
+                                "a moved binding cannot be moved again",
+                            ));
+                        }
+                        let value = f
+                            .locals
+                            .get_mut(k)
+                            .ok_or_else(|| invalid("invalid local slot"))?;
+                        if !matches!(value, Value::Str(_) | Value::Tensor { .. }) {
+                            return Err(error(
+                                span,
+                                "E_MOVE",
+                                "move supports only string and tensor values",
+                            ));
+                        }
+                        if f.moved.len() <= k {
+                            f.moved.resize(k + 1, false);
+                        }
+                        f.moved[k] = true;
+                        f.stack.push(std::mem::replace(value, Value::Unit));
                     }
                     Each(id) => {
                         let v = f.pop()?;
@@ -233,8 +263,10 @@ impl Executable {
                             let end = local_end(slot, limits)?;
                             if f.locals.len() < end {
                                 f.locals.resize(end, Value::Unit);
+                                f.moved.resize(end, false);
                             }
                             f.locals[slot] = v;
+                            f.moved[slot] = false;
                         }
                         std::ops::ControlFlow::Break(v) => {
                             frames.pop();
@@ -253,8 +285,10 @@ impl Executable {
                         let end = local_end(slot, limits)?;
                         if f.locals.len() < end {
                             f.locals.resize(end, Value::Unit);
+                            f.moved.resize(end, false);
                         }
                         f.locals[slot] = v;
+                        f.moved[slot] = false;
                     }
                     Drop => {
                         f.pop()?;
@@ -436,8 +470,10 @@ impl Executable {
                             let end = local_end(binder, limits)?;
                             if f.locals.len() < end {
                                 f.locals.resize(end, Value::Unit);
+                                f.moved.resize(end, false);
                             }
                             f.locals[binder] = Value::Int(x);
+                            f.moved[binder] = false;
                             f.for_iterations.push((data, 1));
                             f.jump(body);
                         } else {
@@ -452,8 +488,10 @@ impl Executable {
                             let end = local_end(binder, limits)?;
                             if f.locals.len() < end {
                                 f.locals.resize(end, Value::Unit);
+                                f.moved.resize(end, false);
                             }
                             f.locals[binder] = Value::Int(x);
+                            f.moved[binder] = false;
                             *index = index
                                 .checked_add(1)
                                 .ok_or_else(|| invalid("iteration index overflow"))?;

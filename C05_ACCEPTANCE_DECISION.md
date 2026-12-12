@@ -1,14 +1,14 @@
-# C05 Acceptance Decision — Bounded Immutable Lifetime Safety
+# C05 Acceptance Decision — Bounded Immutable Move and Lifetime Safety
 
 **Decision:** ACCEPTED FOR BOUNDED DEVELOPMENT SUBSET
-**Scope:** C05-R1 runtime scope/resource-boundary hardening
+**Scope:** C05-R1 runtime scope/resource-boundary hardening and C05-R2 bounded explicit immutable move
 **Branch:** `security-remediation-20261209`
 **Baseline before C05:** `22c4bb6aeca53a3dc3d754fd1d8673445e92686b`
 **Release gate:** `HOLD`
 
 ## Accepted
 
-C05-R1 replaces reference-runtime block-wide environment cloning with a fallible binding stack and lexical checkpoints. The change preserves the v0.1 immutable value model and keeps tensor/string copying at the charged `values::read` boundary.
+C05-R1 replaces reference-runtime block-wide environment cloning with a fallible binding stack and lexical checkpoints. C05-R2 adds explicit `move`/`шилжүүлэх` for local or parameter `string` and rank-2 tensor values. Ordinary reads remain charged copies; move consumes the binding and is represented as MNBC v6 opcode 37 `Take`.
 
 Verified behavior includes:
 
@@ -18,7 +18,11 @@ Verified behavior includes:
 - immutable collection derivation;
 - recursive calls and nested scope returns;
 - reference/MNVM optimized/MNVM unoptimized/MNBC round-trip parity;
-- controlled rejection of unsupported `mut`, `const`, `while`, and `loop` syntax.
+- controlled rejection of unsupported `mut`, `const`, `while`, and `loop` syntax;
+- valid string/tensor moves through reference, optimized MNVM, unoptimized MNVM, and MNBC paths;
+- `E_MOVE` for read-after-move, repeated move, unsupported type, non-variable operand, and branch/loop move;
+- MNBC v6 header selection and rejection of forged legacy versions;
+- bilingual `move`/`шилжүүлэх` parity.
 
 ## Files
 
@@ -41,7 +45,7 @@ Focused evidence executed:
 cargo check -p mn-core --locked
   PASS
 cargo test -p mn-core --test c05 --locked
-  PASS: 5 passed, 0 failed
+  PASS: 10 passed, 0 failed
 ```
 
 Final validation evidence:
@@ -62,7 +66,7 @@ cargo test --workspace --locked
 cargo test --workspace --release --locked
   PASS
 cargo test --release -p mn-core --test c05 --locked
-  PASS: 5 passed, 0 failed
+  PASS: 10 passed, 0 failed
 cargo clippy --workspace --all-targets --locked -- -D warnings
   PASS
 python3 -m json.tool COMPILER_FEATURE_REGISTRY.json
@@ -79,13 +83,13 @@ No test or qualification is converted to `PASS` without execution.
 
 C05 does not implement or verify:
 
-- source-level ownership, moves, borrowing, or lifetime analysis;
+- general source-level ownership, borrowing, or lifetime analysis beyond bounded explicit move;
 - mutable assignment or references/views;
 - Rust-equivalent memory safety;
 - whole-process OOM safety;
-- native/FFI/device/async resource ownership;
+- mutation, references/views, collection moves, native/FFI/device/async resource ownership;
 - hosted CI, cross-platform runtime qualification, physical GPU/NPU qualification, artifact signing, or provenance.
 
 ## Decision
 
-C05-R1 is accepted as runtime hardening for the current bounded compiler subset. The feature `memory.ownership_borrowing` remains `NOT_IMPLEMENTED`. The release gate remains `HOLD`.
+C05-R1 is accepted as runtime hardening for the current bounded compiler subset. The bounded feature `memory.explicit_immutable_move` is `IMPLEMENTED_AND_VERIFIED`; `memory.ownership_borrowing` remains `IMPLEMENTED_PARTIAL` because general borrowing, lifetimes, mutation, and alias analysis are unsupported. The release gate remains `HOLD`.

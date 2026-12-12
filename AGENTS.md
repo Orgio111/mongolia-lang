@@ -6,7 +6,7 @@ Compiler version follows Cargo.toml. Check VERSIONING.md, SPEC.md and release/ b
 
 This repository implements a narrow v0.1 foundation. Read SPEC.md, STATUS.md and BUILD_REPORT.md.
 Use the current source as the implementation evidence. Future design documents are proposals.
-Do not fabricate native code generation, AD, borrowing, package installation or GPU execution.
+Do not fabricate native code generation, borrowing, package installation or GPU execution. Bounded explicit immutable `move` is supported only for local/parameter strings and rank-2 tensors; general ownership, borrowing and lifetimes remain unsupported.
 Do not silently change language semantics. Maintain one canonical token and semantic path for
 English and Mongolian. Preserve byte spans and NFC identifier handling. Validate before running.
 Use checked integer/allocation arithmetic, ordinary Result errors and safe Rust. Do not introduce

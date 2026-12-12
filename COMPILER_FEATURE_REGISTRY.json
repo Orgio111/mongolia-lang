@@ -360,21 +360,38 @@
       "evidence": ["Workflow checker PASS", "SBOM checker PASS", "Current cargo-audit 0.22.1 root/fuzz scans report zero findings", "Historical Miri/ASan/bounded fuzz evidence retained", "Hosted CI and signing/provenance remain open"]
     },
     {
+      "id": "memory.explicit_immutable_move",
+      "category": "memory_safety",
+      "name": "Bounded explicit immutable move",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "specification": ["SPEC.md", "LANGUAGE_SPECIFICATION.md", "C05_SEMANTIC_AMENDMENT.md", "RUNTIME_MEMORY_MODEL.md", "BYTECODE_SPECIFICATION.md"],
+      "source_files": ["crates/mn-core/src/frontend/lexer.rs", "crates/mn-core/src/frontend/parser.rs", "crates/mn-core/src/engine/checker.rs", "crates/mn-core/src/engine/hir.rs", "crates/mn-core/src/engine/runtime.rs", "crates/mn-core/src/engine/machine/codec.rs", "crates/mn-core/src/engine/machine/execute.rs"],
+      "tests": ["cargo test --locked -p mn-core --test c05 -- --nocapture: 10 passed", "cargo test --locked -p mn-core: forged Take verifier and runtime regression tests"],
+      "backends": ["reference interpreter", "MNVM optimized", "MNVM unoptimized", "MNBC v6"],
+      "known_limitations": ["Explicit move is immutable and limited to local/parameter string and rank-2 tensor values.", "Move inside branches/loops, borrowing, references, mutation, lifetimes, collection moves, and general ownership are unsupported.", "This bounded feature does not establish Rust-equivalent memory safety."],
+      "dependencies": ["checked HIR", "definite-local verifier", "MNBC v6", "runtime moved-state tracking"],
+      "security_risks": ["Forged bytecode must remain subject to type, definite-initialization, and moved-state verification."],
+      "performance_implications": ["Move transfers the bounded runtime value without an ordinary read copy; tensor/string allocation budgets still apply."],
+      "required_completion_work": ["Specify and separately implement borrowing, lifetimes, mutation, aliasing, drop, and broader ownership before expanding this scope."],
+      "acceptance_criteria": ["English and Mongolian move aliases agree; read-after-move and repeated move reject with E_MOVE; reference/MNVM/MNBC outputs agree; invalid Take bytecode returns diagnostics."],
+      "evidence": ["C05_ACCEPTANCE_DECISION.md", "C05_SEMANTIC_AMENDMENT.md", "crates/mn-core/tests/c05.rs", "crates/mn-core/src/engine/machine/tests.rs"]
+    },
+    {
       "id": "memory.ownership_borrowing",
       "category": "memory_safety",
-      "name": "Ownership, borrowing, and lifetime language",
-      "status": "NOT_IMPLEMENTED",
-      "specification": ["RUNTIME_MEMORY_MODEL.md", "KNOWN_LIMITATIONS.md"],
-      "source_files": ["crates/mn-core/src/engine/values.rs", "crates/mn-core/src/engine/runtime.rs"],
-      "tests": ["cargo test --locked -p mn-core --test c05 -- --nocapture: unsupported ownership syntax and runtime parity"],
-      "backends": [],
-      "known_limitations": ["C05-R1 provides immutable runtime scope checkpoints and charged tensor/string reads, but does not establish a source-level borrowing model."],
+      "name": "General ownership, borrowing, and lifetime language",
+      "status": "IMPLEMENTED_PARTIAL",
+      "specification": ["RUNTIME_MEMORY_MODEL.md", "KNOWN_LIMITATIONS.md", "C05_SEMANTIC_AMENDMENT.md"],
+      "source_files": ["crates/mn-core/src/engine/values.rs", "crates/mn-core/src/engine/runtime.rs", "crates/mn-core/src/engine/checker.rs"],
+      "tests": ["cargo test --locked -p mn-core --test c05 -- --nocapture: bounded move parity and unsupported ownership syntax"],
+      "backends": ["reference interpreter", "MNVM", "MNBC v6 for bounded move only"],
+      "known_limitations": ["Bounded explicit immutable move exists for local/parameter string and rank-2 tensor values.", "Borrowing, references, lifetimes, mutable assignment, alias analysis, drop contracts, collection moves, and unsafe source syntax remain unsupported."],
       "dependencies": ["normative memory model", "alias/lifetime analysis", "layout/drop contracts"],
-      "security_risks": ["Do not claim Rust-equivalent memory safety or alias guarantees."],
+      "security_risks": ["Do not claim Rust-equivalent memory safety or alias guarantees for the unsupported general model."],
       "performance_implications": ["Future ownership checks can affect compile time, allocation, and runtime representation."],
-      "required_completion_work": ["Specify move/copy/borrow/drop/unsafe boundaries before implementation."],
-      "acceptance_criteria": ["Invalid moves, aliases, lifetime escapes, and uninitialized reads are rejected in an executable supported subset."],
-      "evidence": ["C01_FEATURE_GAP_REPORT.md", "C05_ACCEPTANCE_DECISION.md", "C05_SEMANTIC_AMENDMENT.md", "AGENTS.md explicitly prohibits fabricating borrowing support"]
+      "required_completion_work": ["Specify and implement borrow/copy/drop/unsafe boundaries, lifetime analysis, mutation rules, and broader value ownership."],
+      "acceptance_criteria": ["The supported subset rejects invalid explicit moves and uninitialized reads while clearly rejecting unsupported borrowing and lifetime syntax."],
+      "evidence": ["C01_FEATURE_GAP_REPORT.md", "C05_ACCEPTANCE_DECISION.md", "C05_SEMANTIC_AMENDMENT.md", "COMPILER_COMPLETION_MATRIX.md"]
     },
     {
       "id": "runtime.immutable_scope_lifetime",
@@ -391,7 +408,7 @@
       "performance_implications": ["Checkpoint truncation avoids repeated visible-value cloning while reverse lookup remains linear in active bindings."],
       "required_completion_work": ["Add broader resource-boundary tests only with a separately specified runtime contract."],
       "acceptance_criteria": ["All accepted C05 tests pass; block exits restore checkpoints on normal and nonlocal flow; tensor/string reads remain charged copies; reference and MNVM/MNBC outputs agree."],
-      "evidence": ["C05_ACCEPTANCE_DECISION.md", "C05_SEMANTIC_AMENDMENT.md", "5 focused C05 tests passed"]
+      "evidence": ["C05_ACCEPTANCE_DECISION.md", "C05_SEMANTIC_AMENDMENT.md", "10 focused C05 tests passed"]
     },
     {
       "id": "backend.gpu_hardware",

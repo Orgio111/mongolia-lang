@@ -59,7 +59,7 @@ name, explicitly typed parameters, an optional return type (omission means unit)
 body. Function order does not affect calls. `main` must exist, accept no parameters and return unit.
 There are no module imports, generics, closures, overloads or nested declarations.
 
-Statements are immutable let declarations, print, return, expression statements, and the bounded C02 control-flow statements defined below. A binding's initializer is checked before adding its name to the environment. Optional annotations must match the inferred type exactly. Duplicate declarations and parameters are errors. Function locals do not escape their invocation. Assignment, `while`, `loop`, closures, ownership, and implicit last-expression return remain unsupported. Non-unit functions require a valid explicit return on every path that can fall through. `return;` returns unit. Calls check every argument's exact type and argument count. Every function body is statically validated, including functions not reachable from main, before runtime output begins.
+Statements are immutable let declarations, print, return, expression statements, and the bounded C02 control-flow statements defined below. A binding's initializer is checked before adding its name to the environment. Optional annotations must match the inferred type exactly. Duplicate declarations and parameters are errors. Function locals do not escape their invocation. Assignment, `while`, `loop`, closures, borrowing, lifetimes, references, mutation, and implicit last-expression return remain unsupported. The bounded explicit `move` form described below is the only source-level transfer operation. Non-unit functions require a valid explicit return on every path that can fall through. `return;` returns unit. Calls check every argument's exact type and argument count. Every function body is statically validated, including functions not reachable from main, before runtime output begins.
 
 | Binding strength (higher first) | Operators | Associativity |
 |---|---|---|
@@ -91,6 +91,12 @@ A non-unit function must return its declared type on every path that can fall th
 Equality `==` accepts two operands of the same scalar type among `i64`, `f64`, `bool`, and `string`, and returns `bool`. Tensor, collection, unit, mixed-type, and nominal equality are rejected. Floating equality follows Rust `f64` behavior, including `NaN != NaN` and `-0.0 == 0.0`.
 
 C02 reference-runtime and MNVM/MNBC behavior is qualified for its bounded subset. C03 adds immutable one-to-sixteen-field scalar generic records with reference-runtime and MNVM/MNBC v5 parity. MNBC scoped control flow uses version 4 and multi-field data operations use version 5; earlier supported versions remain decodable for legacy images. Native/MLIR lowering of C02 control flow and C03 multi-field records is not qualified.
+
+## C05 bounded explicit immutable move
+
+`move x` and its Mongolian alias `шилжүүлэх x` perform an explicit immutable transfer from a local binding or function parameter. In this phase the operand must be a variable, and its type must be `string` or a rank-2 `Tensor<f64,[M,N]>`. Ordinary reads continue to produce the existing charged value copies. A moved binding is unavailable for later reads or moves and produces `E_MOVE`; the binding may be shadowed by a new declaration. Move expressions are rejected inside `if`/`else` and `for` bodies in this bounded phase so path-sensitive branch and loop ownership is not implied. Function arguments and return expressions may carry a move, and reference-runtime, MNVM, and MNBC round trips have equivalent behavior.
+
+MNBC format version 6 encodes this operation as opcode 37 (`Take`). Earlier MNBC versions reject images containing the operation. This feature does not add mutation, references, views, borrowing, lifetimes, implicit moves, collection moves, unsafe code, or Rust-equivalent memory safety. General ownership/borrowing remains outside the supported language contract.
 
 ## Scalar semantics
 

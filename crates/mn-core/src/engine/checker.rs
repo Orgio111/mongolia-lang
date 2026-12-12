@@ -2,7 +2,7 @@ use super::autodiff::Requests;
 use super::hir::{Block, Body, End, Module, Node, Op, Statement};
 use super::{area, error, tensor, CheckedProgram, Signatures, MAX_DEPTH};
 use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt, Type};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 /// Check a program without retaining its validated view.
 pub fn check(program: &Program) -> Result<(), Error> {
     validate(program).map(|_| ())
@@ -78,6 +78,7 @@ pub(super) fn lower_body(
     }
     validate_type(&function.result, &function.span)?;
     let mut next_slot = function.params.len();
+    let mut moved = BTreeSet::new();
     let (block, can_fall_through) = lower_block(
         &function.body,
         function.result.clone(),
@@ -85,6 +86,7 @@ pub(super) fn lower_body(
         requests,
         &env,
         &mut next_slot,
+        &mut moved,
         0,
         function.span,
     )?;
@@ -111,6 +113,7 @@ fn lower_block<'a>(
     requests: &mut Requests,
     parent: &HashMap<&'a str, (usize, Type)>,
     next_slot: &mut usize,
+    moved: &mut BTreeSet<usize>,
     loop_depth: usize,
     span: Span,
 ) -> Result<(Block, bool), Error> {
@@ -129,7 +132,7 @@ fn lower_block<'a>(
         let mut ops = Vec::new();
         let (end, falls) = match statement {
             Stmt::TryLet(name, annotation, expr) | Stmt::Let(name, annotation, expr) => {
-                let inferred = infer(expr, &env, signatures, requests, &mut ops, 0)?;
+                let inferred = infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
                 let propagate = matches!(statement, Stmt::TryLet(..));
                 let ty = if propagate {
                     if inferred != result || !matches!(inferred, Type::ResultI64 | Type::OptionI64)
@@ -167,7 +170,14 @@ fn lower_block<'a>(
                 }
             }
             Stmt::Each(seq, handler) => {
-                let input = infer(seq, &env, signatures, requests, &mut ops, 0)?;
+                if expr_contains_move(seq) {
+                    return Err(error(
+                        &seq.span,
+                        "E_MOVE",
+                        "move is not supported inside a loop",
+                    ));
+                }
+                let input = infer(seq, &env, signatures, requests, moved, &mut ops, 0)?;
                 let &(id, callee) = signatures
                     .get(handler.as_str())
                     .ok_or_else(|| error(&seq.span, "E_NAME", "unknown iteration handler"))?;
@@ -186,8 +196,20 @@ fn lower_block<'a>(
                 else_body,
                 span: if_span,
             } => {
-                let condition_type = infer(condition, &env, signatures, requests, &mut ops, 0)?;
+                if expr_contains_move(condition)
+                    || block_contains_move(then_body)
+                    || else_body.as_deref().is_some_and(block_contains_move)
+                {
+                    return Err(error(
+                        if_span,
+                        "E_MOVE",
+                        "move is not supported inside a branch or loop",
+                    ));
+                }
+                let condition_type =
+                    infer(condition, &env, signatures, requests, moved, &mut ops, 0)?;
                 require_type(&condition_type, &Type::Bool, &condition.span)?;
+                let mut then_moved = moved.clone();
                 let (then_block, then_falls) = lower_block(
                     then_body,
                     result.clone(),
@@ -195,10 +217,12 @@ fn lower_block<'a>(
                     requests,
                     &env,
                     next_slot,
+                    &mut then_moved,
                     loop_depth,
                     *if_span,
                 )?;
                 let (else_block, else_falls) = if let Some(body) = else_body {
+                    let mut else_moved = moved.clone();
                     let (block, falls) = lower_block(
                         body,
                         result.clone(),
@@ -206,6 +230,7 @@ fn lower_block<'a>(
                         requests,
                         &env,
                         next_slot,
+                        &mut else_moved,
                         loop_depth,
                         *if_span,
                     )?;
@@ -227,7 +252,14 @@ fn lower_block<'a>(
                 body,
                 span: for_span,
             } => {
-                let input = infer(sequence, &env, signatures, requests, &mut ops, 0)?;
+                if expr_contains_move(sequence) || block_contains_move(body) {
+                    return Err(error(
+                        for_span,
+                        "E_MOVE",
+                        "move is not supported inside a branch or loop",
+                    ));
+                }
+                let input = infer(sequence, &env, signatures, requests, moved, &mut ops, 0)?;
                 if !matches!(input, Type::Array(_) | Type::VectorI64) {
                     return Err(error(
                         &sequence.span,
@@ -241,6 +273,7 @@ fn lower_block<'a>(
                     .ok_or_else(|| error(for_span, "E_LIMIT", "local slot limit exceeded"))?;
                 let mut loop_env = env.clone();
                 loop_env.insert(binder.as_str(), (slot, Type::I64));
+                let mut loop_moved = moved.clone();
                 let (block, _) = lower_block(
                     body,
                     result.clone(),
@@ -248,6 +281,7 @@ fn lower_block<'a>(
                     requests,
                     &loop_env,
                     next_slot,
+                    &mut loop_moved,
                     loop_depth + 1,
                     *for_span,
                 )?;
@@ -277,7 +311,7 @@ fn lower_block<'a>(
             }
             Stmt::Return(expr) => {
                 let ty = if let Some(expr) = expr {
-                    infer(expr, &env, signatures, requests, &mut ops, 0)?
+                    infer(expr, &env, signatures, requests, moved, &mut ops, 0)?
                 } else {
                     Type::Unit
                 };
@@ -286,7 +320,7 @@ fn lower_block<'a>(
                 (End::Return(expr.is_some()), false)
             }
             Stmt::Print(expr) | Stmt::Expr(expr) => {
-                infer(expr, &env, signatures, requests, &mut ops, 0)?;
+                infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
                 (
                     if matches!(statement, Stmt::Print(_)) {
                         End::Print
@@ -362,18 +396,59 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
     }
 }
 
+fn expr_contains_move(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Move(_) => true,
+        ExprKind::Call(_, args) | ExprKind::Builtin(_, args) | ExprKind::Data(_, _, args) => {
+            args.iter().any(expr_contains_move)
+        }
+        ExprKind::Binary(_, left, right) => expr_contains_move(left) || expr_contains_move(right),
+        ExprKind::Cast(_, value) | ExprKind::Neg(value) => expr_contains_move(value),
+        ExprKind::Match(value, _) => expr_contains_move(value),
+        ExprKind::Tensor(rows) => rows.iter().flatten().any(expr_contains_move),
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Var(_) => false,
+    }
+}
+
+fn block_contains_move(block: &[Stmt]) -> bool {
+    block.iter().any(|statement| match statement {
+        Stmt::Each(sequence, _) => expr_contains_move(sequence),
+        Stmt::Let(_, _, expr) | Stmt::TryLet(_, _, expr) => expr_contains_move(expr),
+        Stmt::If {
+            condition,
+            then_body,
+            else_body,
+            ..
+        } => {
+            expr_contains_move(condition)
+                || block_contains_move(then_body)
+                || else_body.as_deref().is_some_and(block_contains_move)
+        }
+        Stmt::For { sequence, body, .. } => {
+            expr_contains_move(sequence) || block_contains_move(body)
+        }
+        Stmt::Return(Some(expr)) | Stmt::Print(expr) | Stmt::Expr(expr) => expr_contains_move(expr),
+        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(None) => false,
+    })
+}
+
 fn infer(
     expr: &Expr,
     env: &HashMap<&str, (usize, Type)>,
     signatures: &Signatures<'_>,
     requests: &mut Requests,
+    moved: &mut BTreeSet<usize>,
     ops: &mut Vec<Node>,
     depth: usize,
 ) -> Result<Type, Error> {
     if depth > MAX_DEPTH {
         return Err(error(&expr.span, "E_LIMIT", "expression depth exceeded"));
     }
-    let mut nested = |e| infer(e, env, signatures, requests, ops, depth + 1);
+    let mut nested = |e| infer(e, env, signatures, requests, moved, ops, depth + 1);
     let (op, ty) = match &expr.kind {
         ExprKind::Int(v) => (Op::Int(*v), Type::I64),
         ExprKind::Float(v) if v.is_finite() => (Op::Float(v.to_bits()), Type::F64),
@@ -386,7 +461,42 @@ fn infer(
             let (slot, ty) = env.get(name.as_str()).ok_or_else(|| {
                 error(&expr.span, "E_NAME", format!("undefined identifier {name}"))
             })?;
+            if moved.contains(slot) {
+                return Err(error(
+                    &expr.span,
+                    "E_MOVE",
+                    "a moved binding cannot be read or moved again",
+                ));
+            }
             (Op::Read(*slot), ty.clone())
+        }
+        ExprKind::Move(value) => {
+            let ExprKind::Var(name) = &value.kind else {
+                return Err(error(&expr.span, "E_MOVE", "move requires a local binding"));
+            };
+            let (slot, ty) = env.get(name.as_str()).ok_or_else(|| {
+                error(
+                    &value.span,
+                    "E_NAME",
+                    format!("undefined identifier {name}"),
+                )
+            })?;
+            if moved.contains(slot) {
+                return Err(error(
+                    &expr.span,
+                    "E_MOVE",
+                    "a moved binding cannot be read or moved again",
+                ));
+            }
+            if !matches!(ty, Type::String | Type::Tensor(_, _)) {
+                return Err(error(
+                    &expr.span,
+                    "E_MOVE",
+                    "move supports only string and tensor values",
+                ));
+            }
+            moved.insert(*slot);
+            (Op::Take(*slot), ty.clone())
         }
         ExprKind::Cast(to, x) => {
             let ty = nested(x)?;

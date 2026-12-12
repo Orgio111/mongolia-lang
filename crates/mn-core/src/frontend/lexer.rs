@@ -36,6 +36,7 @@ fn canonical(s: &str) -> &str {
         "шинж" => "trait",
         "хэрэгжүүлэх" => "impl",
         "импорт" => "import",
+        "шилжүүлэх" => "move",
         "нийтийн" => "pub",
         "үнэн" => "true",
         "худал" => "false",
@@ -54,8 +55,8 @@ fn canonical(s: &str) -> &str {
 pub(super) fn reserved(s: &str) -> bool {
     const KEYWORDS: &[&str] = &[
         "fn", "let", "mut", "const", "if", "else", "loop", "while", "for", "in", "return", "break",
-        "continue", "struct", "enum", "trait", "impl", "import", "pub", "true", "false", "print",
-        "Tensor", "grad", "f32", "f64", "i32", "i64", "bool", "string",
+        "continue", "move", "struct", "enum", "trait", "impl", "import", "pub", "true", "false",
+        "print", "Tensor", "grad", "f32", "f64", "i32", "i64", "bool", "string",
     ];
     KEYWORDS.contains(&s)
 }

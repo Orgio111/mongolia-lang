@@ -452,6 +452,7 @@ impl Parser {
             }
             TokenKind::Str(s) => ExprKind::Str(s),
             TokenKind::Word(s) if s == "true" || s == "false" => ExprKind::Bool(s == "true"),
+            TokenKind::Word(s) if s == "move" => ExprKind::Move(Box::new(self.expr(30)?)),
             TokenKind::Word(s) if s == "i64" || s == "f64" => {
                 self.expect('(')?;
                 let x = self.expr(0)?;

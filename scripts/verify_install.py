@@ -12,11 +12,53 @@ from project_examples import verify_projects
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def cargo_environment():
+    """Prevent user-global wrappers and unstable flags from leaking into install checks."""
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "CARGO_BUILD_RUSTC_WRAPPER": "",
+            "RUSTC_WRAPPER": "",
+            "RUSTFLAGS": "",
+        }
+    )
+    return environment
+
+
+def cargo_host_target():
+    result = subprocess.run(
+        ["rustc", "-vV"],
+        cwd=ROOT,
+        env=cargo_environment(),
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    for line in result.stdout.splitlines():
+        if line.startswith("host:"):
+            return line.split(":", 1)[1].strip()
+    raise SystemExit("rustc -vV did not report a host target")
+
+
+def cargo_command(*args):
+    """Run Cargo without user-global wrapper or target-specific flags."""
+    target = cargo_host_target()
+    return [
+        "cargo",
+        "--config",
+        'build.rustc-wrapper=""',
+        "--config",
+        f"target.{target}.rustflags=[]",
+        *args,
+    ]
+
+
 def verify(binary, project, runner=()):
     def invoke(args, *, code=0, stdout=None, stderr=""):
         result = subprocess.run(
             [*runner, binary, *args],
             cwd=ROOT,
+            env=cargo_environment(),
             capture_output=True,
             encoding="utf-8",
             timeout=30,
@@ -54,7 +96,12 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mn-install-") as tmp:
         location = Path(tmp)
         install = location / "install"
-        environment = dict(os.environ, CARGO_TARGET_DIR=str(location / "target"))
-        subprocess.run(["cargo", "install", "--locked", "--path", "crates/mn-cli",
-                        "--root", install], cwd=ROOT, env=environment, check=True)
+        environment = cargo_environment()
+        environment["CARGO_TARGET_DIR"] = str(location / "target")
+        subprocess.run(
+            [*cargo_command("install", "--locked", "--path", "crates/mn-cli", "--root", install)],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+        )
         verify(install / "bin" / ("mn.exe" if os.name == "nt" else "mn"), location / "hello")

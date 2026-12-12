@@ -36,6 +36,13 @@ fn reject(source: &str) {
     );
 }
 
+fn reject_code(source: &str, code: &str) {
+    let error = parse_source(source)
+        .and_then(|program| engine::check(&program))
+        .expect_err("source must be rejected");
+    assert_eq!(error.code, code, "unexpected diagnostic: {error:?}");
+}
+
 #[test]
 fn nested_blocks_and_loop_iterations_restore_bindings() {
     parity(
@@ -80,4 +87,111 @@ fn recursive_calls_and_nested_scope_returns_keep_backend_parity() {
         "fn descend(value:i64)->i64{if value == 0 {return 0;}else{let next=value-1;return descend(next);}}fn main(){print(descend(4));}",
         "0\n",
     );
+}
+
+#[test]
+fn string_move_has_reference_vm_and_mnbc_parity() {
+    let source = r#"fn main(){let text="hello";print(move text);}"#;
+    let program = parse_source(source).unwrap();
+    let checked = engine::validate(&program).unwrap();
+    assert_eq!(checked.run().unwrap(), "hello\n");
+    let mir = checked.mir().unwrap();
+    for optimize in [false, true] {
+        let executable = mir.compile(optimize).unwrap();
+        let encoded = executable.encode().unwrap();
+        assert_eq!(&encoded[..6], b"MNBC\x06\x00");
+        assert_eq!(executable.run().unwrap(), "hello\n");
+        assert_eq!(
+            Executable::decode(&encoded).unwrap().run().unwrap(),
+            "hello\n"
+        );
+    }
+}
+
+#[test]
+fn tensor_move_has_reference_vm_and_mnbc_parity() {
+    parity(
+        "fn main(){let matrix=[[1.0,2.0]];print(move matrix);}",
+        "[[1.0, 2.0]]\n",
+    );
+    let program = parse_source("fn main(){let matrix=[[1.0,2.0]];print(move matrix);}").unwrap();
+    let bytes = engine::validate(&program)
+        .unwrap()
+        .mir()
+        .unwrap()
+        .compile(false)
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert_eq!(&bytes[..6], b"MNBC\x06\x00");
+}
+
+#[test]
+fn move_alias_argument_return_and_shadowing_are_checked() {
+    parity(
+        "fn echo(value:string)->string{return move value;}fn main(){let text=\"hello\";print(echo(move text));}",
+        "hello\n",
+    );
+    parity(
+        "fn make()->string{let text=\"hello\";return move text;}fn main(){print(make());}",
+        "hello\n",
+    );
+    parity(
+        "fn main(){let text=\"outer\";if true {let text=\"inner\";print(text);}print(move text);}",
+        "inner\nouter\n",
+    );
+    parity(
+        "fn unit()->(){return;}fn main(){let value=unit();print(value);}",
+        "()\n",
+    );
+    parity(
+        "функц main(){хувьсагч текст=\"сайн уу\";хэвлэх(шилжүүлэх текст);}",
+        "сайн уу\n",
+    );
+}
+
+#[test]
+fn move_use_after_move_and_unsupported_forms_are_rejected() {
+    reject_code(
+        "fn main(){let text=\"hello\";print(move text);print(text);}",
+        "E_MOVE",
+    );
+    reject_code(
+        "fn main(){let text=\"hello\";print(move text);print(move text);}",
+        "E_MOVE",
+    );
+    reject_code("fn main(){let value=1;print(move value);}", "E_MOVE");
+    reject_code(
+        "fn main(){let text=\"hello\";if true {print(move text);}}",
+        "E_MOVE",
+    );
+    reject_code(
+        "import std::collections as c;fn main(){let text=\"hello\";for item in c::range(1){print(move text);}}",
+        "E_MOVE",
+    );
+    reject_code("fn main(){print(move (\"hello\"));}", "E_MOVE");
+}
+
+#[test]
+fn move_bytecode_rejects_truncation_and_forged_legacy_versions() {
+    let program = parse_source("fn main(){let text=\"hello\";print(move text);}").unwrap();
+    let executable = engine::validate(&program)
+        .unwrap()
+        .mir()
+        .unwrap()
+        .compile(true)
+        .unwrap();
+    let bytes = executable.encode().unwrap();
+    assert_eq!(&bytes[..6], b"MNBC\x06\x00");
+    for length in 0..bytes.len() {
+        assert!(
+            Executable::decode(&bytes[..length]).is_err(),
+            "truncated move bytecode must fail at length={length}"
+        );
+    }
+    let mut forged = bytes.clone();
+    forged[4] = 5;
+    assert!(Executable::decode(&forged).is_err());
+    forged[4] = 1;
+    assert!(Executable::decode(&forged).is_err());
 }

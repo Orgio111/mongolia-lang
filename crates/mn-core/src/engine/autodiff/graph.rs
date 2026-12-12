@@ -163,6 +163,12 @@ impl Builder {
         let pop = |stack: &mut Vec<usize>| stack.pop().ok_or_else(|| invalid(span));
         let rule = match &h.op {
             Op::Read(slot) => return slots.get(*slot).copied().ok_or_else(|| invalid(span)),
+            Op::Take(_) => {
+                return Err(unsupported(
+                    span,
+                    "move is not supported by automatic differentiation",
+                ));
+            }
             Op::Call(callee) => {
                 if *callee >= self.first_derivative {
                     return Err(unsupported(

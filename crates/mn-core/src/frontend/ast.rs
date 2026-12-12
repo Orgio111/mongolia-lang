@@ -48,6 +48,7 @@ pub enum ExprKind {
     Bool(bool),
     Str(String),
     Var(String),
+    Move(Box<Expr>),
     Call(String, Vec<Expr>),
     Binary(char, Box<Expr>, Box<Expr>),
     Cast(Type, Box<Expr>),

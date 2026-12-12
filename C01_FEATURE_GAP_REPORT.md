@@ -28,7 +28,7 @@ The first implementation gap that should be specified before coding is C02 langu
 | C02 | Closures and explicit capture semantics | No complete closure capture model | Not implemented | Specify captures, lifetime/ownership dependency, and VM representation |
 | C03 | General multi-field structs, tuples, arbitrary enums and patterns | Current data/nominal implementation is bounded | Partial / gap | Design layout, matching, diagnostics, and execution invariants |
 | C04 | Full generics and traits | Bounded scalar/nominal subset only | Partial / gap | Define inference, specialization, coherence, associated types, and resource limits |
-| C05 | Source ownership, borrowing, lifetimes and aliasing | Still no supported ownership language model. C05-R1 now hardens internal immutable runtime scope checkpoints and charged value-read boundaries | Ownership language remains `NOT_IMPLEMENTED`; C05-R1 runtime hardening is implemented and verified | Separate source memory model and safety proof obligations before adding syntax |
+| C05 | General ownership, borrowing, lifetimes and aliasing | Bounded explicit immutable `move` is supported for local/parameter strings and rank-2 tensors; borrowing, lifetimes, mutation, references, and general aliasing remain unsupported. C05-R1 also hardens internal immutable runtime scope checkpoints and charged value-read boundaries | `IMPLEMENTED_PARTIAL`; bounded move is implemented and verified, while the general ownership model remains a gap | Specify source memory model and safety proof obligations before expanding syntax |
 | C06 | Complete generic standard library | C06-R1 qualifies the compiler-owned core/math/collections/string/error/tensor/nn surface across reference/MNVM/MNBC; collections remain integer-only and IO/filesystem/time/random/convert remain planned | Partial / gap | Establish generic allocation, ownership, error, complexity and portability contracts before adding portable modules |
 | C07 | General native compiler | Native AOT accepts a bounded Linux x86-64 subset | Partial / gap | Broaden MIR/SSA and backend coverage only after semantics stabilize |
 | C08 | Stable C/Rust ABI and general FFI | Selected audited adapters exist | Partial / gap | Ratify ABI/layout/unwinding/ownership contracts |
@@ -55,7 +55,7 @@ C02 should not attempt to implement the whole table. The bounded next phase shou
 5. Closure design only if its capture semantics can be specified without pretending ownership is already implemented.
 6. Reference-interpreter behavior first, followed by MNVM differential coverage.
 
-Mutable bindings, ownership, borrowing, general collections, package resolution, GPU code, and broad native lowering remain outside C02 unless separately authorized.
+Mutable bindings, borrowing, lifetimes, general ownership, general collections, package resolution, GPU code, and broad native lowering remain outside C02 unless separately authorized. The bounded C05 explicit immutable `move` feature is documented separately and is not a general ownership model.
 
 ## 4. Documentation gaps
 

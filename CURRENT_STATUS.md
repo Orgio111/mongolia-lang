@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C09 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling. Neither phase claims a general native compiler, source-level concurrency, or public FFI.
+The bounded C02-C09 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling. Neither phase claims general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -50,7 +50,8 @@ These states are intentional and must not be reported as PASS:
 | Physical Intel NPU | `NOT QUALIFIED` | No NPU hardware/plugin execution was available. |
 | OpenVINO distributed service | `NOT IMPLEMENTED / NOT APPLICABLE` | The repository has no distributed service/worker protocol to qualify. |
 | Artifact signing and hosted provenance | `NOT EXECUTED` | No authorized signing key or hosted attestation was supplied. Verification-only tooling is present. |
-| General ownership/borrowing and package registry | `NOT_IMPLEMENTED` | These are compiler roadmap gaps, not fixed by documentation or bounded runtime scope. |
+| Explicit immutable move | `PASS, bounded` | C05-R2 supports local/parameter `string` and rank-2 tensor transfer with `E_MOVE` checks and MNBC v6 opcode 37; general ownership remains unsupported. |
+| General ownership/borrowing and package registry | `NOT_IMPLEMENTED` | Borrowing, lifetimes, references/views, mutation, collection moves, and registry behavior remain compiler roadmap gaps. |
 | JIT/hybrid execution | `DEFERRED_BY_DESIGN` | No executable JIT is claimed. |
 
 The OpenVINO SDK and MLIR tools are external prerequisites, not repository binaries. The current C09 local paths are explicit and bounded; they do not replace live workload, hardware, hosted, or release qualification:
