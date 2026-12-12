@@ -1,10 +1,10 @@
 {
   "registry_version": 1,
-  "phase": "C13",
-  "status": "ACCEPTED_FOR_BOUNDED_PHYSICAL_CUDA_SCOPE",
+  "phase": "C14",
+  "status": "ACCEPTED_FOR_BOUNDED_HYBRID_EXECUTION",
   "generated_at": "2026-12-13",
   "repository": "Orgio111/mongolia-lang",
-  "head": "b44a577b829b1b614bc820a563cb9472e15fe401",
+  "head": "e4317382f6de0d3ed977e97e423e6f0057152295",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -452,15 +452,15 @@
       "status": "DEFERRED_BY_DESIGN",
       "specification": ["JIT_ARCHITECTURE.md"],
       "source_files": [],
-      "tests": [],
-      "backends": [],
-      "known_limitations": ["No executable JIT implementation is part of the current supported baseline."],
+      "tests": ["scripts/c14_hybrid_conformance.py", "scripts/phase12_diff.py", "scripts/phase13_project_conformance.py", "scripts/phase16_mlir.py", "scripts/phase17_native.py"],
+      "backends": ["reference interpreter", "MNVM optimized", "MNVM unoptimized", "MNBC", "bounded Linux x86-64 native AOT"],
+      "known_limitations": ["No executable JIT implementation is part of the current supported baseline.", "C14 hybrid evidence covers only recorded supported fixtures and does not qualify tiering or JIT performance."],
       "dependencies": ["stable language semantics", "verified VM/native ABI", "W^X executable memory policy"],
-      "security_risks": ["Executable memory, code cache identity, guards, and deoptimization require a separate security review."],
-      "performance_implications": ["JIT startup/warmup/cache costs must be measured against the existing interpreter/VM/native paths."],
-      "required_completion_work": ["Revisit only after reference, VM, and native semantics are stable and a measured use case exists."],
+      "security_risks": ["A future executable-memory path, code cache identity, guards, and deoptimization require a separate security review."],
+      "performance_implications": ["Current evidence compares semantic paths only; JIT startup/warmup/cache costs remain unmeasured."],
+      "required_completion_work": ["Revisit only after reference, VM, and native semantics are stable and a measured use case exists; implement and test a bounded JIT contract before changing status."],
       "acceptance_criteria": ["A bounded JIT preserves reference semantics, uses safe executable-memory transitions, and has reproducible performance evidence."],
-      "evidence": ["C01_FEATURE_GAP_REPORT.md", "UNIFIED_ARCHITECTURE.md separates JIT as a future experiment"]
+      "evidence": ["C14_BUILD_VERIFICATION.md", "C14_ACCEPTANCE_DECISION.md", "verification/c14/C14_HYBRID_CONFORMANCE.json", "JIT_ARCHITECTURE.md"]
     },
     {
       "id": "release.cross_platform_signed",

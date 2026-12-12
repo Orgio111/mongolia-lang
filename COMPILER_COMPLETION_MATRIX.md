@@ -1,8 +1,8 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C13 accepted bounded physical CUDA qualification after C12 bounded first-order AD qualification
-**C13 verification baseline:** `b44a577b829b1b614bc820a563cb9472e15fe401`
-**C13 decision:** `C13_ACCEPTANCE_DECISION.md`
+**Phase baseline:** C14 accepted bounded hybrid execution after C13 bounded physical CUDA qualification
+**C14 verification baseline:** `e4317382f6de0d3ed977e97e423e6f0057152295`
+**C14 decision:** `C14_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
 This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C12 scope, not the ambition of the universal compiler prompt.
@@ -42,7 +42,7 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | Explicit immutable move | `IMPLEMENTED_AND_VERIFIED` | C05-R2 consumes local/parameter string and rank-2 tensor bindings; read-after-move and repeated move return `E_MOVE`; reference/MNVM/MNBC parity and MNBC v6 opcode 37 verified | `SPEC.md`, `C05_SEMANTIC_AMENDMENT.md`, `C05_ACCEPTANCE_DECISION.md`, `BYTECODE_SPECIFICATION.md` | Add only with separate contracts: borrowing, lifetimes, mutation, collections, native/device ownership |
 | Ownership/borrowing | `IMPLEMENTED_PARTIAL` | Bounded explicit move exists; general ownership, borrowing, lifetimes, references/views, mutation, implicit moves, and unsafe language remain unsupported | `SPEC.md`, `RUNTIME_MEMORY_MODEL.md`, `C01_FEATURE_GAP_REPORT.md` | Normative borrow/alias/drop model and implementation |
 | GPU hardware | `IMPLEMENTED_PARTIAL` | C13 re-executed bounded physical NVIDIA CUDA worker evidence on RTX 4050 for f64 elementwise, sum, rectangular matmul, malformed protocol, failure diagnostics, cleanup, and sanitizer checks; WebGPU is blocked because Python `wgpu` is absent; OpenVINO Add inference remains bounded on local Intel UHD `GPU.0` and NVIDIA RTX 4050 `GPU.1`; NPU and broad GPU semantics remain unqualified | `C13_BUILD_VERIFICATION.md`, `C13_ACCEPTANCE_DECISION.md`, `GPU_CAPABILITY_MATRIX.md`, `tools/cuda/README.md` | Qualify WebGPU when its external dependency is available and define any broader backend contract before implementation |
-| JIT/hybrid | `DEFERRED_BY_DESIGN` | Proposal only | `COMPILER_ARCHITECTURE.md`, `UNIFIED_ARCHITECTURE.md` | Stable interpreter/VM/native semantics |
+| JIT/hybrid | `DEFERRED_BY_DESIGN` | C14 qualifies interpreter, optimized/unoptimized MNVM, MNBC, and bounded native AOT parity; no executable JIT, Cranelift, tiering, OSR, deoptimization, or code cache exists | `JIT_ARCHITECTURE.md`, `C14_BUILD_VERIFICATION.md`, `verification/c14/C14_HYBRID_CONFORMANCE.json` | Implement and security-review a measured JIT only after stable MIR/SSA, ABI, W^X, guards, deoptimization, and resource-limit contracts exist |
 
 ## Release gate
 
@@ -50,4 +50,4 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 RELEASE GATE: HOLD
 ```
 
-C13 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C13_ACCEPTANCE_DECISION.md` and `C13_BUILD_VERIFICATION.md` for exact device evidence; use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for AD evidence, `C11_ACCEPTANCE_DECISION.md` for tensor evidence, and `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing and public FFI remain unimplemented; WebGPU, hosted CI, platform runtime, NPU, signing, and provenance gates keep release `HOLD`.
+C14 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C14_ACCEPTANCE_DECISION.md` and `C14_BUILD_VERIFICATION.md` for exact hybrid evidence; use `C13_ACCEPTANCE_DECISION.md` and `C13_BUILD_VERIFICATION.md` for device evidence; use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for AD evidence; use `C11_ACCEPTANCE_DECISION.md` for tensor evidence; and use `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing and public FFI remain unimplemented; WebGPU, hosted CI, platform runtime, NPU, signing, provenance, and executable JIT gates keep release `HOLD`.

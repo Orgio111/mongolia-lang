@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C14 bounded hybrid execution qualification
+
+Added `JIT_ARCHITECTURE.md` and a bounded hybrid conformance harness. Interpreter, optimized/unoptimized MNVM, MNBC, and the supported Linux x86-64 native AOT subset passed recorded bilingual, control-flow, recursion, tensor, runtime-error, and shape-rejection fixtures. No executable JIT, Cranelift backend, tiering, OSR, deoptimization, or runtime code cache is claimed. See `C14_BUILD_VERIFICATION.md` and `C14_ACCEPTANCE_DECISION.md`.
+
 ## 0.4.0-dev.3 · C13 bounded GPU/device qualification
 
 Re-executed the existing strict-f64 CUDA worker on an NVIDIA RTX 4050 with CUDA 13.5.79/NVRTC `compute_89`. English/Mongolian parity, rectangular matmul, elementwise arithmetic, sum, malformed protocol rejection, bounded failure diagnostics, cleanup, and `compute-sanitizer` passed. Fixed `tools/cuda/check_host.sh` executable mode. Current WebGPU rerun is blocked because Python `wgpu` is not installed. General GPU, NPU, hosted CI, cross-platform runtime, signing, and provenance remain outside qualification. See `C13_BUILD_VERIFICATION.md` and `C13_ACCEPTANCE_DECISION.md`.

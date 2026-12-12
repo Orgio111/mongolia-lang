@@ -1,0 +1,227 @@
+{
+  "phase": "C14",
+  "objective": "bounded hybrid execution parity",
+  "jit_status": "DEFERRED_BY_DESIGN",
+  "binary": "/tmp/mn-target-c14-mlir/release/mn",
+  "source_commit": "e4317382f6de0d3ed977e97e423e6f0057152295",
+  "host": "Linux 7.3.8-1-cachyos x86_64",
+  "hybrid_status": "PASS",
+  "case_count": 13,
+  "cases": [
+    {
+      "case": "scalar",
+      "language": "en",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "5\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "scalar",
+      "language": "mn",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "5\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "control_flow",
+      "language": "en",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "10\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "control_flow",
+      "language": "mn",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "10\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "recursion",
+      "language": "en",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "120\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "recursion",
+      "language": "mn",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "120\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "tensor",
+      "language": "en",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "[[11.0]]\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "tensor",
+      "language": "mn",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "[[11.0]]\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "bilingual",
+      "language": "mn",
+      "status": "PASS",
+      "reference": {
+        "status": 0,
+        "stdout": "5\n",
+        "stderr": ""
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "runtime_error",
+      "language": "en",
+      "status": "PASS_RUNTIME_ERROR",
+      "reference": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Error[E_DIV_ZERO] 1:17: integer division by zero\nfn main(){print(1/0);}\n                ^^^\nCheck the source expression\n"
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "runtime_error",
+      "language": "mn",
+      "status": "PASS_RUNTIME_ERROR",
+      "reference": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Алдаа[E_DIV_ZERO] 1:17: Бүхэл тоог тэгээр хувааж болохгүй\nfn main(){print(1/0);}\n                ^^^\nЭх кодыг шалгана уу\n"
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "mnbc_verify": "PASS",
+      "mnbc_exec": "MATCH_STATUS_OUTPUT_ERROR_CODE"
+    },
+    {
+      "case": "shape_error",
+      "language": "en",
+      "status": "PASS_COMPILE_REJECTED",
+      "reference": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Error[E_SHAPE] 1:17: [1, 2] @ [1, 1]: inner dimensions 2 and 1 are incompatible\nfn main(){print([[1.0,2.0]] @ [[1.0]]);}\n                ^^^^^^^^^^^^^^^^^^^^^\nCheck the source expression\n"
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "compile_rejection": "PASS"
+    },
+    {
+      "case": "shape_error",
+      "language": "mn",
+      "status": "PASS_COMPILE_REJECTED",
+      "reference": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Алдаа[E_SHAPE] 1:17: [1, 2] @ [1, 1]: дотоод хэмжээсүүд 2 ба 1 хоорондоо тохирохгүй\nfn main(){print([[1.0,2.0]] @ [[1.0]]);}\n                ^^^^^^^^^^^^^^^^^^^^^\nЭх кодыг шалгана уу\n"
+      },
+      "mnvm_optimized": "MATCH",
+      "mnvm_unoptimized": "MATCH",
+      "compile_rejection": "PASS"
+    }
+  ],
+  "native_aot_status": "PASS",
+  "native_aot_cases": [
+    {
+      "case": "native_scalar",
+      "status": "PASS",
+      "vm": {
+        "status": 0,
+        "stdout": "5\n",
+        "stderr": ""
+      },
+      "native": {
+        "status": 0,
+        "stdout": "5\n",
+        "stderr": ""
+      }
+    },
+    {
+      "case": "native_tensor",
+      "status": "PASS",
+      "vm": {
+        "status": 0,
+        "stdout": "[[11.0]]\n",
+        "stderr": ""
+      },
+      "native": {
+        "status": 0,
+        "stdout": "[[11.0]]\n",
+        "stderr": ""
+      }
+    }
+  ],
+  "claims": [
+    "reference interpreter, optimized MNVM, unoptimized MNVM, and MNBC agree for recorded supported fixtures",
+    "no executable JIT is present or claimed"
+  ]
+}
