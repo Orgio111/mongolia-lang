@@ -415,6 +415,26 @@ pub fn infer(
     infer_with_options(path, device, cache, shape, input, None, None)
 }
 
+fn resolve_device(requested: &str, available: &[String]) -> Result<String, String> {
+    let requested = if requested.eq_ignore_ascii_case("auto") {
+        "CPU"
+    } else {
+        requested
+    };
+    if available.iter().any(|device| device == requested) {
+        return Ok(requested.to_string());
+    }
+    if requested.eq_ignore_ascii_case("GPU") {
+        if let Some(device) = available
+            .iter()
+            .find(|device| device.strip_prefix("GPU.").is_some())
+        {
+            return Ok(device.clone());
+        }
+    }
+    Err(format!("unavailable device: {requested}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn infer_with_permit<'a>(
     _permit: RequestPermit<'a>,
@@ -429,11 +449,8 @@ fn infer_with_permit<'a>(
     deadline.check(cancellation)?;
     let found = devices()?;
     deadline.check(cancellation)?;
-    let device = if device == "auto" { "CPU" } else { device };
-    if !found.iter().any(|available| available == device) {
-        return Err(format!("unavailable device: {device}"));
-    }
-    let session = cached_session(path, device, cache, shape, deadline, cancellation)?;
+    let device = resolve_device(device, &found)?;
+    let session = cached_session(path, &device, cache, shape, deadline, cancellation)?;
     session.infer(shape, input, deadline, cancellation)
 }
 
@@ -682,6 +699,23 @@ mod tests {
         token.cancel();
         thread.join().expect("cancellation worker should finish");
         assert!(token.is_cancelled());
+    }
+
+    #[test]
+    fn generic_gpu_alias_resolves_to_enumerated_gpu() {
+        let available = vec!["CPU".into(), "GPU.0".into(), "GPU.1".into()];
+        assert_eq!(resolve_device("GPU", &available), Ok("GPU.0".into()));
+        assert_eq!(resolve_device("gpu", &available), Ok("GPU.0".into()));
+        assert_eq!(resolve_device("GPU.1", &available), Ok("GPU.1".into()));
+    }
+
+    #[test]
+    fn unavailable_device_is_rejected() {
+        let available = vec!["CPU".into(), "GPU.0".into()];
+        assert_eq!(
+            resolve_device("NPU", &available),
+            Err("unavailable device: NPU".into())
+        );
     }
 
     #[test]
