@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from project_examples import verify_projects
@@ -53,7 +54,16 @@ def main():
         env=cargo_environment(),
     )
     target = Path(json.loads(metadata)["target_directory"])
-    projects=verify_projects(ROOT,target/"debug"/("mn.exe" if os.name=="nt" else "mn"))
+    binary = target / "debug" / ("mn.exe" if os.name == "nt" else "mn")
+    projects = verify_projects(ROOT, binary)
+    package_environment = cargo_environment()
+    package_environment["MN_TEST_COMPILER"] = str(binary)
+    subprocess.run(
+        [sys.executable, "-m", "unittest", "-v", "scripts/test_mn_package.py"],
+        cwd=ROOT,
+        env=package_environment,
+        check=True,
+    )
     if sorted([case["file"] for case in cases]+list(projects)) != sources:
         raise SystemExit("Update verification/examples.json to cover every .mn example exactly once")
 

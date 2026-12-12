@@ -25,11 +25,16 @@ Current source is a development release. This document records local evidence fo
 | Physical CUDA | PASS, bounded, C13 re-executed | RTX 4050 Laptop GPU, driver `620.85.02`, CUDA 13.5.79/NVRTC 13, `compute_89`; English/Mongolian parity, f64 elementwise/sum, rectangular matmul, malformed protocol, bounded failures, cleanup, and `compute-sanitizer` checks passed for documented workloads. See `C13_BUILD_VERIFICATION.md`. |
 | WebGPU | BLOCKED | C13 worker probe/conformance could not start because Python `wgpu` is not installed; no current adapter evidence. Historical bounded lavapipe evidence remains separate. |
 | MLIR | PASS / PARTIAL | LLVM/MLIR 19.1.7 current toolchain; Phase 16/17/18 and runner differential pass for bounded Linux x86-64 CPU scope |
-| Cross-platform archives | BLOCKED / PARTIAL | C15 host Linux GNU archive passed two-build reproducibility, checksum, installer, examples, and CLI checks. Compile-only checks passed for AArch64 Linux GNU, WASI, and macOS x86_64/AArch64. Musl/MSVC targets are not installed locally; Apple archive linking is blocked by missing Apple linker/sysroot; foreign runtime and hosted execution remain not executed. See `C15_BUILD_VERIFICATION.md`. |
+| Cross-platform archives | `BLOCKED / PARTIAL` | C15 host Linux GNU archive passed two-build reproducibility, checksum, installer, examples, and CLI checks. Compile-only checks passed for AArch64 Linux GNU, WASI, and macOS x86_64/AArch64. Musl/MSVC targets are not installed locally; Apple archive linking is blocked by missing Apple linker/sysroot; foreign runtime and hosted execution remain not executed. See `C15_BUILD_VERIFICATION.md`. |
+| Offline package graph | `PASS / BOUNDED` | C16 exact-version local path/unpacked registry graph passed 11 resolver/integration tests plus fresh lock/verify/build/bytecode/exec/test evidence. Public registry, network, archive, signatures, yanking, and provenance are not implemented. See `C16_BUILD_VERIFICATION.md`. |
 | Artifact signing | NOT EXECUTED | no authorized key supplied; unsigned archive metadata/checksums verify, but `verify_provenance.py` correctly returns `HOLD` without a signature |
 | Hosted CI | NOT EXECUTED | Workflow source and local policy check pass; no hosted GitHub Actions run evidence in this qualification |
 
-## C09 qualification note
+C16 qualification note
+
+The package driver is an offline development tool, not a public package manager. It records raw manifest/source hashes in `mn.lock`, rejects unsafe source graph inputs, stages verified bytes in a temporary directory, and bounds compiler subprocesses. It does not authenticate package authors or sandbox supplied compiler/test programs.
+
+## C15 qualification note
 
 The C09 Python OpenVINO conformance harness passed in an isolated local Python environment with NumPy/ONNX and an external OpenVINO 2025.4.0 wheel. It generated static, dynamic, and INT8 synthetic fixtures and compared results with ONNX reference values. A separate live run with external `/tmp/mn-openvino-live/add.xml` and `heavy.xml` fixtures passed CPU inference, cache/session reuse, eight concurrent requests, bad-cache recovery, and cooperative cancellation. Bounded GPU inference passed on `GPU.0` and `GPU.1`; NPU, distributed service, hosted CI, cross-platform runtime, signing, and hosted provenance evidence remain open.
 

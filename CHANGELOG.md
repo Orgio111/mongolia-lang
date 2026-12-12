@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C16 bounded offline package qualification
+
+Hardened the offline package driver with deterministic source traversal, root/source/tests symlink rejection, required `src/main.mn` validation, lock integrity checks, and bounded compiler subprocesses. Added compiler-backed package regression to `scripts/verify.py`, 11 resolver/integration tests, fresh local-registry evidence, and C16 package qualification documents. Network registries, archives, publishing, signatures, yanking, sandboxing, and hosted provenance remain unimplemented; release gate remains HOLD. See `C16_BUILD_VERIFICATION.md` and `C16_ACCEPTANCE_DECISION.md`.
+
 ## 0.4.0-dev.3 · C15 bounded cross-platform qualification
 
 Added C15 target support matrix, machine-readable platform evidence, and phase acceptance/build reports. Linux x86-64 GNU now has two-build archive reproducibility plus checksum, installer, bilingual example, negative diagnostic, and CLI exit-status evidence. Installed AArch64 Linux GNU, WASI, and Apple targets have locked compile-only checks. Foreign runtime/archive, hosted CI, signing, and provenance remain explicitly unqualified; release gate remains HOLD.

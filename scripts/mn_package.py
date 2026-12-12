@@ -12,6 +12,7 @@ import tomllib
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+COMMAND_TIMEOUT_SECONDS = 120
 
 
 def require(condition, message):
@@ -38,6 +39,8 @@ def directory(root, relative):
 
 
 def resolve(root):
+    root = Path(root)
+    require(root.is_dir() and not root.is_symlink(), "package root must be a regular directory")
     files, packages, active = {}, {}, set()
     used = count = entries = 0
 
@@ -82,7 +85,7 @@ def resolve(root):
             def collect(base, prefix, level=0):
                 nonlocal entries
                 require(level <= 16, "source nesting limit")
-                for item in base.iterdir():
+                for item in sorted(base.iterdir(), key=lambda path: path.name):
                     entries += 1
                     require(entries <= 2048, "source directory entry limit")
                     require(not item.is_symlink(), "symlink in source tree")
@@ -91,11 +94,16 @@ def resolve(root):
                     elif item.suffix == ".mn":
                         key = (prefix / item.name).as_posix()
                         hashes[key] = source(item, key)
-            if (folder / "src").exists():
+            src = folder / "src"
+            require(not src.is_symlink(), "symlink in source directory")
+            if src.exists():
                 collect(directory(folder, "src"), Path("src"))
+                require("src/main.mn" in hashes, "root package requires src/main.mn")
             else:
                 hashes["main.mn"] = source(folder / "main.mn", "src/main.mn")
-            if (folder / "tests").exists():
+            tests = folder / "tests"
+            require(not tests.is_symlink(), "symlink in tests directory")
+            if tests.exists():
                 collect(directory(folder, "tests"), Path("tests"))
         for alias, spec in sorted(deps.items()):
             require(NAME.fullmatch(alias) and isinstance(spec, dict) and
@@ -115,7 +123,7 @@ def resolve(root):
     lock = json.dumps(dict(format=1, packages=packages), sort_keys=True, indent=2) + "\n"
     encoded = lock.encode()
     require(len(encoded) <= 1 << 20, "lock exceeds size limit")
-    return encoded, files
+    return encoded, dict(sorted(files.items()))
 
 
 def replace(path, data):
@@ -134,7 +142,9 @@ def main():
     parser.add_argument("project", type=Path)
     parser.add_argument("--compiler", default="mn")
     args = parser.parse_args()
+    require(not args.project.is_symlink(), "package root cannot be a symlink")
     root = args.project.resolve(strict=True)
+    require(root.is_dir(), "package project must be a directory")
     lock, files = resolve(root)
     path = root / "mn.lock"
     if args.command == "lock":
@@ -150,7 +160,11 @@ def main():
             target = stage / key
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        subprocess.run([args.compiler, args.command, str(stage)], check=True)
+        subprocess.run(
+            [args.compiler, args.command, str(stage)],
+            check=True,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
         if args.command == "build":
             replace(root / "main.mnbc", read(stage / "src/main.mnbc", 16 << 20))
     return 0
@@ -159,5 +173,11 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, OSError, RecursionError, subprocess.CalledProcessError) as error:
+    except (
+        ValueError,
+        OSError,
+        RecursionError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ) as error:
         sys.exit(f"mn-package: {error}")

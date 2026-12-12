@@ -3,7 +3,7 @@
 **Status date:** 2026-12-13
 **Repository:** `Orgio111/mongolia-lang`
 **Branch:** `security-remediation-20261209`
-**C15 verification baseline:** `c639fabe7067bd96e84c54a855d35aa5438d895b`
+**C16 verification baseline:** `a057fb12205699fb16c5745101802997bd813e6f`
 **Workspace version:** `0.4.0-dev.3`
 **Release gate:** `HOLD`
 
@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C15 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C15 adds compile-only checks for installed foreign targets and host Linux archive qualification; it does not claim foreign runtime support. C13 re-executes the existing physical CUDA worker contract on the local RTX 4050 and records WebGPU as blocked when its external Python dependency is absent. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
+The bounded C02-C16 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C16 adds an offline exact-version package graph, deterministic `mn.lock` verification, private package build/test staging, and bounded compiler subprocesses; it does not claim a public/network registry. C15 adds compile-only checks for installed foreign targets and host Linux archive qualification; it does not claim foreign runtime support. C13 re-executes the existing physical CUDA worker contract on the local RTX 4050 and records WebGPU as blocked when its external Python dependency is absent. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, public FFI, or authenticated package distribution.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -23,6 +23,7 @@ The following checks passed in an isolated Cargo environment using the declared 
 - `cargo test --workspace --release --locked`
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `MN_TEST_COMPILER="$PWD/target/debug/mn" python3 -m unittest -v scripts/test_mn_package.py` (11 passed)
 - `cargo test --locked -p mn-core --test c11 -- --nocapture` (8 passed)
 - `cargo test --locked -p mn-core --test c12 -- --nocapture` (6 passed)
 - `cargo build --locked -p mn-cli`
@@ -45,6 +46,7 @@ Additional bounded local evidence recorded in the linked reports:
 - C13 physical NVIDIA CUDA evidence passed for the documented RTX 4050 f64 worker workloads, including bilingual/rectangular parity, malformed protocol, failure diagnostics, cleanup, and `compute-sanitizer`; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
 - C14 hybrid evidence passed: 13 interpreter/optimized-MNVM/unoptimized-MNVM/MNBC cases, plus scalar/tensor native AOT parity; existing MLIR/native suites passed.
 - C15 host archive evidence passed: two independent Linux x86-64 GNU release builds were byte-identical; archive checksum, installer, bilingual examples, negative diagnostics, and CLI exit checks passed. Locked compile-only checks passed for AArch64 Linux GNU, WASI, and Apple x86-64/AArch64.
+- C16 package evidence passed: 11 resolver/integration tests, fresh local registry graph lock/verify/build/bytecode verify/exec/test, deterministic source staging, lock tamper rejection, path/cycle/identity/collision rejection, and symlink/source-entry rejection. See `C16_BUILD_VERIFICATION.md` and `verification/c16/C16_PACKAGE_CONFORMANCE.json`.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 
 ## Explicit qualification boundaries
@@ -61,12 +63,12 @@ These states are intentional and must not be reported as PASS:
 | OpenVINO distributed service | `NOT IMPLEMENTED / NOT APPLICABLE` | The repository has no distributed service/worker protocol to qualify. |
 | Artifact signing and hosted provenance | `NOT EXECUTED` | No authorized signing key or hosted attestation was supplied. Verification-only tooling is present. |
 | Explicit immutable move | `PASS, bounded` | C05-R2 supports local/parameter `string` and rank-2 tensor transfer with `E_MOVE` checks and MNBC v6 opcode 37; general ownership remains unsupported. |
-| General ownership/borrowing and package registry | `NOT_IMPLEMENTED` | Borrowing, lifetimes, references/views, mutation, collection moves, and registry behavior remain compiler roadmap gaps. |
+| General ownership/borrowing and public package registry | `NOT_IMPLEMENTED` | Borrowing, lifetimes, references/views, mutation, collection moves, network registry, publishing, signatures, yanking, and authenticated provenance remain roadmap gaps. C16 only accepts a bounded offline package graph. |
 | JIT/hybrid execution | `DEFERRED_BY_DESIGN` | C14 qualified interpreter/MNVM/MNBC parity and bounded native AOT parity; no executable JIT is claimed. See `C14_BUILD_VERIFICATION.md` and `JIT_ARCHITECTURE.md`. |
 | C11 tensor scope | `PASS, bounded` | Static positive rank-2 CPU `f64` tensor behavior and backend parity passed; dynamic/N-D/view/device features remain outside scope. See `C11_ACCEPTANCE_DECISION.md`. |
 | C13 physical CUDA | `PASS, bounded` | RTX 4050 worker parity, protocol rejection, failure diagnostics, cleanup, partial-block operations, and `compute-sanitizer` passed. WebGPU rerun is blocked by missing Python `wgpu`; see `C13_BUILD_VERIFICATION.md`. |
 
-C15 adds `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, and `verification/c15/C15_PLATFORM_CONFORMANCE.json`. The host package is qualified only on Linux x86-64; foreign compile checks are not runtime evidence.
+C15 adds `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, and `verification/c15/C15_PLATFORM_CONFORMANCE.json`. C16 adds `C16_BUILD_VERIFICATION.md` and `verification/c16/C16_PACKAGE_CONFORMANCE.json`. The host package is qualified only on Linux x86-64; foreign compile checks are not runtime evidence. The package driver is offline and exact-version only.
 
 The OpenVINO SDK and MLIR tools are external prerequisites, not repository binaries. The current C09 local paths are explicit and bounded; they do not replace live workload, hardware, hosted, or release qualification:
 

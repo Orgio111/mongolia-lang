@@ -1,0 +1,74 @@
+{
+  "phase": "C16",
+  "title": "Offline package and build ecosystem",
+  "verification_date": "2026-12-13",
+  "repository": "Orgio111/mongolia-lang",
+  "baseline": "a057fb12205699fb16c5745101802997bd813e6f",
+  "host": "x86_64-unknown-linux-gnu",
+  "toolchain": {
+    "rustc": "1.100.0",
+    "cargo": "1.100.0",
+    "python": "3.14"
+  },
+  "status_vocabulary": [
+    "PASS",
+    "IMPLEMENTED",
+    "NOT_IMPLEMENTED",
+    "NOT_EXECUTED",
+    "BLOCKED"
+  ],
+  "tests": [
+    {
+      "name": "resolver_regression",
+      "command": "python3 -m unittest -v scripts/test_mn_package.py",
+      "status": "PASS",
+      "result": "11 tests passed; one compiler integration test skipped when MN_TEST_COMPILER is absent"
+    },
+    {
+      "name": "compiler_package_integration",
+      "command": "MN_TEST_COMPILER=$PWD/target/debug/mn python3 -m unittest -v scripts/test_mn_package.py",
+      "status": "PASS",
+      "result": "11 tests passed, including lock/build twice/verify/exec/test integration"
+    },
+    {
+      "name": "fresh_offline_graph",
+      "command": "scripts/mn_package.py lock|verify|build|test with temporary local registry graph",
+      "status": "PASS",
+      "result": "Expected dependency output 42 and test output 7"
+    },
+    {
+      "name": "python_driver_syntax",
+      "command": "python3 -m py_compile scripts/mn_package.py scripts/test_mn_package.py",
+      "status": "PASS"
+    },
+    {
+      "name": "source_integrity_edges",
+      "status": "PASS",
+      "result": "Traversal, cycle, identity, collision, tamper, invalid UTF-8, symlink, missing root entry, and bounded graph cases reject"
+    }
+  ],
+  "implemented_boundary": [
+    "exact three-component versions",
+    "local path dependencies",
+    "unpacked local registry dependencies",
+    "deterministic lexical dependency/source traversal",
+    "mn.lock exact-byte verification",
+    "manifest and source SHA-256 records",
+    "private temporary build/test staging",
+    "120-second compiler subprocess timeout",
+    "no package install scripts"
+  ],
+  "deferred": [
+    "semantic-version ranges",
+    "features and workspaces",
+    "network registry",
+    "archive import and extraction",
+    "publishing and namespace ownership",
+    "signatures and hosted provenance",
+    "yanking and key revocation",
+    "sandboxed package execution",
+    "separate compiled library artifacts",
+    "strict per-package import namespaces"
+  ],
+  "release_gate": "RELEASE GATE: HOLD"
+}
