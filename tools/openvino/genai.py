@@ -1,7 +1,9 @@
 """Optional GenAI sidecar for locally supplied, trusted OpenVINO LLM exports."""
 import argparse
+import importlib
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def main():
@@ -15,8 +17,8 @@ def main():
         p.error("prompt or generation length exceeds local request limit")
     if not args.model.is_dir():
         p.error("expected a local model directory")
-    import openvino
-    import openvino_genai
+    openvino: Any = importlib.import_module("openvino")
+    openvino_genai: Any = importlib.import_module("openvino_genai")
     if args.device not in openvino.Core().available_devices:
         p.error("requested device unavailable")
     pipeline = openvino_genai.LLMPipeline(str(args.model.resolve()), args.device)

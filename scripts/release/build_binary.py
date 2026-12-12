@@ -3,12 +3,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import tomllib
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = ("x86_64-unknown-linux-gnu","x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
@@ -93,11 +93,29 @@ def main():
     inputs = [ROOT/n for n in ("Cargo.toml","Cargo.lock","rust-toolchain.toml")]
     inputs += sorted(p for p in (ROOT/"crates").rglob("*") if p.is_file())
     inputs += sorted((ROOT/"std").glob("*.mn"))
-    files["BUILD.json"] = (json.dumps(dict(version=version,target=args.target,binary=f"bin/{name}",
-        bytes=len(data),sha256=sha(data), independent_builds=2,command=cmd,
-        source_commit=git_head(), build_identity=build_identity(),
-        rustc=subprocess.check_output(["rustc","-vV"],cwd=ROOT,text=True).strip(),
-        inputs={p.relative_to(ROOT).as_posix():sha(p.read_bytes()) for p in inputs}),indent=2)+"\n").encode()
+    files["BUILD.json"] = (
+        json.dumps(
+            {
+                "version": version,
+                "target": args.target,
+                "binary": f"bin/{name}",
+                "bytes": len(data),
+                "sha256": sha(data),
+                "independent_builds": 2,
+                "command": cmd,
+                "source_commit": git_head(),
+                "build_identity": build_identity(),
+                "rustc": subprocess.check_output(
+                    ["rustc", "-vV"], cwd=ROOT, text=True
+                ).strip(),
+                "inputs": {
+                    p.relative_to(ROOT).as_posix(): sha(p.read_bytes()) for p in inputs
+                },
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode()
     files["SHA256SUMS"] = "".join(f"{sha(b)}  {n}\n" for n,b in sorted(files.items())).encode()
     output = args.output / f"mn-{version}-{args.target}.zip"
     output.parent.mkdir(parents=True, exist_ok=True)

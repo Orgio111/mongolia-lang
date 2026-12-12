@@ -3,11 +3,11 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -45,7 +45,12 @@ def main():
             command = ["sh",str(ROOT/"installers/install.sh"),str(binary)]
         def install(digest):
             tail = [digest] if os.name == "nt" else [digest, str(dest)]
-            return subprocess.run(command+tail,capture_output=True,text=True)
+            return subprocess.run(
+                command + tail,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
         if install("0"*64).returncode == 0 or (dest/name).exists():
             raise SystemExit("Installer accepted the wrong digest")
         good = install(expected[entry])
@@ -55,7 +60,12 @@ def main():
             raise SystemExit("Installer overwrote existing executable")
         verify(dest/name, directory/"hello", runner)
         for args2, code in ((["check",directory/"absent.mn"],2),(["build"],2),(["run"],2)):
-            result = subprocess.run([*runner,dest/name,*args2],capture_output=True,timeout=30)
+            result = subprocess.run(
+                [*runner, dest / name, *args2],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
             if result.returncode != code or result.stdout or not result.stderr:
                 raise SystemExit(f"Invalid CLI error result: {args2}")
         print(f"PASS {info['target']} archive checksums, installer, examples and exit statuses")

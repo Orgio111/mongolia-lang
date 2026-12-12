@@ -7,10 +7,10 @@ signature and never treats an unsigned archive as qualified.
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 
 def sha(data):
@@ -55,7 +55,7 @@ def verify_archive(path, source_root=None):
         version = build.get("version")
         target = build.get("target")
         if not isinstance(version, str) or not isinstance(target, str):
-            raise ValueError("BUILD.json lacks version or target")
+            raise TypeError("BUILD.json lacks version or target")
         if path.name != f"mn-{version}-{target}.zip":
             raise ValueError("archive name does not match BUILD.json identity")
         if build.get("independent_builds") != 2:
@@ -69,7 +69,7 @@ def verify_archive(path, source_root=None):
             raise ValueError("BUILD.json source_commit is not a full hexadecimal Git SHA")
         identity = build.get("build_identity")
         if not isinstance(identity, dict):
-            raise ValueError("BUILD.json build_identity is absent or invalid")
+            raise TypeError("BUILD.json build_identity is absent or invalid")
         expected_identity = {
             "repository": (str, type(None)),
             "workflow": (str, type(None)),
@@ -82,7 +82,7 @@ def verify_archive(path, source_root=None):
             raise ValueError("BUILD.json build_identity fields are invalid")
         for field, types in expected_identity.items():
             if not isinstance(identity[field], types):
-                raise ValueError(f"BUILD.json build_identity.{field} has invalid type")
+                raise TypeError(f"BUILD.json build_identity.{field} has invalid type")
         if identity["sha"] is not None and (
             len(identity["sha"]) != 40
             or any(character not in "0123456789abcdef" for character in identity["sha"].lower())
@@ -121,7 +121,7 @@ def main():
     args = parser.parse_args()
     try:
         report = verify_archive(args.archive, args.source_root.resolve() if args.source_root else None)
-    except (OSError, ValueError, json.JSONDecodeError, zipfile.BadZipFile) as error:
+    except (OSError, TypeError, ValueError, json.JSONDecodeError, zipfile.BadZipFile) as error:
         print(json.dumps({"status": "FAIL", "error": str(error)}, indent=2))
         return 1
 
@@ -129,7 +129,12 @@ def main():
         command = ["ssh-keygen", "-Y", "verify", "-f", str(args.allowed_signers), "-I", args.signer_identity, "-n", "mongolia-release", "-s", str(args.signature)]
         with zipfile.ZipFile(args.archive) as archive:
             signed_data = archive.read("SHA256SUMS")
-        result = subprocess.run(command, input=signed_data, capture_output=True)
+        result = subprocess.run(
+            command,
+            input=signed_data,
+            capture_output=True,
+            check=False,
+        )
         report["signature"] = "PASS" if result.returncode == 0 else "FAIL"
         if result.returncode != 0:
             report["signature_error"] = (result.stderr or result.stdout).decode(errors="replace").strip()

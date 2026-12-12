@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
 """Install the packaged CLI into a temporary directory and exercise its public commands."""
-from project_examples import verify_projects
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import tomllib
+from pathlib import Path
+
+from project_examples import verify_projects
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def verify(binary, project, runner=()):
     def invoke(args, *, code=0, stdout=None, stderr=""):
-        result = subprocess.run([*runner, binary, *args], cwd=ROOT, capture_output=True,
-                                encoding="utf-8", timeout=30)
+        result = subprocess.run(
+            [*runner, binary, *args],
+            cwd=ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
         if (result.returncode != code or (stdout is not None and result.stdout != stdout)
                 or result.stderr != stderr):
             raise SystemExit(f"FAIL {args!r}\n{result!r}")

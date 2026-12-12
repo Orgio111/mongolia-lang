@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check GitHub Actions workflows for immutable actions and basic least privilege."""
-from pathlib import Path
 import json
 import re
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_DIR = ROOT / ".github" / "workflows"

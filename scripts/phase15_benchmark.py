@@ -4,36 +4,70 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import platform
 import random
 import statistics
 import subprocess
 import tempfile
 import time
+from pathlib import Path
+from typing import TypedDict
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "benchmarks/data/phase15.csv"
 SEED = 15003
 STEPS = 24
 
+Number = float | int
 
-def invoke(*args):
+
+class FieldStats(TypedDict):
+    median: Number
+    bootstrap_median_ci95: list[Number]
+    min: Number
+    max: Number
+    samples: list[Number]
+
+
+class Accuracy(TypedDict):
+    observed_mse: float
+    reference_mse: float
+    absolute_error: float
+    weights: list[float]
+
+
+class BenchmarkResult(TypedDict):
+    seed: int
+    batch: int
+    steps: int
+    rounds: int
+    data: str
+    rust: str
+    host: str
+    python: str
+    cpu: str
+    affinity: int
+    binaries: dict[str, list[str]]
+    fields: dict[str, FieldStats]
+    accuracy: dict[str, Accuracy]
+
+
+def invoke(*args: str | Path) -> str:
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=120).strip()
 
 
-def digest(path):
+def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def stats(values):
+def stats(values: list[Number]) -> FieldStats:
     rng = random.Random(SEED)
     medians = sorted(statistics.median(rng.choices(values, k=len(values))) for _ in range(2000))
     return {"median": statistics.median(values), "bootstrap_median_ci95": [medians[49], medians[1949]],
             "min": min(values), "max": max(values), "samples": values}
 
 
-def reference_mse(data, weights):
+def reference_mse(data: list[tuple[float, float]], weights: list[float]) -> float:
     w0, b0, w1, b1, v0, v1, c = weights
     errors = []
     for x, y in data:
@@ -56,14 +90,33 @@ def main():
     versions = {"parent": args.parent_target.resolve()/"release/mn", "candidate": release/"mn"}
     train = release/"mn-train"
     shape = ROOT / "examples/phase14/energy.mn"
-    data = [tuple(map(float, line.split(","))) for line in DATA.read_text().splitlines()]
-    result = dict(seed=SEED, batch=4, steps=STEPS, rounds=args.rounds, data=digest(DATA),
-                  rust=invoke("rustc", "-Vv"), host=platform.platform(), python=platform.python_version(),
-                  cpu=next(s.split(":", 1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
-                           if s.startswith("model name")), affinity=cpu,
-                  binaries={k: [invoke(p, "--version"), digest(p)] for k,p in {**versions,"trainer":train}.items()},
-                  fields={}, accuracy={})
-    times = result["fields"]
+    data: list[tuple[float, float]] = [
+        (float(x), float(y))
+        for x, y in (line.split(",") for line in DATA.read_text().splitlines())
+    ]
+    result: BenchmarkResult = {
+        "seed": SEED,
+        "batch": 4,
+        "steps": STEPS,
+        "rounds": args.rounds,
+        "data": digest(DATA),
+        "rust": invoke("rustc", "-Vv"),
+        "host": platform.platform(),
+        "python": platform.python_version(),
+        "cpu": next(
+            s.split(":", 1)[1].strip()
+            for s in Path("/proc/cpuinfo").read_text().splitlines()
+            if s.startswith("model name")
+        ),
+        "affinity": cpu,
+        "binaries": {
+            k: [invoke(p, "--version"), digest(p)]
+            for k, p in {**versions, "trainer": train}.items()
+        },
+        "fields": {},
+        "accuracy": {},
+    }
+    times: dict[str, list[Number]] = {}
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         harness, rss = tmp/"inproc", tmp/"rss"
@@ -100,8 +153,12 @@ def main():
                     weights = list(map(float, invoke(train,"inspect",checkpoint).split("=")[1].split(",")))
                     mse = reference_mse(data, weights)
                     assert math.isclose(mse, loss, rel_tol=1e-12, abs_tol=1e-14), (mse,loss)
-                    result["accuracy"][mode] = dict(observed_mse=loss, reference_mse=mse,
-                                                    absolute_error=abs(mse-loss), weights=weights)
+                    result["accuracy"][mode] = {
+                        "observed_mse": loss,
+                        "reference_mse": mse,
+                        "absolute_error": abs(mse - loss),
+                        "weights": weights,
+                    }
                     checkpoint.unlink()
                 if i:
                     times.setdefault(job+"/"+mode, []).append(value)

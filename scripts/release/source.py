@@ -1,9 +1,9 @@
 """Create a deterministic source zip from tracked paths or a verified source export."""
 import argparse
 import hashlib
-from pathlib import Path
 import subprocess
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -12,8 +12,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     args = p.parse_args()
-    git_root = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ROOT,
-                              capture_output=True, text=True)
+    git_root = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if git_root.returncode == 0 and Path(git_root.stdout.strip()).resolve() == ROOT:
         listing = subprocess.check_output(["git","ls-files","-z"],cwd=ROOT).decode().split("\0")
         names = sorted(n for n in listing if n and n != "SHA256SUMS")

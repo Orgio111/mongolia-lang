@@ -2,22 +2,26 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import tarfile
 import tomllib
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "release"
 
 
-def write_json(path, value):
+def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def main():
     policy = json.loads((OUT / "reviewed-licenses.json").read_text())
-    inventory, packages, links, notices = {}, [], [], {}
+    inventory: dict[str, dict[str, Any]] = {}
+    packages: list[dict[str, Any]] = []
+    links: list[dict[str, str]] = []
+    notices: dict[str, bytes] = {}
     for workspace in (ROOT, ROOT / "fuzz"):
         lock = tomllib.loads((workspace / "Cargo.lock").read_text())
         hashes = {(p["name"], p["version"]): p["checksum"] for p in lock["package"] if "source" in p}
@@ -26,10 +30,18 @@ def main():
         ids = {p["id"]: f'SPDXRef-{p["name"]}-{p["version"]}' for p in meta["packages"]}
         for p in meta["packages"]:
             name, version = p["name"], p["version"]
-            entry = dict(SPDXID=ids[p["id"]], name=name, versionInfo=version,
-                         downloadLocation="NOASSERTION", filesAnalyzed=False,
-                         licenseConcluded="NOASSERTION", copyrightText="NOASSERTION",
-                         licenseDeclared=(p["license"] or "NOASSERTION").replace("MIT/Apache-2.0", "MIT OR Apache-2.0"))
+            entry: dict[str, Any] = {
+                "SPDXID": ids[p["id"]],
+                "name": name,
+                "versionInfo": version,
+                "downloadLocation": "NOASSERTION",
+                "filesAnalyzed": False,
+                "licenseConcluded": "NOASSERTION",
+                "copyrightText": "NOASSERTION",
+                "licenseDeclared": (p["license"] or "NOASSERTION").replace(
+                    "MIT/Apache-2.0", "MIT OR Apache-2.0"
+                ),
+            }
             if p["source"]:
                 key = f"{name}@{version}"
                 if policy.get(key) != p["license"]:
@@ -40,32 +52,59 @@ def main():
                 checksum = hashes[name, version]
                 if not archives or any(hashlib.sha256(a.read_bytes()).hexdigest() != checksum for a in archives):
                     raise SystemExit(f"Missing or mismatched cached archive: {filename}")
-                inventory.setdefault(key, dict(license=p["license"], sha256=checksum, locks=[]))["locks"].append(
-                    (workspace / "Cargo.lock").relative_to(ROOT).as_posix())
-                entry.update(downloadLocation=f"https://static.crates.io/crates/{name}/{filename}",
-                             checksums=[dict(algorithm="SHA256", checksumValue=checksum)])
+                inventory.setdefault(
+                    key,
+                    {"license": p["license"], "sha256": checksum, "locks": []},
+                )["locks"].append((workspace / "Cargo.lock").relative_to(ROOT).as_posix())
+                entry.update(
+                    downloadLocation=f"https://static.crates.io/crates/{name}/{filename}",
+                    checksums=[{"algorithm": "SHA256", "checksumValue": checksum}],
+                )
                 if workspace == ROOT:
                     with tarfile.open(archives[0]) as archive:
                         for member in archive:
                             parts = Path(member.name).parts
                             if len(parts) == 2 and member.isfile() and parts[1].upper().startswith(("LICENSE","COPYRIGHT","NOTICE")):
-                                notices[f"{name}-{version}/{parts[1]}"] = archive.extractfile(member).read()
+                                notice = archive.extractfile(member)
+                                if notice is None:
+                                    raise SystemExit(f"Unable to read notice file: {member.name}")
+                                notices[f"{name}-{version}/{parts[1]}"] = notice.read()
             if workspace == ROOT:
                 packages.append(entry)
         if workspace == ROOT:
             for node in meta["resolve"]["nodes"]:
                 for dep in node["dependencies"]:
-                    links.append(dict(spdxElementId=ids[node["id"]], relationshipType="DEPENDS_ON",
-                                      relatedSpdxElement=ids[dep]))
+                    links.append(
+                        {
+                            "spdxElementId": ids[node["id"]],
+                            "relationshipType": "DEPENDS_ON",
+                            "relatedSpdxElement": ids[dep],
+                        }
+                    )
     if set(inventory) != set(policy):
         raise SystemExit("License policy and the two resolved workspaces differ")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     lock_hash = hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest()
-    sbom = dict(spdxVersion="SPDX-2.3", dataLicense="CC0-1.0", SPDXID="SPDXRef-DOCUMENT",
-                name=f"mn-{version}-cargo", documentNamespace=f"urn:mn:spdx:{lock_hash}",
-                creationInfo=dict(created="2026-11-18T00:00:00Z", creators=["Tool: Mongolia release inventory 1"]),
-                documentDescribes=[f"SPDXRef-mn-cli-{version}", f"SPDXRef-mn-train-{version}"], packages=sorted(packages,key=lambda x:x["name"]),
-                relationships=sorted(links,key=lambda x:(x["spdxElementId"],x["relatedSpdxElement"])))
+    sbom = {
+        "spdxVersion": "SPDX-2.3",
+        "dataLicense": "CC0-1.0",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "name": f"mn-{version}-cargo",
+        "documentNamespace": f"urn:mn:spdx:{lock_hash}",
+        "creationInfo": {
+            "created": "2026-11-18T00:00:00Z",
+            "creators": ["Tool: Mongolia release inventory 1"],
+        },
+        "documentDescribes": [
+            f"SPDXRef-mn-cli-{version}",
+            f"SPDXRef-mn-train-{version}",
+        ],
+        "packages": sorted(packages, key=lambda x: x["name"]),
+        "relationships": sorted(
+            links,
+            key=lambda x: (x["spdxElementId"], x["relatedSpdxElement"]),
+        ),
+    }
     write_json(OUT / "SBOM.spdx.json", sbom)
     write_json(OUT / "dependency-inventory.json", dict(sorted(inventory.items())))
     dest = OUT / "third-party"

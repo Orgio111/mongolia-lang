@@ -2,10 +2,10 @@
 import argparse
 import csv
 import math
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "benchmarks/data/phase15.csv"
@@ -15,8 +15,13 @@ BATCH = 4
 
 
 def invoke(binary, *args, reject=False):
-    process = subprocess.run([str(binary), *(str(arg) for arg in args)],
-                             capture_output=True, text=True, timeout=90)
+    process = subprocess.run(
+        [str(binary), *(str(arg) for arg in args)],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
     if reject:
         if process.returncode <= 0 or "panicked" in process.stderr or not process.stderr.strip():
             raise AssertionError(f"expected a diagnostic for {args}: {process}")
@@ -111,6 +116,7 @@ def trajectories(binary, tmp, rows):
             check_close("initial loss", initial, objective(p, rows)[0])
             fd_error = finite_difference(p, rows[:BATCH])
             m, v = [0.] * 7, [0.] * 7
+            loss = initial
             for step in range(1, 7):
                 offset = ((step - 1) * BATCH) % len(rows)
                 grad = objective(p, rows[offset:offset+BATCH])[1]

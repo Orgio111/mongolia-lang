@@ -1,7 +1,7 @@
 """Expose the workspace version to Actions and reject a mismatched release tag."""
 import os
-from pathlib import Path
 import tomllib
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
