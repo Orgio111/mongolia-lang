@@ -1,7 +1,7 @@
 # Compiler Completion Matrix
 
 **Phase baseline:** C05-R1 accepted bounded subset
-**Verification HEAD:** pending final C05 commit
+**Verification HEAD:** `bb76e61`
 **C05 decision:** `C05_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
