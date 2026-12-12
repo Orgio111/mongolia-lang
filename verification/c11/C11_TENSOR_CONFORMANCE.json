@@ -1,0 +1,82 @@
+{
+  "phase": "C11",
+  "status": "ACCEPTED_FOR_BOUNDED_SCOPE",
+  "verification_date": "2026-12-13",
+  "repository": "Orgio111/mongolia-lang",
+  "branch": "security-remediation-20261209",
+  "source_baseline": "23bcb004bef2977bf9847fbb5c92a80433e3bbaf",
+  "target": "x86_64-unknown-linux-gnu",
+  "toolchain": "Rust 1.100.0",
+  "cargo_environment": {
+    "cargo_home": "/tmp/mn-cargo",
+    "target_dir": "/tmp/mn-target-c11",
+    "rustflags": "",
+    "rustc_wrapper": ""
+  },
+  "commands": [
+    {
+      "command": "cargo test --locked -p mn-core --test c11 -- --nocapture",
+      "status": "PASS",
+      "tests_passed": 8,
+      "tests_failed": 0
+    },
+    {
+      "command": "cargo test --workspace --locked",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo build --locked -p mn-cli",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo build --locked --release -p mn-cli",
+      "status": "PASS"
+    }
+  ],
+  "supported_scope": [
+    "positive static rank-2 tensors",
+    "f64 tensor elements",
+    "rectangular non-empty literals",
+    "exact-shape elementwise arithmetic",
+    "compatible row-major matrix multiplication",
+    "std::tensor transpose and sum",
+    "checked allocation and work limits",
+    "English/Mongolian semantic parity",
+    "reference/MNVM/MNBC parity"
+  ],
+  "rejection_coverage": [
+    "incompatible matmul inner dimensions",
+    "ragged literals",
+    "integer tensor cells",
+    "invalid static annotations",
+    "zero and over-limit externally assembled tensor types",
+    "dynamic dimensions",
+    "N-dimensional source syntax"
+  ],
+  "not_claimed": [
+    "dynamic or symbolic source shapes",
+    "rank-0/rank-1/N-dimensional tensors",
+    "views, strides, broadcasting, or device ownership",
+    "physical GPU/NPU qualification",
+    "hosted CI runtime evidence",
+    "Windows/macOS/AArch64/WASM runtime qualification",
+    "artifact signing and provenance"
+  ],
+  "release_gate": "HOLD",
+  "evidence": [
+    "C11_EXECUTION_PLAN.md",
+    "C11_BUILD_VERIFICATION.md",
+    "C11_ACCEPTANCE_DECISION.md",
+    "crates/mn-core/tests/c11.rs",
+    "SPEC.md",
+    "TENSOR_TYPE_SYSTEM.md"
+  ]
+}

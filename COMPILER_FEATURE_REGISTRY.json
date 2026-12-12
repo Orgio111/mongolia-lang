@@ -1,9 +1,9 @@
 {
   "registry_version": 1,
-  "phase": "C10",
-  "generated_at": "2026-12-12",
+  "phase": "C11",
+  "generated_at": "2026-12-13",
   "repository": "Orgio111/mongolia-lang",
-  "head": "394696f7764ea0be871b7a61ed4f042f99b5808a",
+  "head": "23bcb004bef2977bf9847fbb5c92a80433e3bbaf",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -213,15 +213,15 @@
       "status": "IMPLEMENTED_AND_VERIFIED",
       "specification": ["SPEC.md", "TENSOR_TYPE_SYSTEM.md"],
       "source_files": ["crates/mn-core/src/engine/tensor.rs", "crates/mn-core/src/frontend/ast.rs", "crates/mn-core/src/engine/checker.rs"],
-      "tests": ["tensor unit/integration tests", "matmul fixtures", "phase18 kernel checks", "workspace tests"],
+      "tests": ["crates/mn-core/tests/c11.rs: 8 passed", "tensor unit/integration tests", "matmul fixtures", "phase18 kernel checks", "workspace tests"],
       "backends": ["reference interpreter", "MNVM", "bounded MLIR/native CPU"],
-      "known_limitations": ["Rank is exactly two; dimensions are positive/static; CPU f64 only; no views, dynamic shapes, broadcasting, or device ownership."],
+      "known_limitations": ["Rank is exactly two; dimensions are positive/static; CPU f64 only; no views, strides, dynamic or symbolic source shapes, broadcasting, or device ownership."],
       "dependencies": ["checked shape arithmetic", "runtime allocation limits"],
       "security_risks": ["Dimension products, byte sizes, and indices must remain checked before allocation/access."],
       "performance_implications": ["Reference row-major operations are bounded and not a general optimized tensor library."],
       "required_completion_work": ["Specify N-D/dynamic/stride/dtype semantics before broadening implementation."],
       "acceptance_criteria": ["Valid equal-shape elementwise operations and compatible matmul execute; invalid rank/shape/size cases fail before execution."],
-      "evidence": ["SPEC.md tensor semantics", "Phase 18 recorded 3,322 shape/input cases passed per lane"]
+      "evidence": ["C11_ACCEPTANCE_DECISION.md", "C11_BUILD_VERIFICATION.md", "verification/c11/C11_TENSOR_CONFORMANCE.json", "crates/mn-core/tests/c11.rs: 8 focused tests passed", "SPEC.md tensor semantics", "Phase 18 recorded 3,322 shape/input cases passed per lane"]
     },
     {
       "id": "ad.first_order_pure_subset",

@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C11 tensor qualification
+
+Accepted bounded static rank-2 CPU `f64` tensor evidence. Added bilingual elementwise, rectangular matmul, transpose/sum, static diagnostic, checked-limit, dynamic/N-D rejection, C05 move, and reference/MNVM/MNBC parity tests. Dynamic/N-dimensional tensors, views, strides, broadcasting, and device ownership remain outside the current specification. See `C11_BUILD_VERIFICATION.md` and `C11_ACCEPTANCE_DECISION.md`.
+
 ## 0.4.0-dev.3 · C10 CPU qualification
 
 Accepted bounded Linux x86-64 CPU optimization evidence for strict O0-O3 native builds, runtime AVX2 dispatch with baseline fallback, sanitizer kernel checks, MLIR/native differential tests, and two current 4x4 benchmark gates. General SIMD, other targets, hosted CI, and release provenance remain outside this qualification.
