@@ -215,6 +215,10 @@ pub(super) fn build(
         "module.o",
     ]))?;
     fs::write(dir.join("bridge.c"), include_bytes!("bridge.c"))?;
+    fs::write(
+        dir.join("native_abi_v1.h"),
+        include_bytes!("native_abi_v1.h"),
+    )?;
     fs::write(dir.join("runtime.rs"), include_bytes!("runtime.rs"))?;
     fs::write(dir.join("sites.rs"), sites)?;
     let cc = env::var_os("MN_NATIVE_CC").unwrap_or_else(|| "cc".into());

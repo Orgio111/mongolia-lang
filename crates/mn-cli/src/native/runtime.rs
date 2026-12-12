@@ -49,6 +49,14 @@ pub extern "C" fn mn_mark(token: i64) {
         None => out.failed = true,
     });
 }
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeStatus {
+    Ok = 0,
+    Trap = 1,
+    AbiError = 2,
+}
+
 extern "C" {
     fn mn_native_run_v1(trap: *mut i64) -> i32;
 }
@@ -59,9 +67,16 @@ fn main() -> ExitCode {
     // synchronous invocation. Its recovery point is inside the called C frame.
     let status = unsafe { mn_native_run_v1(trap.as_mut_ptr()) };
     let out = OUTPUT.with_borrow_mut(std::mem::take);
-    if status != 0 {
-        let _ = writeln!(io::stderr().lock(), "{}", trap_message(trap));
-        return ExitCode::from(1);
+    match status {
+        value if value == NativeStatus::Ok as i32 => {}
+        value if value == NativeStatus::Trap as i32 => {
+            let _ = writeln!(io::stderr().lock(), "{}", trap_message(trap));
+            return ExitCode::from(1);
+        }
+        _ => {
+            let _ = writeln!(io::stderr().lock(), "Native ABI error");
+            return ExitCode::from(2);
+        }
     }
     if out.failed {
         let _ = writeln!(io::stderr().lock(), "Native output failed");

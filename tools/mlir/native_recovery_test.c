@@ -1,14 +1,19 @@
-/* Exercise two synchronous invocations of the private native trap boundary. */
+/* Exercise the private native ABI boundary from an independent C consumer. */
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 
-extern int mn_native_run_v1(int64_t trap[3]);
-extern _Noreturn void mn_fail(int64_t code, int64_t start, int64_t end);
+#include "../../crates/mn-cli/src/native/native_abi_v1.h"
 static int entries;
 
 void mn_entry(void) {
-    if (++entries == 1)
+    if (++entries == 1) {
         mn_fail(2, 4, 10);
+    }
+    if (entries == 2) {
+        int64_t nested[3] = {0};
+        assert(mn_native_run_v1(nested) == MN_NATIVE_ABI_ERROR);
+    }
 }
 
 int main(void) {
@@ -19,5 +24,6 @@ int main(void) {
     assert(mn_native_run_v1(second) == 0);
     assert(second[0] == 0 && second[1] == 0 && second[2] == 0);
     assert(entries == 2);
+    assert(mn_native_run_v1(NULL) == MN_NATIVE_ABI_ERROR);
     return 0;
 }

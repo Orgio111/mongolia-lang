@@ -1,12 +1,17 @@
 """Compare host ELF executables against MNVM. Requires the Phase 17 build toolchain."""
 import argparse
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from pathlib import Path
 
 from phase16_mlir import ROOT, program, scalar_and_tensor_cases
+
+
+ABI_HEADER = ROOT / "crates" / "mn-cli" / "src" / "native" / "native_abi_v1.h"
+ABI_C_TEST = ROOT / "tools" / "mlir" / "native_recovery_test.c"
+ABI_CPP_TEST = ROOT / "tools" / "mlir" / "native_abi_cpp_test.cpp"
 
 
 def run(*args, env=None):
@@ -138,6 +143,34 @@ def verify(mn, tools, tmp, all_levels=False):
         expected_full = run_to_full(mn, "run", src, "--backend", "vm")
         native_full = run_to_full(exe)
         assert expected_full[0] == native_full[0] == 2 and expected_full[1:] == native_full[1:]
+
+    # Independent C and C++ consumers verify the private paired ABI contract.
+    cc = os.environ.get("CC", "cc")
+    cxx = os.environ.get("CXX", "c++")
+    abi_c = tmp / "native_abi_c"
+    abi_cpp = tmp / "native_abi_cpp"
+    abi_bridge = tmp / "native_abi_bridge.o"
+    subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fno-fast-math",
+         "-I", str(ABI_HEADER.parent), "-c", str(ROOT / "crates/mn-cli/src/native/bridge.c"),
+         "-o", str(abi_bridge)],
+        check=True,
+        timeout=60,
+    )
+    subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fno-fast-math",
+         "-I", str(ABI_HEADER.parent), str(ABI_C_TEST), str(abi_bridge), "-o", str(abi_c)],
+        check=True,
+        timeout=60,
+    )
+    subprocess.run(
+        [cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-fno-fast-math",
+         "-I", str(ABI_HEADER.parent), str(ABI_CPP_TEST), str(abi_bridge), "-o", str(abi_cpp)],
+        check=True,
+        timeout=60,
+    )
+    assert run(abi_c) == (0, b"", b"")
+    assert run(abi_cpp) == (0, b"", b"")
 
     # Installed standalone application, no compiler, original source or tools in PATH.
     installed = other / "app"

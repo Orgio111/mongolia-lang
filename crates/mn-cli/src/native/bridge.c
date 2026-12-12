@@ -1,5 +1,8 @@
 #include <setjmp.h>
 #include <stdint.h>
+#include <stdlib.h>
+
+#include "native_abi_v1.h"
 
 /* Only generated frames without destructors can lie between run and fail. */
 struct recovery {
@@ -10,20 +13,29 @@ static _Thread_local struct recovery *active;
 extern void mn_entry(void);
 
 int mn_native_run_v1(int64_t trap[3]) {
+    if (trap == NULL || active != NULL) {
+        return MN_NATIVE_ABI_ERROR;
+    }
     struct recovery frame;
     struct recovery *previous = active;
     frame.trap = trap;
+    trap[0] = 0;
+    trap[1] = 0;
+    trap[2] = 0;
     active = &frame;
     if (setjmp(frame.target) == 0) {
         mn_entry();
         active = previous;
-        return 0;
+        return MN_NATIVE_OK;
     }
     active = previous;
-    return 1;
+    return MN_NATIVE_TRAP;
 }
 
 _Noreturn void mn_fail(int64_t code, int64_t start, int64_t end) {
+    if (active == NULL || active->trap == NULL) {
+        abort();
+    }
     active->trap[0] = code;
     active->trap[1] = start;
     active->trap[2] = end;

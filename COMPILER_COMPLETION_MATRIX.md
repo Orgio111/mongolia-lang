@@ -1,11 +1,11 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C07-R1 accepted bounded native compiler subset
-**C07 verification baseline:** `d33bccdd1bbb13085d8e2795e3b03a4cd760baaa`
-**C07 decision:** `C07_ACCEPTANCE_DECISION.md`
+**Phase baseline:** C08-R1 accepted bounded C ABI interoperability subset
+**C08 verification baseline:** `5f5d9437d5e5f980be05bc726f170966e8078d0e`
+**C08 decision:** `C08_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
-This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C07-R1 scope, not the ambition of the universal compiler prompt.
+This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C08-R1 scope, not the ambition of the universal compiler prompt.
 
 ## Status vocabulary
 
@@ -30,7 +30,7 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | Modules/project | `IMPLEMENTED_PARTIAL` | Trusted local project/module path behavior | `MODULE_SYSTEM_SPECIFICATION.md`, project source | Separate compilation and package identity |
 | Generics/traits/nominal data | `IMPLEMENTED_PARTIAL` | Function-level generics support one or two independent scalar parameters over i64, f64, bool, and string with eager specialization; local unary traits and C03 immutable same-scalar records remain bounded | `GENERICS_SPECIFICATION.md`, `TRAIT_SYSTEM_SPECIFICATION.md`, `C04_SEMANTIC_AMENDMENT.md`, `C03_SEMANTIC_AMENDMENT.md` | Generic records with independent parameters, nested generic storage, associated types, trait objects, blanket implementations, and broader coherence |
 | Tensor/AD | `IMPLEMENTED_PARTIAL` | Rank-2 CPU `f64`; first-order pure AD subset | `TENSOR_TYPE_SYSTEM.md`, `AUTODIFF_SPECIFICATION.md` | Dynamic/N-D shapes and broader AD |
-| MLIR/native CPU | `IMPLEMENTED_PARTIAL` | Optional LLVM/MLIR 19.1.7 bounded MLIR and Linux x86-64 AOT paths pass C07 regression/qualification; cross-block local reads return source-spanned `E_MLIR`, native tool override and stdout-failure parity are covered; C03 multi-field nominal operations remain explicitly unsupported | `C07_NATIVE_COMPILER_REPORT.md`, `C07_BUILD_VERIFICATION.md`, `MLIR_TOOLCHAIN_MATRIX.md`, `NATIVE_ABI_SPECIFICATION.md` | Implement SSA block arguments/native multi-field lowering only with a new bounded contract and broaden target support |
+| MLIR/native CPU and private C ABI | `IMPLEMENTED_PARTIAL` | Optional LLVM/MLIR 19.1.7 bounded MLIR and Linux x86-64 AOT paths pass C07/C08 regression; private ABI v1 has named C/C++ declarations, explicit OK/trap/ABI-error statuses, null/nested-call rejection, trap reset, and independent C11/C++20 consumers; cross-block locals and C03 multi-field native lowering remain unsupported | `C07_NATIVE_COMPILER_REPORT.md`, `C07_BUILD_VERIFICATION.md`, `C08_INTEROPERABILITY_REPORT.md`, `C08_BUILD_VERIFICATION.md`, `NATIVE_ABI_SPECIFICATION.md` | Public FFI/shared-library ABI, SSA block arguments, native multi-field lowering, and broader target support require separate contracts |
 | OpenVINO | `IMPLEMENTED_PARTIAL` | Optional C SDK bridge has cancellation, persistent in-process sessions, bounded request/cache handling; SDK tests pass 4/4 and bounded live CPU qualification covers inference, eight-caller session/cache load, bad-cache recovery, and cancellation | `PHASE_21_1_REPORT.md`, backend source, `C01_BUILD_VERIFICATION.md` | Qualify Intel physical GPU/NPU, cross-process/production cache behavior, and distributed service semantics |
 | LSP/developer tools | `IMPLEMENTED_PARTIAL` | Bounded LSP/debug paths and CLI tooling | `LSP_PROTOCOL_SUPPORT.md`, `DEBUGGER_ARCHITECTURE.md` | Multi-document/full semantic tooling |
 | Standard library | `IMPLEMENTED_PARTIAL` | Compiler-owned `std::core`, `math`, `collections`, `string`, `error`, `tensor`, and `nn` surface; C06-R1 verifies documented APIs across reference/MNVM/MNBC and bilingual imports | `STANDARD_LIBRARY_SPECIFICATION.md`, `C06_SEMANTIC_AMENDMENT.md`, `crates/mn-core/tests/c06.rs`, `std/` | Generic portable collections, IO/filesystem/time/random/convert modules, package delivery, and broader tensor/library contracts |
@@ -48,4 +48,4 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 RELEASE GATE: HOLD
 ```
 
-C07 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use the registry and `C07_ACCEPTANCE_DECISION.md` for exact feature-level evidence, limitations, and acceptance criteria. Source-level ownership/borrowing remains unimplemented; hosted CI, platform runtime, physical device, signing, and provenance gates keep release `HOLD`.
+C08 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use the registry and `C08_ACCEPTANCE_DECISION.md` for exact feature-level evidence, limitations, and acceptance criteria. Source-level ownership/borrowing and public FFI remain unimplemented; hosted CI, platform runtime, physical device, signing, and provenance gates keep release `HOLD`.

@@ -1,9 +1,9 @@
 {
   "registry_version": 1,
-  "phase": "C07-R1",
+  "phase": "C08-R1",
   "generated_at": "2026-12-12",
   "repository": "Orgio111/mongolia-lang",
-  "head": "184dda542282a2ed8b11e1ee13fcc1fbf3ee07e9",
+  "head": "5f5d9437d5e5f980be05bc726f170966e8078d0e",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -262,17 +262,17 @@
       "category": "mlir_native",
       "name": "Optional Linux x86-64 native AOT subset",
       "status": "IMPLEMENTED_PARTIAL",
-      "specification": ["NATIVE_ABI_SPECIFICATION.md", "LINKER_INTEGRATION.md", "PHASE_17_REPORT.md"],
-      "source_files": ["crates/mn-cli/src/native/mod.rs", "crates/mn-cli/src/native/runtime.rs"],
-      "tests": ["scripts/phase17_native.py --all-levels", "scripts/phase18_kernel_check.py", "C07_BUILD_VERIFICATION.md"],
+      "specification": ["NATIVE_ABI_SPECIFICATION.md", "NATIVE_RUNTIME_INTERFACE.md", "LINKER_INTEGRATION.md", "C08_INTEROPERABILITY_REPORT.md", "PHASE_17_REPORT.md"],
+      "source_files": ["crates/mn-cli/src/native/native_abi_v1.h", "crates/mn-cli/src/native/bridge.c", "crates/mn-cli/src/native/mod.rs", "crates/mn-cli/src/native/runtime.rs"],
+      "tests": ["scripts/phase17_native.py --all-levels", "tools/mlir/native_recovery_test.c", "tools/mlir/native_abi_cpp_test.cpp", "scripts/phase18_kernel_check.py", "C07_BUILD_VERIFICATION.md", "C08_BUILD_VERIFICATION.md"],
       "backends": ["Linux x86-64 GNU", "LLVM/MLIR 19.1.7"],
-      "known_limitations": ["Acyclic bounded subset only; cross-block local reads are rejected with E_MLIR; C03 multi-field nominal lowering is not implemented; no general language lowering, cross-compilation, shared-library output, or GPU kernels."],
+      "known_limitations": ["Acyclic bounded subset only; cross-block local reads are rejected with E_MLIR; C03 multi-field nominal lowering is not implemented; private paired C ABI only; no public user FFI, callbacks, ownership transfer, stable shared-library output, general language lowering, cross-compilation, or GPU kernels."],
       "dependencies": ["MLIR/LLVM tools", "Rust 1.100.0 contract", "C linker"],
-      "security_risks": ["Generated/native boundaries require ABI and trap/error-contract validation."],
+      "security_risks": ["Generated/native boundaries require continued ABI, trap, pointer, lifetime, and compiler/runtime pairing validation."],
       "performance_implications": ["Native path is the basis for local optimization measurements but is not a general performance qualification."],
       "required_completion_work": ["Broaden common MIR/SSA, block-value transport, and target support only after language semantics are specified."],
-      "acceptance_criteria": ["Bounded native cases match MNVM across qualified optimization levels and reject unsupported input with source-level diagnostics; tool selection and output failures are deterministic."],
-      "evidence": ["C07_BUILD_VERIFICATION.md", "C07_NATIVE_COMPILER_REPORT.md", "Phase 17: 27 cases x O0-O3 matched MNVM with ABI/ELF/cleanup checks", "Native MN_MLIR_OPT override and stdout-failure parity passed", "External LLVM/MLIR 19.1.7 toolchain remains a prerequisite outside the repository"]
+      "acceptance_criteria": ["Bounded native cases match MNVM across qualified optimization levels and reject unsupported input with source-level diagnostics; tool selection and output failures are deterministic; independent C11/C++20 ABI consumers pass."],
+      "evidence": ["C07_BUILD_VERIFICATION.md", "C07_NATIVE_COMPILER_REPORT.md", "C08_BUILD_VERIFICATION.md", "C08_INTEROPERABILITY_REPORT.md", "Phase 17: 27 cases x O0-O3 matched MNVM with ABI/ELF/cleanup checks", "C11 and C++20 consumers passed status/trap/reset/null/nested-call checks", "External LLVM/MLIR 19.1.7 toolchain remains a prerequisite outside the repository"]
     },
     {
       "id": "backend.openvino_local_sdk",

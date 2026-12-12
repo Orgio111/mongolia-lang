@@ -224,7 +224,7 @@ fn partial_utf8_sequences_preserve_offset_and_exit_status() {
         let offset = bytes.len();
         bytes.extend_from_slice(tail);
         for lang in ["en", "mn"] {
-            let out = invoke(&bytes, "run", lang);
+            let out = invoke(bytes.as_slice(), "run", lang);
             assert_eq!(out.status.code(), Some(1));
             assert!(out.stdout.is_empty());
             let msg = String::from_utf8(out.stderr).unwrap();
