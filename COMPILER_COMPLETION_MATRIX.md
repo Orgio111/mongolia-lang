@@ -1,8 +1,8 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C14 accepted bounded hybrid execution after C13 bounded physical CUDA qualification
-**C14 verification baseline:** `e4317382f6de0d3ed977e97e423e6f0057152295`
-**C14 decision:** `C14_ACCEPTANCE_DECISION.md`
+**Phase baseline:** C15 accepted bounded cross-target compile checks and Linux host package qualification after C14 bounded hybrid execution
+**C15 verification baseline:** `c639fabe7067bd96e84c54a855d35aa5438d895b`
+**C15 decision:** `C15_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
 
 This matrix is an index, not a replacement for the canonical specifications. Status describes actual evidence through the accepted C12 scope, not the ambition of the universal compiler prompt.
@@ -37,7 +37,7 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 | Standard library | `IMPLEMENTED_PARTIAL` | Compiler-owned `std::core`, `math`, `collections`, `string`, `error`, `tensor`, and `nn` surface; C06-R1 verifies documented APIs across reference/MNVM/MNBC and bilingual imports | `STANDARD_LIBRARY_SPECIFICATION.md`, `C06_SEMANTIC_AMENDMENT.md`, `crates/mn-core/tests/c06.rs`, `std/` | Generic portable collections, IO/filesystem/time/random/convert modules, package delivery, and broader tensor/library contracts |
 | Package/build ecosystem | `IMPLEMENTED_PARTIAL` | Local project marker/path support; no general registry | `PACKAGE_MANIFEST_SPEC.md`, `PACKAGE_SECURITY_MODEL.md` | Resolver, lockfile, provenance, signatures |
 | Security/supply chain | `IMPLEMENTED_PARTIAL` | Local workflow/SBOM/fuzz/Miri/ASan/runtime gates exist; current local run passes workflow/SBOM checks, workspace gates, and root/fuzz `cargo-audit` scans with zero findings | `SECURITY.md`, `SECURITY_TEST_MATRIX.md`, `FINDINGS_REGISTER.json`, `C09_BUILD_VERIFICATION.md` | Hosted CI repetition, signing, provenance, process isolation |
-| Cross-platform/release | `BLOCKED` | Local cross-target checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; runtime/hosted/signing gates remain HOLD | `V1_RELEASE_READINESS.md`, `RELEASE_QUALIFICATION.md`, `C01_BUILD_VERIFICATION.md` | Hosted target execution and authenticated artifacts |
+| Cross-platform/release | `IMPLEMENTED_PARTIAL` | C15 host Linux GNU archive has two-build/checksum/installer/CLI evidence; installed AArch64 Linux GNU, WASI, and Apple targets pass compile-only checks; foreign runtime, hosted CI, musl/MSVC package, Apple package, signing, and provenance remain open | `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, `C15_ACCEPTANCE_DECISION.md`, `RELEASE_QUALIFICATION.md` | Hosted target execution and authenticated artifacts |
 | Immutable runtime scope lifetime | `IMPLEMENTED_AND_VERIFIED` | C05-R1 binding stack/checkpoints restore lexical scopes on all block exits; tensor/string reads remain explicit charged copies | `C05_SEMANTIC_AMENDMENT.md`, `C05_ACCEPTANCE_DECISION.md`, `RUNTIME_MEMORY_MODEL.md` | Broader runtime/resource boundaries only with separate scope |
 | Explicit immutable move | `IMPLEMENTED_AND_VERIFIED` | C05-R2 consumes local/parameter string and rank-2 tensor bindings; read-after-move and repeated move return `E_MOVE`; reference/MNVM/MNBC parity and MNBC v6 opcode 37 verified | `SPEC.md`, `C05_SEMANTIC_AMENDMENT.md`, `C05_ACCEPTANCE_DECISION.md`, `BYTECODE_SPECIFICATION.md` | Add only with separate contracts: borrowing, lifetimes, mutation, collections, native/device ownership |
 | Ownership/borrowing | `IMPLEMENTED_PARTIAL` | Bounded explicit move exists; general ownership, borrowing, lifetimes, references/views, mutation, implicit moves, and unsafe language remain unsupported | `SPEC.md`, `RUNTIME_MEMORY_MODEL.md`, `C01_FEATURE_GAP_REPORT.md` | Normative borrow/alias/drop model and implementation |
@@ -50,4 +50,4 @@ This matrix is an index, not a replacement for the canonical specifications. Sta
 RELEASE GATE: HOLD
 ```
 
-C14 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C14_ACCEPTANCE_DECISION.md` and `C14_BUILD_VERIFICATION.md` for exact hybrid evidence; use `C13_ACCEPTANCE_DECISION.md` and `C13_BUILD_VERIFICATION.md` for device evidence; use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for AD evidence; use `C11_ACCEPTANCE_DECISION.md` for tensor evidence; and use `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing and public FFI remain unimplemented; WebGPU, hosted CI, platform runtime, NPU, signing, provenance, and executable JIT gates keep release `HOLD`.
+C15 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C15_ACCEPTANCE_DECISION.md` and `C15_BUILD_VERIFICATION.md` for exact target/package evidence; use `C14_ACCEPTANCE_DECISION.md` and `C14_BUILD_VERIFICATION.md` for hybrid evidence; use `C13_ACCEPTANCE_DECISION.md` and `C13_BUILD_VERIFICATION.md` for device evidence; use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for AD evidence; use `C11_ACCEPTANCE_DECISION.md` for tensor evidence; and use `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing and public FFI remain unimplemented; hosted CI, foreign platform runtime, NPU, signing, provenance, and executable JIT gates keep release `HOLD`.

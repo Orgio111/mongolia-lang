@@ -1,10 +1,10 @@
 {
   "registry_version": 1,
-  "phase": "C14",
-  "status": "ACCEPTED_FOR_BOUNDED_HYBRID_EXECUTION",
+  "phase": "C15",
+  "status": "ACCEPTED_FOR_BOUNDED_CROSS_TARGET_COMPILE_AND_HOST_PACKAGE",
   "generated_at": "2026-12-13",
   "repository": "Orgio111/mongolia-lang",
-  "head": "e4317382f6de0d3ed977e97e423e6f0057152295",
+  "head": "c639fabe7067bd96e84c54a855d35aa5438d895b",
   "branch": "security-remediation-20261209",
   "status_enum": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -466,18 +466,18 @@
       "id": "release.cross_platform_signed",
       "category": "cross_platform_release",
       "name": "Cross-platform authenticated release",
-      "status": "BLOCKED",
-      "specification": ["V1_RELEASE_READINESS.md", "RELEASE_QUALIFICATION.md", "V1_PLATFORM_SUPPORT.md"],
-      "source_files": ["rust-toolchain.toml", ".github/workflows", "release"],
-      "tests": ["local Linux release build", "local SBOM/archive checks"],
-      "backends": ["x86_64-unknown-linux-gnu only"],
-      "known_limitations": ["Local cross-target checks pass for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; target runtime, hosted CI, signing, and authorized provenance are not qualified."],
+      "status": "IMPLEMENTED_PARTIAL",
+      "specification": ["TARGET_SUPPORT_MATRIX.md", "V1_RELEASE_READINESS.md", "RELEASE_QUALIFICATION.md", "V1_PLATFORM_SUPPORT.md"],
+      "source_files": ["rust-toolchain.toml", ".github/workflows", "release", "verification/c15/C15_PLATFORM_CONFORMANCE.json"],
+      "tests": ["C15 locked cross-target cargo checks", "C15 Linux host archive reproducibility", "C15 archive checksum/installer/CLI verification", "C15 workflow policy and advisory scans"],
+      "backends": ["x86_64-unknown-linux-gnu host package", "compile-only AArch64 Linux GNU", "compile-only WASI", "compile-only macOS x86-64/AArch64"],
+      "known_limitations": ["Foreign target runtime and archive qualification are not executed. Linux musl and Windows MSVC target libraries are not installed locally; Apple archive linking lacks an Apple linker/sysroot. Hosted CI, signing, and authorized provenance remain unqualified."],
       "dependencies": ["target toolchains", "hosted CI", "protected signing key", "release provenance"],
       "security_risks": ["Unsigned artifacts and unverified target builds cannot be treated as authenticated v1.0 releases."],
-      "performance_implications": ["Cross-platform performance and code generation remain unmeasured."],
-      "required_completion_work": ["Complete target matrix, hosted runs, artifact checksums, provenance, and signature verification."],
-      "acceptance_criteria": ["Every declared release target has actual build/test evidence and published artifacts verify against authorized signatures/provenance."],
-      "evidence": ["RELEASE GATE: HOLD", "C01_ACCEPTANCE_DECISION.md", "C01_BUILD_VERIFICATION.md cross-target compile checks"]
+      "performance_implications": ["Foreign-target performance and code generation remain unmeasured."],
+      "required_completion_work": ["Run hosted target jobs and foreign runtime/archive checks, then complete authorized signature and provenance verification."],
+      "acceptance_criteria": ["Each declared release target has actual build/test evidence and published artifacts verify against authorized signatures/provenance."],
+      "evidence": ["C15_ACCEPTANCE_DECISION.md", "C15_BUILD_VERIFICATION.md", "TARGET_SUPPORT_MATRIX.md", "verification/c15/C15_PLATFORM_CONFORMANCE.json", "RELEASE GATE: HOLD"]
     }
   ]
 }

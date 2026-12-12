@@ -3,7 +3,7 @@
 **Status date:** 2026-12-13
 **Repository:** `Orgio111/mongolia-lang`
 **Branch:** `security-remediation-20261209`
-**Verification baseline before the C14 update:** `e4317382f6de0d3ed977e97e423e6f0057152295`
+**C15 verification baseline:** `c639fabe7067bd96e84c54a855d35aa5438d895b`
 **Workspace version:** `0.4.0-dev.3`
 **Release gate:** `HOLD`
 
@@ -11,7 +11,7 @@ This is the canonical current-status index. Earlier phase, V1, and audit reports
 
 ## Implemented and locally verified
 
-The bounded C02-C14 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C13 re-executes the existing physical CUDA worker contract on the local RTX 4050 and records WebGPU as blocked when its external Python dependency is absent. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
+The bounded C02-C15 compiler/runtime scope is implemented in the repository and has local Linux x86-64 evidence. C15 adds compile-only checks for installed foreign targets and host Linux archive qualification; it does not claim foreign runtime support. C13 re-executes the existing physical CUDA worker contract on the local RTX 4050 and records WebGPU as blocked when its external Python dependency is absent. C11 adds focused qualification of the existing static rank-2 tensor contract across reference, MNVM, and MNBC paths; C12 qualifies the existing first-order pure AD subset across reference, MNVM, and MNBC paths. The supported scope includes the bilingual frontend, bounded control flow, bounded nominal/generic data, reference runtime, MNBC/MNVM paths, C05 explicit immutable move for local/parameter strings and rank-2 tensors, C06 standard-library surface, first-order AD subset, LSP framing, and optional bounded MLIR/native/OpenVINO integrations. C07 qualifies the existing Linux x86-64 native AOT subset; C08 hardens its private paired C ABI with independent C11/C++20 consumers; C09 hardens host-side OpenVINO admission, deadline, cancellation, and native timeout handling; C10 qualifies strict bounded CPU optimization, runtime dispatch, and the fixed four-column kernel. These phases do not claim general ownership/borrowing, a general native compiler, source-level concurrency, or public FFI.
 
 The following checks passed in an isolated Cargo environment using the declared Rust 1.100.0 toolchain:
 
@@ -44,6 +44,7 @@ Additional bounded local evidence recorded in the linked reports:
 - `C12` AD evidence passed: 6 focused tests cover scalar/tensor `grad`, `jvp`, `vjp`, bilingual aliases, repeated/disconnected graph edges, rejection limits, and reference/MNVM/MNBC parity. Independent numerical checks covered 24 scalar and 6 tensor coordinates; benchmark artifact resolution and 12 workloads passed. See `C12_BUILD_VERIFICATION.md` and `verification/c12/`.
 - C13 physical NVIDIA CUDA evidence passed for the documented RTX 4050 f64 worker workloads, including bilingual/rectangular parity, malformed protocol, failure diagnostics, cleanup, and `compute-sanitizer`; this is not general GPU qualification. OpenVINO Add inference also passed, bounded, on `GPU.0` Intel UHD iGPU, `GPU.1` NVIDIA RTX 4050 dGPU, and generic `GPU` alias resolution.
 - C14 hybrid evidence passed: 13 interpreter/optimized-MNVM/unoptimized-MNVM/MNBC cases, plus scalar/tensor native AOT parity; existing MLIR/native suites passed.
+- C15 host archive evidence passed: two independent Linux x86-64 GNU release builds were byte-identical; archive checksum, installer, bilingual examples, negative diagnostics, and CLI exit checks passed. Locked compile-only checks passed for AArch64 Linux GNU, WASI, and Apple x86-64/AArch64.
 - Miri, ASan stress, bounded fuzzing, LSP protocol, and SBOM identity checks have recorded local evidence.
 
 ## Explicit qualification boundaries
@@ -54,7 +55,7 @@ These states are intentional and must not be reported as PASS:
 |---|---|---|
 | Bounded CPU optimization | `PASS, bounded` | C10 strict O0-O3, runtime-dispatch, forced-baseline, sanitizer and two current 4x4 benchmark gates pass on one Linux x86-64 host. See `C10_BUILD_VERIFICATION.md`. |
 | Hosted GitHub Actions runtime | `NOT_EXECUTED` | Workflow source/static policy checks pass locally; hosted runner/billing execution was not run. |
-| Windows/macOS/AArch64/WASM runtime | `NOT_EXECUTED` | Local cross-target compile checks exist, but native runtime/archive qualification was not run. |
+| Windows/macOS/AArch64/WASM runtime | `NOT_EXECUTED` | C15 compile-only checks exist for AArch64 Linux GNU, WASI, and Apple targets; musl/MSVC targets are unavailable locally. No foreign runtime/archive qualification was run. |
 | Physical Intel GPU | `PASS, bounded` | OpenVINO Add inference executed on enumerated `GPU.0` Intel UHD iGPU; this does not qualify all models, device loss, or production load. |
 | Physical Intel NPU | `NOT QUALIFIED` | No NPU hardware/plugin execution was available. |
 | OpenVINO distributed service | `NOT IMPLEMENTED / NOT APPLICABLE` | The repository has no distributed service/worker protocol to qualify. |
@@ -64,6 +65,8 @@ These states are intentional and must not be reported as PASS:
 | JIT/hybrid execution | `DEFERRED_BY_DESIGN` | C14 qualified interpreter/MNVM/MNBC parity and bounded native AOT parity; no executable JIT is claimed. See `C14_BUILD_VERIFICATION.md` and `JIT_ARCHITECTURE.md`. |
 | C11 tensor scope | `PASS, bounded` | Static positive rank-2 CPU `f64` tensor behavior and backend parity passed; dynamic/N-D/view/device features remain outside scope. See `C11_ACCEPTANCE_DECISION.md`. |
 | C13 physical CUDA | `PASS, bounded` | RTX 4050 worker parity, protocol rejection, failure diagnostics, cleanup, partial-block operations, and `compute-sanitizer` passed. WebGPU rerun is blocked by missing Python `wgpu`; see `C13_BUILD_VERIFICATION.md`. |
+
+C15 adds `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, and `verification/c15/C15_PLATFORM_CONFORMANCE.json`. The host package is qualified only on Linux x86-64; foreign compile checks are not runtime evidence.
 
 The OpenVINO SDK and MLIR tools are external prerequisites, not repository binaries. The current C09 local paths are explicit and bounded; they do not replace live workload, hardware, hosted, or release qualification:
 

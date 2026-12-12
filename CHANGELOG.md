@@ -8,6 +8,10 @@ Added the experimental MNLM 1 fixture and offline CPU generation API on the deve
 
 # Development update
 
+## 0.4.0-dev.3 · C15 bounded cross-platform qualification
+
+Added C15 target support matrix, machine-readable platform evidence, and phase acceptance/build reports. Linux x86-64 GNU now has two-build archive reproducibility plus checksum, installer, bilingual example, negative diagnostic, and CLI exit-status evidence. Installed AArch64 Linux GNU, WASI, and Apple targets have locked compile-only checks. Foreign runtime/archive, hosted CI, signing, and provenance remain explicitly unqualified; release gate remains HOLD.
+
 ## 0.4.0-dev.3 · C14 bounded hybrid execution qualification
 
 Added `JIT_ARCHITECTURE.md` and a bounded hybrid conformance harness. Interpreter, optimized/unoptimized MNVM, MNBC, and the supported Linux x86-64 native AOT subset passed recorded bilingual, control-flow, recursion, tensor, runtime-error, and shape-rejection fixtures. No executable JIT, Cranelift backend, tiering, OSR, deoptimization, or runtime code cache is claimed. See `C14_BUILD_VERIFICATION.md` and `C14_ACCEPTANCE_DECISION.md`.

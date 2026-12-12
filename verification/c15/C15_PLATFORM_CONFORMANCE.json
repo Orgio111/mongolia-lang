@@ -1,0 +1,160 @@
+{
+  "phase": "C15",
+  "title": "Cross-platform compiler and release qualification",
+  "verification_date": "2026-12-13",
+  "repository": "Orgio111/mongolia-lang",
+  "branch": "security-remediation-20261209",
+  "source_commit": "c639fabe7067bd96e84c54a855d35aa5438d895b",
+  "toolchain": "rustc 1.100.0, cargo 1.100.0",
+  "environment": {
+    "host": "x86_64-unknown-linux-gnu",
+    "os": "Linux",
+    "cargo_home": "/tmp/mn-cargo",
+    "rustflags": "",
+    "rustc_wrapper": ""
+  },
+  "status_vocabulary": [
+    "PASS_HOST_RUNTIME",
+    "PASS_COMPILE_ONLY",
+    "BLOCKED",
+    "NOT_EXECUTED"
+  ],
+  "targets": [
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "target_installed": true,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target x86_64-unknown-linux-gnu",
+        "status": "PASS_COMPILE_ONLY"
+      },
+      "archive": {
+        "command": "python3 scripts/release/build_binary.py x86_64-unknown-linux-gnu .tmp-c15/dist",
+        "status": "PASS_HOST_RUNTIME",
+        "evidence": [
+          "two independent release builds produced identical bytes",
+          "python3 scripts/release/verify_binary.py passed checksums, installer, CLI examples and exit statuses",
+          "archive sha256: 0bb7a9b8af479e8e7d163e4adb975b9ebaac3a7ddb36cbbb8a2084226a55faec"
+        ]
+      },
+      "runtime": {
+        "status": "PASS_HOST_RUNTIME",
+        "scope": "Linux x86-64 host only"
+      },
+      "notes": "This is the only C15 target with native local runtime evidence."
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "target_installed": true,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target aarch64-unknown-linux-gnu",
+        "status": "PASS_COMPILE_ONLY"
+      },
+      "archive": {"status": "NOT_EXECUTED"},
+      "runtime": {"status": "NOT_EXECUTED"},
+      "notes": "Target compiles locally, but no AArch64 linker/runtime or emulator qualification was executed."
+    },
+    {
+      "target": "wasm32-wasip1",
+      "target_installed": true,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target wasm32-wasip1",
+        "status": "PASS_COMPILE_ONLY"
+      },
+      "archive": {"status": "NOT_EXECUTED"},
+      "runtime": {"status": "NOT_EXECUTED"},
+      "notes": "WASI compilation passed. No WASI runtime or host capability qualification was executed."
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "target_installed": true,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target x86_64-apple-darwin",
+        "status": "PASS_COMPILE_ONLY"
+      },
+      "archive": {
+        "command": "python3 scripts/release/build_binary.py x86_64-apple-darwin .tmp-c15/dist-x86_64-apple-darwin",
+        "status": "BLOCKED",
+        "blocker": "Linux host has no Apple linker/sysroot; cc rejects -arch and -mmacosx-version-min flags."
+      },
+      "runtime": {"status": "NOT_EXECUTED"},
+      "notes": "Compile-only evidence does not qualify macOS archive or runtime behavior."
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "target_installed": true,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target aarch64-apple-darwin",
+        "status": "PASS_COMPILE_ONLY"
+      },
+      "archive": {
+        "command": "python3 scripts/release/build_binary.py aarch64-apple-darwin .tmp-c15/dist-aarch64-apple-darwin",
+        "status": "BLOCKED",
+        "blocker": "Linux host has no Apple linker/sysroot; xcrun cannot find MacOSX.sdk and cc rejects Apple linker flags."
+      },
+      "runtime": {"status": "NOT_EXECUTED"},
+      "notes": "Compile-only evidence does not qualify macOS archive or runtime behavior."
+    },
+    {
+      "target": "x86_64-unknown-linux-musl",
+      "target_installed": false,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target x86_64-unknown-linux-musl",
+        "status": "BLOCKED",
+        "blocker": "Rust target standard library is not installed."
+      },
+      "archive": {"status": "BLOCKED"},
+      "runtime": {"status": "NOT_EXECUTED"}
+    },
+    {
+      "target": "aarch64-unknown-linux-musl",
+      "target_installed": false,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target aarch64-unknown-linux-musl",
+        "status": "BLOCKED",
+        "blocker": "Rust target standard library is not installed."
+      },
+      "archive": {"status": "BLOCKED"},
+      "runtime": {"status": "NOT_EXECUTED"}
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "target_installed": false,
+      "compile_check": {
+        "command": "cargo check --workspace --locked --target x86_64-pc-windows-msvc",
+        "status": "BLOCKED",
+        "blocker": "Rust target standard library is not installed."
+      },
+      "archive": {"status": "BLOCKED"},
+      "runtime": {"status": "NOT_EXECUTED"},
+      "notes": "Installed local Windows GNU target is not the distribution workflow's MSVC target."
+    }
+  ],
+  "static_gates": [
+    {
+      "command": "python3 scripts/security/check_workflows.py",
+      "status": "PASS",
+      "result": "All discovered workflows use SHA-pinned actions, top-level permissions, and disabled checkout credentials."
+    },
+    {
+      "command": "python3 -m compileall -q scripts tools",
+      "status": "PASS"
+    },
+    {
+      "command": "git diff --check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo audit --no-fetch && cargo audit --no-fetch --file fuzz/Cargo.lock",
+      "status": "PASS",
+      "result": "Root and fuzz lockfiles scanned with zero reported vulnerabilities."
+    }
+  ],
+  "release_gates": {
+    "host_archive": "PASS",
+    "foreign_target_runtime": "NOT_EXECUTED",
+    "hosted_ci": "NOT_EXECUTED",
+    "artifact_signing": "NOT_EXECUTED",
+    "hosted_provenance": "NOT_AVAILABLE",
+    "decision": "RELEASE GATE: HOLD"
+  }
+}

@@ -35,3 +35,16 @@ The WebGPU worker remains transpose-only and external-dependency based. Historic
 ## Phase 22
 
 See LSP_PROTOCOL_SUPPORT.md and DEBUGGER_ARCHITECTURE.md for current single-document scope.
+
+## C15 cross-platform qualification
+
+C15 adds current target evidence without expanding runtime support claims:
+
+- Linux `x86_64-unknown-linux-gnu` is the only target with local archive and runtime evidence. Two independent release builds were byte-identical; archive checksums, installer behavior, bilingual examples, negative diagnostics, and CLI exit statuses passed.
+- Locked `cargo check` passed compile-only for `aarch64-unknown-linux-gnu`, `wasm32-wasip1`, `x86_64-apple-darwin`, and `aarch64-apple-darwin`.
+- `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `x86_64-pc-windows-msvc` target standard libraries are not installed in this environment. Their distribution workflow jobs remain unexecuted.
+- Apple archive linking is blocked on this Linux host because an Apple linker/sysroot and `MacOSX.sdk` are unavailable. Apple `cargo check` is not archive or runtime qualification.
+- AArch64 Linux, WASI, Windows, and macOS runtime qualification was not executed. No emulator or native foreign host evidence is claimed.
+- Hosted GitHub Actions execution, artifact signing, and hosted provenance remain unexecuted. `verify_provenance.py` correctly holds unsigned local archives.
+
+See `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, and `verification/c15/C15_PLATFORM_CONFORMANCE.json`.

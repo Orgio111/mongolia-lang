@@ -25,9 +25,9 @@ Current source is a development release. This document records local evidence fo
 | Physical CUDA | PASS, bounded, C13 re-executed | RTX 4050 Laptop GPU, driver `620.85.02`, CUDA 13.5.79/NVRTC 13, `compute_89`; English/Mongolian parity, f64 elementwise/sum, rectangular matmul, malformed protocol, bounded failures, cleanup, and `compute-sanitizer` checks passed for documented workloads. See `C13_BUILD_VERIFICATION.md`. |
 | WebGPU | BLOCKED | C13 worker probe/conformance could not start because Python `wgpu` is not installed; no current adapter evidence. Historical bounded lavapipe evidence remains separate. |
 | MLIR | PASS / PARTIAL | LLVM/MLIR 19.1.7 current toolchain; Phase 16/17/18 and runner differential pass for bounded Linux x86-64 CPU scope |
-| Cross-platform archives | BLOCKED / PARTIAL | Pinned local `cargo check` passed for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; runtime/archive and hosted execution not run |
+| Cross-platform archives | BLOCKED / PARTIAL | C15 host Linux GNU archive passed two-build reproducibility, checksum, installer, examples, and CLI checks. Compile-only checks passed for AArch64 Linux GNU, WASI, and macOS x86_64/AArch64. Musl/MSVC targets are not installed locally; Apple archive linking is blocked by missing Apple linker/sysroot; foreign runtime and hosted execution remain not executed. See `C15_BUILD_VERIFICATION.md`. |
 | Artifact signing | NOT EXECUTED | no authorized key supplied; unsigned archive metadata/checksums verify, but `verify_provenance.py` correctly returns `HOLD` without a signature |
-| Hosted CI | NOT EXECUTED | no hosted run evidence in this qualification |
+| Hosted CI | NOT EXECUTED | Workflow source and local policy check pass; no hosted GitHub Actions run evidence in this qualification |
 
 ## C09 qualification note
 
@@ -37,4 +37,4 @@ The C09 Python OpenVINO conformance harness passed in an isolated local Python e
 
 `RELEASE GATE: HOLD`.
 
-Local compiler and `.mn` regression evidence is current for x86_64 Linux. C09 host-runtime checks and bounded OpenVINO CPU/GPU checks are current within their SDK scope. This is not evidence for hosted CI, target runtime/archive behavior, Intel NPU execution, distributed OpenVINO service behavior, or signed provenance.
+Local compiler, `.mn`, and C15 Linux x86-64 archive evidence is current within its stated scope. C09 host-runtime checks and bounded OpenVINO CPU/GPU checks are current within their SDK scope. C15 compile-only checks for foreign targets are not evidence for hosted CI, foreign target runtime/archive behavior, Intel NPU execution, distributed OpenVINO service behavior, or signed provenance.
