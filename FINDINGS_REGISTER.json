@@ -51,8 +51,8 @@
       "root_cause": "No authorized signing key or hosted attestation is available in this environment.",
       "remediation": "Added verification-only provenance checker; signing remains an authorized release operation.",
       "evidence": ["scripts/release/sign.sh", "scripts/release/verify_provenance.py"],
-      "test_result": "NOT EXECUTED: no authorized signature supplied",
-      "residual_risk": "Consumers cannot authenticate artifact origin by signature.",
+      "test_result": "NOT EXECUTED: no authorized signature supplied. BUILD.json now carries source_commit and optional GitHub workflow identity; local metadata verification remains separate from signed provenance.",
+      "residual_risk": "Consumers cannot authenticate artifact origin by signature or hosted attestation until an authorized release workflow signs and publishes evidence.",
       "closure": "open"
     },
     {
@@ -62,14 +62,14 @@
       "priority": "P1",
       "confidence": "high",
       "status": "IMPLEMENTED_PARTIAL",
-      "verification": "STATICALLY CONFIRMED",
-      "commit": "0fc48bc",
+      "verification": "DYNAMICALLY CONFIRMED",
+      "commit": "6e90ae5a277d2e66c8f17a0f2ed84884a59114e3",
       "component": "mn-backend-openvino",
-      "root_cause": "Historical local environment lacked the pinned OpenVINO C SDK.",
-      "remediation": "Historical local qualification covered the OpenVINO 2025.4.0 C SDK, CPU/GPU enumeration, ONNX/IR, quantized, invalid-input, unavailable-NPU, and cache behavior. Current source additionally implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter; current SDK-backed execution remains environment-dependent.",
-      "evidence": ["tools/openvino/conformance.py", "scripts/security/check_native_environment.py", "PHASE_21_1_REPORT.md", "C01_BUILD_VERIFICATION.md"],
-      "test_result": "CURRENT PASS: OpenVINO 2025.4.0 SDK preflight and mn-backend-openvino SDK-backed tests passed 4/4; local device discovery reported CPU/GPU. Historical Python conformance remains dated evidence.",
-      "residual_risk": "Physical GPU/NPU numerical execution, live cancellation, persistent-session load, cache corruption/concurrency under failure, and distributed service qualification remain separate; in-process request limiting is covered by a unit test.",
+      "root_cause": "OpenVINO is an external optional SDK and broader hardware/service semantics are outside the bounded adapter.",
+      "remediation": "Added checked C FFI/session lifecycle, cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, request limiting, and an environment-gated live qualification test. Exact OpenVINO 2025.4.0 wheel hash was verified before SDK build.",
+      "evidence": ["crates/mn-backend-openvino/src/runtime.rs", "crates/mn-backend-openvino/bridge.c", "tools/openvino/SDK_SHA256SUMS", "SECURITY_TEST_MATRIX.md", "GPU_CAPABILITY_MATRIX.md"],
+      "test_result": "PASS, bounded: SDK unit tests 4/4; live CPU Add/heavy-model test passed inference, 8-thread session/cache load, bad-cache recovery, and native cancellation. Device discovery reported CPU/GPU; no Intel GPU/NPU or distributed service execution.",
+      "residual_risk": "Intel GPU/NPU numerical execution, physical device loss, persistent sessions across processes, distributed service behavior, and production-scale load remain unqualified.",
       "closure": "open"
     },
     {

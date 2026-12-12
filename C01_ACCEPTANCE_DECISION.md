@@ -41,7 +41,7 @@ The following prevent a release acceptance decision:
 - Artifact signing/provenance key and authorized signature are absent.
 - Physical GPU/NPU and broader OpenVINO service semantics are not qualified.
 - Current native/MLIR paths cover bounded Linux x86-64 subsets only; current MLIR toolchain-backed Phase 16–18 execution passed within that boundary.
-- OpenVINO SDK-backed unit/FFI boundary tests passed, but live physical GPU/NPU inference, cancellation under live requests, distributed service behavior, and production cache concurrency remain unqualified.
+- OpenVINO SDK-backed unit/FFI tests and bounded live CPU qualification passed for inference, same-process session/cache reuse, eight concurrent callers, bad-cache recovery, and cooperative cancellation. Intel physical GPU/NPU inference, cross-process cache behavior, distributed service behavior, and production-scale load remain unqualified.
 
 These are recorded as limitations, not silently converted to PASS. The current cargo-audit root and fuzz scans pass with zero findings; this does not close hosted, hardware, signing, or release qualification.
 

@@ -3,7 +3,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const LIMIT: usize = 1_000_000;
 pub const MAX_CONCURRENT_REQUESTS: usize = 4;
@@ -22,19 +22,40 @@ impl RequestLimiter {
         }
     }
 
-    fn acquire(&self) -> RequestPermit<'_> {
+    fn acquire(
+        &self,
+        cancellation: Option<&CancellationToken>,
+        timeout: Option<Duration>,
+    ) -> Result<RequestPermit<'_>, String> {
+        let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
         let mut active = self
             .active
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        while *active >= MAX_CONCURRENT_REQUESTS {
-            active = self
+        loop {
+            if cancellation.is_some_and(CancellationToken::is_cancelled) {
+                return Err("inference cancelled".into());
+            }
+            if *active < MAX_CONCURRENT_REQUESTS {
+                *active += 1;
+                return Ok(RequestPermit { limiter: self });
+            }
+
+            let wait = match deadline {
+                Some(deadline) => deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(25)),
+                None => Duration::from_millis(25),
+            };
+            if wait.is_zero() {
+                return Err("inference timed out".into());
+            }
+            let (guard, _) = self
                 .available
-                .wait(active)
+                .wait_timeout(active, wait)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            active = guard;
         }
-        *active += 1;
-        RequestPermit { limiter: self }
     }
 }
 
@@ -367,7 +388,7 @@ pub fn infer_with_options(
     if !found.iter().any(|available| available == device) {
         return Err(format!("unavailable device: {device}"));
     }
-    let _permit = request_limiter().acquire();
+    let _permit = request_limiter().acquire(cancellation, timeout)?;
     let session = cached_session(path, device, cache, shape, cancellation)?;
     session.infer(shape, input, timeout, cancellation)
 }
@@ -413,12 +434,18 @@ mod tests {
     fn request_limit_blocks_after_bound() {
         let limiter = Arc::new(RequestLimiter::new());
         let mut permits = (0..MAX_CONCURRENT_REQUESTS)
-            .map(|_| limiter.acquire())
+            .map(|_| {
+                limiter
+                    .acquire(None, None)
+                    .expect("permit should be available")
+            })
             .collect::<Vec<_>>();
         let (sender, receiver) = mpsc::channel();
         let waiting = Arc::clone(&limiter);
         let thread = std::thread::spawn(move || {
-            let _permit = waiting.acquire();
+            let _permit = waiting
+                .acquire(None, None)
+                .expect("released permit should become available");
             sender.send(()).expect("test receiver remains alive");
         });
 
@@ -426,6 +453,37 @@ mod tests {
         permits.pop();
         assert!(receiver.recv_timeout(Duration::from_secs(1)).is_ok());
         thread.join().expect("request waiter should finish");
+    }
+
+    #[test]
+    fn request_limit_wait_honors_cancellation() {
+        let limiter = Arc::new(RequestLimiter::new());
+        let _permits = (0..MAX_CONCURRENT_REQUESTS)
+            .map(|_| {
+                limiter
+                    .acquire(None, None)
+                    .expect("permit should be available")
+            })
+            .collect::<Vec<_>>();
+        let token = CancellationToken::new();
+        let worker_token = token.clone();
+        let waiting = Arc::clone(&limiter);
+        let (sender, receiver) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let result = waiting.acquire(Some(&worker_token), None).map(|_| ());
+            sender.send(result).expect("test receiver remains alive");
+        });
+
+        std::thread::sleep(Duration::from_millis(50));
+        token.cancel();
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(1))
+                .expect("cancelled waiter should finish")
+                .expect_err("cancelled request must not acquire a permit"),
+            "inference cancelled"
+        );
+        thread.join().expect("cancelled waiter should not panic");
     }
 
     #[test]
@@ -469,5 +527,140 @@ mod tests {
         let second = model_fingerprint(path.to_str().expect("temporary path is UTF-8"));
         let _ = std::fs::remove_file(&path);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    #[ignore = "requires a live OpenVINO model and SDK environment"]
+    fn live_session_cache_load_failure_recovery_and_cancellation() {
+        fn values(name: &str) -> Vec<f32> {
+            std::env::var(name)
+                .expect("live qualification input is required")
+                .split(',')
+                .map(|value| value.parse().expect("live input must be f32"))
+                .collect()
+        }
+
+        fn shape(name: &str) -> Vec<i64> {
+            std::env::var(name)
+                .expect("live qualification shape is required")
+                .split(',')
+                .map(|value| value.parse().expect("live shape must be i64"))
+                .collect()
+        }
+
+        let model = std::env::var("MN_OV_LIVE_MODEL").expect("MN_OV_LIVE_MODEL is required");
+        let device = std::env::var("MN_OV_LIVE_DEVICE").unwrap_or_else(|_| "CPU".into());
+        let dimensions = shape("MN_OV_LIVE_SHAPE");
+        let input = values("MN_OV_LIVE_INPUT");
+        let root = std::env::temp_dir().join(format!(
+            "mn-openvino-live-{}-{}",
+            std::process::id(),
+            UNIX_EPOCH
+                .elapsed()
+                .expect("system clock is after UNIX_EPOCH")
+                .as_nanos()
+        ));
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).expect("create live cache");
+
+        let first = infer_with_options(
+            &model,
+            &device,
+            cache.to_str().expect("cache path is UTF-8"),
+            &dimensions,
+            &input,
+            Some(Duration::from_secs(30)),
+            None,
+        )
+        .expect("live CPU inference should succeed");
+        assert_eq!(first.data.len(), input.len());
+
+        let mut workers = Vec::new();
+        for _ in 0..8 {
+            let model = model.clone();
+            let device = device.clone();
+            let cache = cache.to_str().expect("cache path is UTF-8").to_owned();
+            let dimensions = dimensions.clone();
+            let input = input.clone();
+            workers.push(std::thread::spawn(move || {
+                infer_with_options(
+                    &model,
+                    &device,
+                    &cache,
+                    &dimensions,
+                    &input,
+                    Some(Duration::from_secs(30)),
+                    None,
+                )
+            }));
+        }
+        for worker in workers {
+            let result = worker.join().expect("live worker should not panic");
+            assert!(
+                result.is_ok(),
+                "concurrent live inference failed: {result:?}"
+            );
+        }
+
+        let recoverable = root.join("recoverable-cache");
+        std::fs::write(&recoverable, b"not a directory").expect("create bad cache fixture");
+        assert!(infer_with_options(
+            &model,
+            &device,
+            recoverable.to_str().expect("cache path is UTF-8"),
+            &dimensions,
+            &input,
+            Some(Duration::from_secs(30)),
+            None,
+        )
+        .is_err());
+        std::fs::remove_file(&recoverable).expect("remove bad cache fixture");
+        std::fs::create_dir(&recoverable).expect("replace cache fixture with directory");
+        assert!(infer_with_options(
+            &model,
+            &device,
+            recoverable.to_str().expect("cache path is UTF-8"),
+            &dimensions,
+            &input,
+            Some(Duration::from_secs(30)),
+            None,
+        )
+        .is_ok());
+
+        let cancel_model =
+            std::env::var("MN_OV_LIVE_CANCEL_MODEL").expect("MN_OV_LIVE_CANCEL_MODEL is required");
+        let cancel_dimensions = shape("MN_OV_LIVE_CANCEL_SHAPE");
+        let cancel_input = values("MN_OV_LIVE_CANCEL_INPUT");
+        let cancel_cache = root.join("cancel-cache");
+        std::fs::create_dir_all(&cancel_cache).expect("create cancellation cache");
+        let token = CancellationToken::new();
+        let worker_token = token.clone();
+        let handle = submit_with_options(
+            cancel_model,
+            device,
+            cancel_cache.to_str().expect("cache path is UTF-8").into(),
+            Tensor {
+                shape: cancel_dimensions,
+                data: cancel_input,
+            },
+            Some(Duration::from_secs(30)),
+            Some(worker_token),
+        )
+        .expect("spawn live cancellation request");
+        let delay = std::env::var("MN_OV_LIVE_CANCEL_AFTER_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1);
+        std::thread::sleep(Duration::from_millis(delay));
+        token.cancel();
+        let result = handle
+            .join()
+            .expect("live cancellation worker should not panic");
+        assert!(
+            matches!(&result, Err(message) if message == "inference cancelled"),
+            "live cancellation result: {result:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

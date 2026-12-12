@@ -32,9 +32,4 @@ model licensing were not qualified. No upstream binaries, third-party models or
 drivers are bundled. Keep pinned wheel LICENSE and licensing notices with any
 future redistributions and audit all transitive components before release.
 
-Remaining gates: GPU/NPU hardware, calibrated multi-device MACE ranking, persistent
-model sessions, cancellation, remote tensors, GenAI model validation, cache
-corruption/concurrency tests and release SBOM. The current adapter now bounds
-in-process requests at four; `request_limit_blocks_after_bound` passes. This does
-not qualify distributed service concurrency or cancellation. No release or
-completed-phase push is warranted.
+Historical remaining gates at checkpoint time included GPU/NPU hardware, calibrated multi-device MACE ranking, persistent sessions, cancellation, remote tensors, GenAI model validation, cache corruption/concurrency tests, and release SBOM. Current remediation has since added bounded same-process persistent sessions, cancellation, cache failure recovery, eight-caller CPU load, and request-limit cancellation coverage. Current residual gates are Intel GPU/NPU hardware, cross-process/production cache behavior, distributed service semantics, GenAI model validation, and signed release evidence. No distributed OpenVINO service exists in this repository.

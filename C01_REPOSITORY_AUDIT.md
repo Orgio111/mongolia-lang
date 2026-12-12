@@ -7,16 +7,16 @@
 **Repository:** `Orgio111/mongolia-lang`
 **Remote:** `git@github.com:Orgio111/mongolia-lang.git`
 **Branch:** `security-remediation-20261209`
-**Verification baseline HEAD:** `6d900212632096c6d5134ef5f5fce5fd30c4d76e`
+**Verification baseline HEAD:** `6e90ae5a277d2e66c8f17a0f2ed84884a59114e3`
 **Verification HEAD subject:** `Complete bounded compiler phases C02-C04`
 
 ## Current remediation note
 
-Current default workspace validation is clean on local Linux x86-64. OpenVINO 2025.4 and LLVM/MLIR 19.1.7 were supplied as external, hash-verified qualification inputs; SDK boundary tests, bounded MLIR/native suites, and cargo-audit scans pass. These results do not qualify physical GPU/NPU execution, hosted CI, signing, or distributed service behavior.
+Current default workspace validation is clean on local Linux x86-64. OpenVINO 2025.4 and LLVM/MLIR 19.1.7 were supplied as external, hash-verified qualification inputs; SDK boundary tests, live CPU OpenVINO tests, bounded physical CUDA workloads, bounded MLIR/native suites, and cargo-audit scans pass. These results do not qualify Intel OpenVINO GPU/NPU execution, hosted CI, signing, or distributed service behavior.
 
 ## 1. Executive result
 
-C01 establishes a reproducible local baseline for the current repository. The default workspace builds, release builds, tests, formatting check, and strict Clippy check pass on the observed Linux x86-64 environment. The optional OpenVINO SDK and MLIR paths are also qualified when their externally installed toolchains are supplied.
+C01 establishes a reproducible local baseline for the current repository. The default workspace builds, release builds, tests, formatting check, and strict Clippy check pass on the observed Linux x86-64 environment. The optional OpenVINO CPU path, bounded physical CUDA worker path, and MLIR path are qualified only within their documented external-toolchain scopes.
 
 The repository is **not** a complete general-purpose compiler. The authoritative implementation is a bounded, statically checked scalar and rank-2 tensor language with immutable bindings, functions, a reference interpreter, a bounded MNVM/MNBC path, selected optional MLIR/native paths, and an optional OpenVINO integration. The broad compiler-completion prompt describes future scope and must not be read as evidence that those features are already implemented.
 
@@ -107,7 +107,7 @@ The `crates/mn-core/src/engine/machine/` tree contains MIR lowering, typed instr
 - MLIR/native driver: `crates/mn-cli/src/mlir.rs`, `crates/mn-cli/src/native/`, and `crates/mn-core/src/engine/machine/mlir/`
 - OpenVINO: `crates/mn-backend-openvino/`
 
-The MLIR/native path is qualified only for its bounded Linux x86-64 CPU subset; current Phase 16–18 and runner differential suites pass with external LLVM/MLIR 19.1.7. OpenVINO is optional and requires an external SDK installation; current four SDK-backed tests and device discovery do not qualify physical GPU/NPU inference, live cancellation, persistent-session load, cache concurrency under failure, or distributed-service claims.
+The MLIR/native path is qualified only for its bounded Linux x86-64 CPU subset; current Phase 16–18 and runner differential suites pass with external LLVM/MLIR 19.1.7. OpenVINO is optional and requires an external SDK installation; current four SDK-backed tests plus live CPU qualification cover inference, persistent cache/session load, bad-cache recovery, and cancellation. They do not qualify Intel GPU/NPU inference, device loss, cross-process cache semantics, or distributed-service claims.
 
 ## 6. Language contract boundary
 
@@ -127,21 +127,21 @@ Not implemented as a complete stable language contract include general mutable s
 
 ### OpenVINO (current bounded qualification)
 
-The current qualified SDK root is:
+The current qualified SDK root was extracted from the hash-verified OpenVINO 2025.4.0 wheel to:
 
 ```text
-OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/runtime
+OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/openvino
 ```
 
 Required files:
 
 ```text
 $OPENVINO_ROOT/include/openvino/c/openvino.h
-$OPENVINO_ROOT/lib/intel64/libopenvino_c.so.2540
-$OPENVINO_ROOT/lib/intel64/libopenvino.so.2540
+$OPENVINO_ROOT/libs/libopenvino_c.so.2540
+$OPENVINO_ROOT/libs/libopenvino.so.2540
 ```
 
-The SDK is not part of the repository. With `OPENVINO_ROOT` and the required loader path, four backend tests pass and local device discovery reports CPU/GPU. Physical GPU/NPU inference and service-level behavior remain unqualified.
+The SDK is not part of the repository. With `OPENVINO_ROOT` and `LD_LIBRARY_PATH=$OPENVINO_ROOT/libs`, four backend unit tests and the environment-gated live CPU qualification pass. The live test covers persistent cache/session reuse, eight concurrent callers, bad-cache recovery, and cancellation. Intel GPU/NPU inference and distributed service behavior remain unqualified.
 
 ### MLIR/LLVM (current bounded qualification)
 

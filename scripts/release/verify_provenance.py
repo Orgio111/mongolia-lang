@@ -60,6 +60,36 @@ def verify_archive(path, source_root=None):
             raise ValueError("archive name does not match BUILD.json identity")
         if build.get("independent_builds") != 2:
             raise ValueError("BUILD.json does not record two independent builds")
+        source_commit = build.get("source_commit")
+        if source_commit is not None and (
+            not isinstance(source_commit, str)
+            or len(source_commit) != 40
+            or any(character not in "0123456789abcdef" for character in source_commit.lower())
+        ):
+            raise ValueError("BUILD.json source_commit is not a full hexadecimal Git SHA")
+        identity = build.get("build_identity")
+        if not isinstance(identity, dict):
+            raise ValueError("BUILD.json build_identity is absent or invalid")
+        expected_identity = {
+            "repository": (str, type(None)),
+            "workflow": (str, type(None)),
+            "run_id": (str, type(None)),
+            "run_attempt": (str, type(None)),
+            "ref": (str, type(None)),
+            "sha": (str, type(None)),
+        }
+        if set(identity) != set(expected_identity):
+            raise ValueError("BUILD.json build_identity fields are invalid")
+        for field, types in expected_identity.items():
+            if not isinstance(identity[field], types):
+                raise ValueError(f"BUILD.json build_identity.{field} has invalid type")
+        if identity["sha"] is not None and (
+            len(identity["sha"]) != 40
+            or any(character not in "0123456789abcdef" for character in identity["sha"].lower())
+        ):
+            raise ValueError("BUILD.json build_identity.sha is not a full hexadecimal Git SHA")
+        if source_commit is not None and identity["sha"] is not None and source_commit != identity["sha"]:
+            raise ValueError("BUILD.json source_commit disagrees with hosted build identity SHA")
         inputs = build.get("inputs")
         if not isinstance(inputs, dict) or not inputs:
             raise ValueError("BUILD.json has no source input hashes")
@@ -70,6 +100,14 @@ def verify_archive(path, source_root=None):
                     raise ValueError(f"source input mismatch: {name}")
         return {"archive": str(path), "version": version, "target": target,
                 "binary": binary, "binary_sha256": sums[binary], "input_count": len(inputs),
+                "source_commit": source_commit,
+                "hosted_provenance": (
+                    "COMPLETE"
+                    if all(value is not None for value in identity.values())
+                    else "PARTIAL"
+                    if any(value is not None for value in identity.values())
+                    else "NOT_AVAILABLE"
+                ),
                 "signature": "NOT EXECUTED"}
 
 

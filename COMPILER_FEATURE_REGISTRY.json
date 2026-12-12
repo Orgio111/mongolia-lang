@@ -272,7 +272,7 @@
       "performance_implications": ["Native path is the basis for local optimization measurements but is not a general performance qualification."],
       "required_completion_work": ["Broaden common MIR/SSA and target support only after language semantics are specified."],
       "acceptance_criteria": ["Bounded native cases match MNVM across qualified optimization levels and reject unsupported input."],
-      "evidence": ["Historical local qualification: 27 Phase 17 cases x 4 profiles matched MNVM", "Historical local qualification: 3,322 Phase 18 shape/input cases passed per lane", "Current remediation: external MLIR execution NOT_EXECUTED"]
+      "evidence": ["Current bounded qualification: Phase 16 verified 23 deterministic modules", "Current bounded qualification: Phase 17 verified 27 cases x 4 profiles", "Current bounded qualification: Phase 18 verified 3,322 cases per lane", "Current bounded qualification: MLIR CFG runner differential 1 passed", "External LLVM/MLIR 19.1.7 toolchain remains a prerequisite outside the repository"]
     },
     {
       "id": "backend.openvino_local_sdk",
@@ -283,13 +283,13 @@
       "source_files": ["crates/mn-backend-openvino/build.rs", "crates/mn-backend-openvino/src/lib.rs", "crates/mn-backend-openvino/src/runtime.rs", "crates/mn-backend-openvino/bridge.c"],
       "tests": ["cargo test --workspace --all-features --locked with OPENVINO_ROOT", "tools/openvino/conformance.py", "cargo clippy --workspace --all-targets --all-features --locked"],
       "backends": ["OpenVINO 2025.4.0", "local CPU", "device enumeration"],
-      "known_limitations": ["SDK is external; current source implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter. Physical GPU/NPU numerical execution, live service cancellation/load, cache failure/concurrency, and distributed service semantics remain unqualified."],
+      "known_limitations": ["SDK is external; current source implements cooperative cancellation, persistent in-process sessions, same-process cache-compilation serialization, bounded cache entries, and a four-request limiter. Bounded live CPU qualification covers inference, eight same-process callers, bad-cache recovery, and cancellation. Physical Intel GPU/NPU execution, cross-process/production cache behavior, and distributed service semantics remain unqualified."],
       "dependencies": ["OPENVINO_ROOT", "openvino.h", "libopenvino_c.so.2540", "LD_LIBRARY_PATH"],
       "security_risks": ["Native FFI contracts, model inputs, output capacity, and external SDK provenance require continued validation."],
       "performance_implications": ["Inference depends on external runtime/device configuration and was not benchmark-qualified across hardware."],
       "required_completion_work": ["Keep SDK preflight explicit and qualify additional hardware/service behaviors only with actual environments."],
       "acceptance_criteria": ["SDK-qualified tests and documented local conformance pass; missing SDK fails closed with a clear diagnostic."],
-      "evidence": ["Current SDK preflight: OpenVINO 2025.4 runtime header/core/C libraries found", "Current source tests: request limiter, cancellation token, session-key identity, and model-fingerprint regression tests", "Current SDK-backed backend tests: 4 passed", "Local device discovery: CPU and GPU; this is not physical GPU inference qualification"]
+      "evidence": ["Current SDK preflight: OpenVINO 2025.4 runtime header/core/C libraries found", "Current source tests: request limiter, cancellation-aware waiting, cancellation token, session-key identity, and model-fingerprint regression tests", "Current SDK-backed backend tests: 4 passed", "Ignored live CPU qualification: inference, eight concurrent same-process callers, bad-cache recovery, and cancellation passed", "Local device discovery: CPU and GPU; this is not physical Intel GPU/NPU inference qualification"]
     },
     {
       "id": "tooling.lsp_bounded",
@@ -363,18 +363,18 @@
       "id": "backend.gpu_hardware",
       "category": "gpu",
       "name": "Physical GPU backend execution",
-      "status": "NOT_IMPLEMENTED",
+      "status": "IMPLEMENTED_PARTIAL",
       "specification": ["GPU_CAPABILITY_MATRIX.md", "PORTABLE_GPU_ARCHITECTURE.md", "DEVICE_RESOURCE_STATE_MACHINE.md"],
       "source_files": ["crates/mn-core/src/engine/device.rs", "GPU_CAPABILITY_MATRIX.md"],
       "tests": [],
       "backends": [],
-      "known_limitations": ["Software/device design material is not physical CUDA/Vulkan/WebGPU qualification."],
+      "known_limitations": ["Physical evidence is limited to the NVIDIA CUDA strict-f64 worker workloads documented in GPU_CAPABILITY_MATRIX.md; no general f32/residency/stream/device-loss/performance claim, and Intel OpenVINO GPU/NPU remains unqualified."],
       "dependencies": ["backend-specific compiler/runtime", "actual device and driver"],
       "security_risks": ["Device buffers, async lifetimes, device loss, and OOM handling are not qualified."],
       "performance_implications": ["No hardware speedup claim is valid without measured device execution."],
       "required_completion_work": ["Define one backend contract, implement it, and qualify on actual hardware."],
       "acceptance_criteria": ["Device discovery, allocation, dispatch, synchronization, errors, and cleanup pass on a named physical target."],
-      "evidence": ["C01_FEATURE_GAP_REPORT.md", "No physical GPU execution in C01"]
+      "evidence": ["GPU_CAPABILITY_MATRIX.md", "C01_BUILD_VERIFICATION.md", "tools/cuda/README.md"]
     },
     {
       "id": "runtime.jit_hybrid",

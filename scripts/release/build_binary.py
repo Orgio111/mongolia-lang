@@ -19,6 +19,32 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def git_head():
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    value = result.stdout.strip()
+    return value or None
+
+
+def build_identity():
+    return {
+        "repository": os.environ.get("GITHUB_REPOSITORY"),
+        "workflow": os.environ.get("GITHUB_WORKFLOW"),
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "ref": os.environ.get("GITHUB_REF"),
+        "sha": os.environ.get("GITHUB_SHA"),
+    }
+
+
 def build(folder, target):
     folder.mkdir()
     for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
@@ -69,6 +95,7 @@ def main():
     inputs += sorted((ROOT/"std").glob("*.mn"))
     files["BUILD.json"] = (json.dumps(dict(version=version,target=args.target,binary=f"bin/{name}",
         bytes=len(data),sha256=sha(data), independent_builds=2,command=cmd,
+        source_commit=git_head(), build_identity=build_identity(),
         rustc=subprocess.check_output(["rustc","-vV"],cwd=ROOT,text=True).strip(),
         inputs={p.relative_to(ROOT).as_posix():sha(p.read_bytes()) for p in inputs}),indent=2)+"\n").encode()
     files["SHA256SUMS"] = "".join(f"{sha(b)}  {n}\n" for n,b in sorted(files.items())).encode()

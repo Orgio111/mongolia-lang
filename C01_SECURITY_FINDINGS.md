@@ -25,8 +25,8 @@ Current default workspace checks pass. OpenVINO 2025.4 SDK-backed boundary tests
 - **Impact:** `--all-features` builds fail when the optional OpenVINO C SDK is not installed or `OPENVINO_ROOT` is absent.
 - **Evidence:** `crates/mn-backend-openvino/build.rs` emits `set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory`.
 - **Security/reliability meaning:** This is an explicit external trust/toolchain boundary, not evidence of a default-workspace vulnerability.
-- **Recommended remediation:** Keep the feature optional, document required header/library checks, and provide a controlled CI job or preflight that reports the missing SDK without implying a source failure. Keep the in-process request cap and add live cancellation/session/cache concurrency coverage before stronger service claims.
-- **Verification:** Current OpenVINO 2025.4.0 SDK-backed backend tests passed 4/4; preflight found the header/core/C libraries and local device discovery reported CPU/GPU. Physical GPU/NPU numerical execution, live cancellation, production persistent-session/cache concurrency, and distributed service behavior remain unverified.
+- **Recommended remediation:** Keep the feature optional, document required header/library checks, and provide a controlled CI job or preflight that reports the missing SDK without implying a source failure. Keep the in-process request cap and retain bounded live CPU cancellation/session/cache coverage; qualify hardware and service semantics only in matching environments.
+- **Verification:** Current OpenVINO 2025.4.0 SDK-backed backend tests passed 4/4; the ignored live CPU test passed inference, same-process persistent session/cache reuse with eight callers, bad-cache recovery, and cancellation. Preflight/device discovery reported CPU/GPU. Physical Intel GPU/NPU execution, cross-process cache behavior, distributed service behavior, and production-scale load remain unverified.
 
 ### Optional MLIR tool dependency
 

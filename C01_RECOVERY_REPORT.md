@@ -59,13 +59,13 @@ The following were not recovered as complete executable features: general contro
 
 ### OpenVINO
 
-Current qualified SDK root:
+Current qualified SDK root was extracted from the hash-verified wheel:
 
 ```text
-/tmp/mn-openvino-2025.4.0/runtime
+/tmp/mn-openvino-2025.4.0/openvino
 ```
 
-Required header and libraries were found under `include` and `lib/intel64`. The optional feature requires `OPENVINO_ROOT` and runtime loader paths. Four SDK-backed backend tests passed. The SDK is not part of the repository and CPU/GPU device enumeration is not physical GPU inference qualification.
+Required header and libraries are under `include` and `libs`; use `LD_LIBRARY_PATH=/tmp/mn-openvino-2025.4.0/openvino/libs`. Four SDK-backed backend tests and the ignored live CPU qualification passed. The SDK is not part of the repository; CPU/GPU device enumeration is not physical GPU/NPU inference qualification. Intel GPU/NPU, cross-process cache, distributed service, and production-scale load remain unqualified.
 
 ### MLIR
 
@@ -82,12 +82,12 @@ All required tools report LLVM/MLIR `19.1.7`. Phase 16, Phase 17, Phase 18, and 
 - Default debug/release workspace builds: PASS.
 - Default debug/release workspace tests: PASS.
 - Formatting and strict Clippy: PASS.
-- SDK-backed OpenVINO backend tests: PASS, 4 tests; physical GPU/NPU inference and distributed service behavior remain unqualified.
+- SDK-backed OpenVINO backend tests: PASS, 4 tests; bounded live CPU qualification also passed inference, same-process session/cache load, bad-cache recovery, and cancellation. Physical Intel GPU/NPU inference and distributed service behavior remain unqualified.
 - MLIR Phase 16, native Phase 17, kernel Phase 18, and runner differential: PASS within bounded Linux x86-64 scope.
 - Workflow and SBOM local checks: PASS.
 - `cargo-audit 0.22.1` root/fuzz scans: PASS, zero findings.
 - Local pinned cross-target checks: PASS for AArch64 Linux, WASI, Windows GNU, and macOS x86_64/AArch64; target runtime and hosted CI remain not executed.
-- Signing and physical GPU/NPU execution: not executed/not qualified.
+- Signing and physical Intel OpenVINO GPU/NPU execution: not executed/not qualified; bounded NVIDIA CUDA worker evidence is recorded separately in `GPU_CAPABILITY_MATRIX.md`.
 
 ## 7. Recovery blockers
 

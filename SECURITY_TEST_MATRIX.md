@@ -20,15 +20,18 @@ Status values are evidence states, not forecasts. `PASS` means command executed 
 | Fuzz targets | `cargo +nightly fuzz run`, 5,000 runs each | PASS | lexer, parser, runtime, bytecode, project; no crash found in bounded runs |
 | Fuzz workspace compile | `cargo +nightly check --manifest-path fuzz/Cargo.toml --locked` | PASS | Harness compilation |
 | Workflow static policy | `scripts/security/check_workflows.py` | PASS | SHA pins, permissions, checkout credentials |
-| Native environment preflight | `scripts/security/check_native_environment.py` with current external SDK/tool paths | PASS | OpenVINO header/core/C libraries and LLVM/MLIR 19.1.7 tools available; preflight only |
-| OpenVINO FFI boundary | `cargo test --locked -p mn-backend-openvino --features sdk` | PASS | 4 tests passed; device discovery CPU/GPU; physical GPU/NPU and service semantics not qualified |
+| Native environment preflight | `scripts/security/check_native_environment.py` with current external SDK/tool paths | PASS | OpenVINO 2025.4.0 wheel-extracted header/core/C libraries and LLVM/MLIR 19.1.7 tools available; preflight only |
+| OpenVINO SDK boundary | `cargo test --locked -p mn-backend-openvino --features sdk` | PASS | 4 passed, 1 ignored live test; exact SDK hash verified; device discovery CPU/GPU |
+| OpenVINO live CPU qualification | ignored `live_session_cache_load_failure_recovery_and_cancellation` with Add/heavy IR fixtures | PASS, bounded | CPU inference, persistent cache/session reuse, 8 concurrent requests, bad-cache recovery, native cancellation; no Intel GPU/NPU or distributed service |
+| Physical CUDA | `nvidia-smi`; NVRTC/PTX; `mn run ... --backend cuda`; `compute-sanitizer` | PASS, bounded | RTX 4050 Laptop GPU, driver 620.85.02, CUDA 13.5.79, `compute_89`; f64 workloads and sanitizer matmul/sum only |
 | MLIR upstream conformance | `phase16_mlir.py`, `phase17_native.py`, `phase18_kernel_check.py`, ignored differential test | PASS | 23 modules; 27 × 4 cases; 3,322 cases per lane; differential 1 passed; bounded Linux x86-64 CPU only |
+| Distributed OpenVINO service | repository inspection | NOT IMPLEMENTED / NOT APPLICABLE | No service API, worker protocol, retry/cancellation propagation, or multi-node cache exists |
 | Cross-platform release | distribution matrix | BLOCKED / NOT EXECUTED | Local target inputs exist, but hosted target runtime/archive execution was not run |
-| Artifact signature | `sign.sh` / `verify_provenance.py` | NOT EXECUTED | No authorized signing key/signature supplied |
-| Hosted CI | GitHub Actions | NOT EXECUTED | User requested skip; historical billing lock remains |
+| Artifact signature | `sign.sh` / `verify_provenance.py` | NOT EXECUTED | No authorized signing key/signature supplied; metadata now records source commit and optional hosted identity |
+| Hosted CI | GitHub Actions | NOT EXECUTED | No hosted run evidence in this qualification |
 
 ## Gate
 
 `RELEASE GATE: HOLD`.
 
-Open blockers: authorized artifact signature/provenance, hosted CI, physical GPU/NPU, live OpenVINO cancellation/session/cache/service qualification, and cross-platform release execution. Current local advisory, OpenVINO boundary, and MLIR bounded checks do not close those gates.
+Open blockers: authorized artifact signature/provenance, hosted CI, Intel OpenVINO GPU/NPU execution, distributed service qualification, and cross-platform release execution. Bounded physical CUDA and live OpenVINO CPU cancellation/session/cache checks now pass. Current local advisory, backend, and MLIR checks do not close signing, hosted, distributed, or release gates.

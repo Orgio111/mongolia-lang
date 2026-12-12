@@ -1,6 +1,7 @@
 # C01 Baseline Benchmarks
 
-**Result:** PASS for a local reproducibility baseline
+**Evidence class:** HISTORICAL SNAPSHOT
+**Result:** PASS for a historical local reproducibility baseline; rerun under current HEAD before using as current performance evidence
 **Benchmark artifact HEAD:** `dbde0ae335b7dea6724a22741e12237bd3729767` (historical benchmark snapshot; not current source HEAD)
 **Host:** 13th Gen Intel Core i5-13420H, Linux x86-64, CachyOS
 **Python:** 3.13.15
@@ -13,12 +14,13 @@ The Phase 8 benchmark was rerun after adding the extracted Python runtime direct
 
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+# Historical loader path from the original benchmark environment; current OpenVINO qualification uses /tmp/mn-openvino-2025.4.0/openvino/libs.
 LD_LIBRARY_PATH=/tmp/mn-python313/usr/lib:/tmp/mn-openvino-2025.4.0/runtime/lib/intel64:/tmp/mn-openvino-2025.4.0/runtime/3rdparty/tbb/lib \
 /tmp/mn-openvino-venv313/bin/python scripts/phase8_benchmark.py \
 > /tmp/mn-c01-phase8-benchmark.json
 ```
 
-The benchmark used 10 warmup iterations and 30 samples. OpenBLAS and OMP were limited to one thread. The host governor was `powersave`; CPU affinity covered the observed 12 logical CPUs. These measurements are a local baseline, not a cross-platform performance claim.
+The benchmark used 10 warmup iterations and 30 samples. This command and its loader paths are retained as historical evidence, not a current environment setup. OpenBLAS and OMP were limited to one thread. The host governor was `powersave`; CPU affinity covered the observed 12 logical CPUs. These measurements are a local baseline, not a cross-platform performance claim.
 
 ## 2. Summary statistics
 

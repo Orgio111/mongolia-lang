@@ -49,7 +49,7 @@ Executed with pinned Rust `1.100.0`, isolated HOME/Cargo configuration, empty `R
 - `cargo-audit 0.22.1` on `Cargo.lock` and `fuzz/Cargo.lock` -> 0 advisories (both exit 0)
 - `python3 scripts/phase22_protocol.py target/debug/mn-lsp` -> passed
 - `python3 scripts/security/check_workflows.py` -> passed
-- `OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/runtime MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin python3 scripts/security/check_native_environment.py` -> PASS (dependency preflight only)
+- Historical command used `/tmp/mn-openvino-2025.4.0/runtime`. Current extracted wheel layout is `/tmp/mn-openvino-2025.4.0/openvino` with libraries under `libs`; current native preflight uses that layout. `MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin python3 scripts/security/check_native_environment.py` -> PASS (dependency preflight only).
 - `cargo check -p mn-lsp --offline`
 - `scripts/release/inventory.py` -> 28 registry hashes/licenses, 23 production packages, 39 notices
 - `scripts/release/check_sbom.py` -> production identities and archive digests agree
