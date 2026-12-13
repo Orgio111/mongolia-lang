@@ -1,0 +1,97 @@
+{
+  "phase": "C19",
+  "status": "PASS",
+  "environment": {
+    "platform": "Linux-7.3.8-1-cachyos-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "python": "3.14.10",
+    "processor": "unknown",
+    "cpu_model": "13th Gen Intel(R) Core(TM) i5-13420H",
+    "cargo_lock_sha256": "11d36ed276d3ffcbab5c926436cdb0131f59be3f3bc46bbd4f8bc2f4a3800041",
+    "git_head": "8bcadd2a1c485a02e934e7fb70686b9efc6817c3"
+  },
+  "measurements": {
+    "process_startup_version": {
+      "unit": "us",
+      "n": 30,
+      "median": 671.1075000112032,
+      "p5": 633.1590000172582,
+      "p95": 807.2420000644343,
+      "mean": 686.8131999908655,
+      "sd": 48.77293763799705
+    },
+    "cli_check_frontend": {
+      "unit": "us",
+      "n": 30,
+      "median": 4312.7540000114095,
+      "p5": 3307.028999870454,
+      "p95": 5096.677999972599,
+      "mean": 4279.155133319061,
+      "sd": 638.6480039801864
+    },
+    "cli_run_hello": {
+      "unit": "us",
+      "n": 30,
+      "median": 817.2189999413604,
+      "p5": 751.1059998250857,
+      "p95": 970.3619998617796,
+      "mean": 833.4803666457447,
+      "sd": 67.50233252949651
+    },
+    "cli_run_functions": {
+      "unit": "us",
+      "n": 30,
+      "median": 865.5114999100988,
+      "p5": 743.6240000515681,
+      "p95": 997.6220001135516,
+      "mean": 875.418899977376,
+      "sd": 61.07377955354331
+    },
+    "cli_run_matmul": {
+      "unit": "us",
+      "n": 30,
+      "median": 906.2139999969077,
+      "p5": 830.8540000143694,
+      "p95": 1007.2370000671071,
+      "mean": 910.4972666591493,
+      "sd": 48.993987426418194
+    },
+    "cli_run_matmul_vm": {
+      "unit": "us",
+      "n": 30,
+      "median": 1115.8919999161299,
+      "p5": 900.0130000913487,
+      "p95": 1197.9810001321312,
+      "mean": 1081.6837333322837,
+      "sd": 96.67255930763126
+    },
+    "cli_run_scalar_vm": {
+      "unit": "us",
+      "n": 30,
+      "median": 978.460499936773,
+      "p5": 902.6669999911974,
+      "p95": 1083.9340000075026,
+      "mean": 982.9057999998744,
+      "sd": 53.179501640747276
+    },
+    "cli_run_phase14_energy": {
+      "unit": "us",
+      "n": 10,
+      "median": 2149.9099999573446,
+      "p5": 1735.1349999898957,
+      "p95": 2768.0050000071788,
+      "mean": 2228.560399998969,
+      "sd": 429.84870080397246
+    },
+    "cli_run_phase15_mlp": {
+      "unit": "us",
+      "n": 10,
+      "median": 29288.60800000166,
+      "p5": 28791.8690000879,
+      "p95": 30707.336999967083,
+      "mean": 29539.163599997664,
+      "sd": 635.6112862409722
+    }
+  },
+  "methodology": "30 timed subprocess iterations per case (10 for AD/training), warmup discarded, median/p5/p95/mean/sd reported. Local Linux x86-64 debug build; not a cross-language ranking."
+}

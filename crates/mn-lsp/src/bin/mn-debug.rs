@@ -9,9 +9,11 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("{} {}", e.code, e.detail))?;
     let mut input = io::stdin().lock().lines();
     let mut stepping = true;
-    let mut breakpoint = None;
+    let mut breakpoint: Option<usize> = None;
+    let mut locals_snap: Vec<String> = Vec::new();
     let (output, _) = image
-        .execute_traced(Default::default(), |f, b, i, span| {
+        .execute_traced_locals(Default::default(), |f, b, i, span, locals| {
+            locals_snap = locals.to_vec();
             if !stepping && breakpoint.is_none() {
                 return;
             }
@@ -34,6 +36,16 @@ fn run() -> Result<(), String> {
                             stepping = true;
                             break;
                         }
+                        Some(Ok(cmd)) if cmd == "v" => {
+                            if locals_snap.is_empty() {
+                                eprintln!("(no locals)");
+                            } else {
+                                for (idx, val) in locals_snap.iter().enumerate() {
+                                    eprintln!("  ${idx} = {val}");
+                                }
+                            }
+                            eprintln!("s | c | b LINE | v");
+                        }
                         Some(Ok(cmd)) if cmd.starts_with("b ") => {
                             if let Ok(n) = cmd[2..].trim().parse::<usize>() {
                                 breakpoint = Some(n);
@@ -41,7 +53,11 @@ fn run() -> Result<(), String> {
                                 break;
                             }
                         }
-                        Some(Ok(cmd)) if cmd != "c" => eprintln!("s | c | b LINE"),
+                        Some(Ok(cmd)) if cmd == "q" => {
+                            stepping = false;
+                            break;
+                        }
+                        Some(Ok(cmd)) if cmd != "c" => eprintln!("s | c | b LINE | v"),
                         _ => {
                             stepping = false;
                             break;

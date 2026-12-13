@@ -1,0 +1,21 @@
+{
+  "phase": "C17",
+  "status": "PASS",
+  "lsp": {
+    "hover_utf-16": "fn add(a: i64, b: i64) -> i64",
+    "refs_utf-16": 2,
+    "sighelp_utf-16": "add(a: i64, b: i64) -> i64",
+    "semtok_utf-16": 80,
+    "rename_utf-16": "ok",
+    "multidoc_utf-16": "ok",
+    "hover_utf-8": "fn add(a: i64, b: i64) -> i64",
+    "refs_utf-8": 2,
+    "sighelp_utf-8": "add(a: i64, b: i64) -> i64",
+    "semtok_utf-8": 80,
+    "rename_utf-8": "ok",
+    "multidoc_utf-8": "ok"
+  },
+  "fmt": "ok",
+  "repl": "ok",
+  "debugger": "ok"
+}

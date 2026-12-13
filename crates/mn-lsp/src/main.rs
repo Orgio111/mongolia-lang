@@ -200,6 +200,199 @@ fn edit(s: &mut String, v: &Value, u: bool) -> Option<()> {
     }
     Some(())
 }
+fn type_label(t: &frontend::Type) -> String {
+    match t {
+        frontend::Type::I8 => "i8".into(),
+        frontend::Type::I16 => "i16".into(),
+        frontend::Type::I32 => "i32".into(),
+        frontend::Type::I64 => "i64".into(),
+        frontend::Type::U8 => "u8".into(),
+        frontend::Type::U16 => "u16".into(),
+        frontend::Type::U32 => "u32".into(),
+        frontend::Type::U64 => "u64".into(),
+        frontend::Type::F16 => "f16".into(),
+        frontend::Type::F32 => "f32".into(),
+        frontend::Type::F64 => "f64".into(),
+        frontend::Type::BF16 => "bf16".into(),
+        frontend::Type::Bool => "bool".into(),
+        frontend::Type::String => "string".into(),
+        frontend::Type::Unit => "()".into(),
+        frontend::Type::Named(n, s) => format!("{n}<{:?}>", s.ty()),
+        frontend::Type::Data(d) => format!("data#{}", d.declaration),
+        frontend::Type::Array(n) => format!("Array<{n}>"),
+        frontend::Type::VectorI64 => "Vec<i64>".into(),
+        frontend::Type::MapI64 => "Map<i64,i64>".into(),
+        frontend::Type::SetI64 => "Set<i64>".into(),
+        frontend::Type::OptionI64 => "Option<i64>".into(),
+        frontend::Type::ResultI64 => "Result<i64>".into(),
+        frontend::Type::Tensor(r, c) => format!("Tensor<f64,[{r},{c}]>"),
+    }
+}
+#[allow(clippy::type_complexity)]
+fn fn_defs(
+    s: &str,
+) -> Vec<(
+    String,
+    usize,
+    usize,
+    Vec<(String, frontend::Type)>,
+    frontend::Type,
+)> {
+    let Ok(tokens) = frontend::lex(s) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < tokens.len() {
+        if matches!(&tokens[i].kind, frontend::TokenKind::Word(k) if k == "fn")
+            && matches!(&tokens[i + 1].kind, frontend::TokenKind::Word(_))
+        {
+            let name_tok = &tokens[i + 1];
+            let name = s[name_tok.span.start..name_tok.span.end].to_string();
+            let (params, result) = signature_of(s, &tokens, i + 2);
+            out.push((name, name_tok.span.start, name_tok.span.end, params, result));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+fn signature_of(
+    s: &str,
+    tokens: &[frontend::Token],
+    mut i: usize,
+) -> (Vec<(String, frontend::Type)>, frontend::Type) {
+    let mut params = Vec::new();
+    let ty_of = |text: &str| -> frontend::Type {
+        match text.trim() {
+            "i8" | "бүхэл8" => frontend::Type::I8,
+            "i16" | "бүхэл16" => frontend::Type::I16,
+            "i32" | "бүхэл32" => frontend::Type::I32,
+            "i64" | "бүхэл64" => frontend::Type::I64,
+            "u8" | "бүхэл8у" => frontend::Type::U8,
+            "u16" | "бүхэл16у" => frontend::Type::U16,
+            "u32" | "бүхэл32у" => frontend::Type::U32,
+            "u64" | "бүхэл64у" => frontend::Type::U64,
+            "f16" | "бодит16" => frontend::Type::F16,
+            "f32" | "бодит32" => frontend::Type::F32,
+            "f64" | "бодит64" => frontend::Type::F64,
+            "bf16" | "бф16" => frontend::Type::BF16,
+            "bool" | "логик" => frontend::Type::Bool,
+            "string" | "мөр" => frontend::Type::String,
+            _ => frontend::Type::Unit,
+        }
+    };
+    if i >= tokens.len() || tokens[i].kind != frontend::TokenKind::Symbol('(') {
+        return (params, frontend::Type::Unit);
+    }
+    i += 1;
+    while i < tokens.len() && tokens[i].kind != frontend::TokenKind::Symbol(')') {
+        if let frontend::TokenKind::Word(pn) = &tokens[i].kind {
+            let pname = pn.clone();
+            i += 1;
+            if i < tokens.len() && tokens[i].kind == frontend::TokenKind::Symbol(':') {
+                i += 1;
+            }
+            let mut ttext = String::new();
+            let mut depth = 0usize;
+            while i < tokens.len() {
+                match &tokens[i].kind {
+                    frontend::TokenKind::Symbol(',') | frontend::TokenKind::Symbol(')')
+                        if depth == 0 =>
+                    {
+                        break
+                    }
+                    frontend::TokenKind::Symbol('<') => {
+                        depth += 1;
+                        ttext.push_str(&s[tokens[i].span.start..tokens[i].span.end]);
+                        i += 1;
+                    }
+                    frontend::TokenKind::Symbol('>') => {
+                        depth = depth.saturating_sub(1);
+                        ttext.push_str(&s[tokens[i].span.start..tokens[i].span.end]);
+                        i += 1;
+                    }
+                    frontend::TokenKind::Symbol('[') | frontend::TokenKind::Symbol(']') => {
+                        ttext.push_str(&s[tokens[i].span.start..tokens[i].span.end]);
+                        i += 1;
+                    }
+                    frontend::TokenKind::Word(w) => {
+                        ttext.push_str(w);
+                        i += 1;
+                    }
+                    frontend::TokenKind::Number(n) => {
+                        ttext.push_str(n);
+                        i += 1;
+                    }
+                    _ => {
+                        i += 1;
+                    }
+                }
+            }
+            let ty = if ttext.starts_with("Tensor") {
+                frontend::Type::Tensor(0, 0)
+            } else if ttext.starts_with("Array") {
+                frontend::Type::Array(0)
+            } else {
+                ty_of(&ttext)
+            };
+            params.push((pname, ty));
+        } else {
+            i += 1;
+        }
+        if i < tokens.len() && tokens[i].kind == frontend::TokenKind::Symbol(',') {
+            i += 1;
+        }
+    }
+    if i < tokens.len() && tokens[i].kind == frontend::TokenKind::Symbol(')') {
+        i += 1;
+    }
+    let mut result = frontend::Type::Unit;
+    if i < tokens.len() && tokens[i].kind == frontend::TokenKind::Arrow {
+        i += 1;
+        let mut ttext = String::new();
+        let mut depth = 0usize;
+        while i < tokens.len() && tokens[i].kind != frontend::TokenKind::Symbol('{') {
+            match &tokens[i].kind {
+                frontend::TokenKind::Symbol('<') => {
+                    depth += 1;
+                    ttext.push_str(&s[tokens[i].span.start..tokens[i].span.end]);
+                    i += 1;
+                }
+                frontend::TokenKind::Symbol('>') => {
+                    depth = depth.saturating_sub(1);
+                    ttext.push_str(&s[tokens[i].span.start..tokens[i].span.end]);
+                    i += 1;
+                }
+                frontend::TokenKind::Symbol('[') | frontend::TokenKind::Symbol(']') => {
+                    ttext.push_str(&s[tokens[i].span.start..tokens[i].span.end]);
+                    i += 1;
+                }
+                frontend::TokenKind::Word(w) => {
+                    ttext.push_str(w);
+                    i += 1;
+                }
+                frontend::TokenKind::Number(n) => {
+                    ttext.push_str(n);
+                    i += 1;
+                }
+                _ => {
+                    break;
+                }
+            }
+            let _ = depth;
+        }
+        result = if ttext.starts_with("Tensor") {
+            frontend::Type::Tensor(0, 0)
+        } else if ttext.starts_with("Array") {
+            frontend::Type::Array(0)
+        } else {
+            ty_of(&ttext)
+        };
+    }
+    (params, result)
+}
 fn query(method: &str, s: &str, p: &Value, u: bool) -> Option<Value> {
     let tokens = frontend::lex(s).ok()?;
     if method == "textDocument/formatting" {
@@ -225,6 +418,167 @@ fn query(method: &str, s: &str, p: &Value, u: bool) -> Option<Value> {
             .map(|t| json!({"label":&s[t.span.start..t.span.end],"kind":3}))
             .collect::<Vec<_>>()));
     }
+    if method == "textDocument/hover" {
+        let i = offset(s, &p["position"], u)?;
+        let defs2 = fn_defs(s);
+        // hover on definition or call
+        let tok = tokens
+            .iter()
+            .find(|t| t.span.start <= i && i < t.span.end)?;
+        let (name, ds, de, params, result) = defs2
+            .iter()
+            .find(|(n, a, b, _, _)| *a <= i && i < *b || n == &s[tok.span.start..tok.span.end])?;
+        let _ = (ds, de);
+        let sig = format!(
+            "fn {}({}) -> {}",
+            name,
+            params
+                .iter()
+                .map(|(pn, pt)| format!("{}: {}", pn, type_label(pt)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            type_label(result)
+        );
+        return Some(
+            json!({"contents":{"kind":"markdown","value":sig},"range":range(s,tok.span.start,tok.span.end,u)}),
+        );
+    }
+    if method == "textDocument/references" {
+        let i = offset(s, &p["position"], u)?;
+        let tok = tokens
+            .iter()
+            .find(|t| t.span.start <= i && i < t.span.end)?;
+        let name = &s[tok.span.start..tok.span.end];
+        let mut locs = Vec::new();
+        for t in &tokens {
+            if let TokenKind::Word(w) = &t.kind {
+                if w == name {
+                    locs.push(json!({"uri":p["textDocument"]["uri"],"range":range(s,t.span.start,t.span.end,u)}));
+                }
+            }
+        }
+        return Some(json!(locs));
+    }
+    if method == "textDocument/rename" {
+        let i = offset(s, &p["position"], u)?;
+        let new_name = p["newName"].as_str()?;
+        if new_name.is_empty() || !new_name.chars().all(|c| c == '_' || c.is_alphanumeric()) {
+            return None;
+        }
+        let tok = tokens
+            .iter()
+            .find(|t| t.span.start <= i && i < t.span.end)?;
+        let name = s[tok.span.start..tok.span.end].to_string();
+        let mut edits = Vec::new();
+        for t in &tokens {
+            if let TokenKind::Word(w) = &t.kind {
+                if *w == name {
+                    edits.push(
+                        json!({"range":range(s,t.span.start,t.span.end,u),"newText":new_name}),
+                    );
+                }
+            }
+        }
+        if edits.is_empty() {
+            return None;
+        }
+        return Some(json!({"changes":{p["textDocument"]["uri"].as_str()?: edits}}));
+    }
+    if method == "textDocument/signatureHelp" {
+        let i = offset(s, &p["position"], u)?;
+        // find enclosing call: last '(' before i with word before it
+        let mut call_name: Option<String> = None;
+        let active: usize;
+        for w in tokens.windows(2) {
+            if w[1].kind == TokenKind::Symbol('(') && w[1].span.start < i {
+                if let TokenKind::Word(n) = &w[0].kind {
+                    call_name = Some(n.clone());
+                }
+            }
+        }
+        // count commas inside the innermost open paren before i
+        {
+            let mut depth = 0i32;
+            let mut commas = 0usize;
+            let mut in_call = false;
+            for t in &tokens {
+                if t.span.start >= i {
+                    break;
+                }
+                match t.kind {
+                    TokenKind::Symbol('(') => {
+                        depth += 1;
+                        in_call = true;
+                        commas = 0;
+                    }
+                    TokenKind::Symbol(')') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            in_call = false;
+                        }
+                    }
+                    TokenKind::Symbol(',') if in_call && depth == 1 => commas += 1,
+                    _ => {}
+                }
+            }
+            active = commas;
+        }
+        let name = call_name?;
+        let defs2 = fn_defs(s);
+        let (_, _, _, params, result) = defs2.iter().find(|(n, _, _, _, _)| *n == name)?;
+        let label = format!(
+            "{}({}) -> {}",
+            name,
+            params
+                .iter()
+                .map(|(pn, pt)| format!("{}: {}", pn, type_label(pt)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            type_label(result)
+        );
+        return Some(
+            json!({"signatures":[{"label":label,"parameters":params.iter().map(|(pn, pt)| json!({"label":format!("{}: {}", pn, type_label(pt))})).collect::<Vec<_>>()}],"activeSignature":0,"activeParameter":active}),
+        );
+    }
+    if method == "textDocument/semanticTokens/full" {
+        let mut data: Vec<u32> = Vec::new();
+        let mut prev_line = 0u32;
+        let mut prev_char = 0u32;
+        let legend_kw: Vec<&str> = vec![
+            "fn", "let", "mut", "const", "if", "else", "loop", "while", "for", "in", "return",
+            "break", "continue", "move", "struct", "enum", "trait", "impl", "import", "pub",
+            "print", "grad",
+        ];
+        for t in &tokens {
+            let ty: u32 = match &t.kind {
+                TokenKind::Word(w) if legend_kw.contains(&w.as_str()) => 0,
+                TokenKind::Str(_) => 1,
+                TokenKind::Number(_) => 2,
+                TokenKind::Word(_) => 3,
+                _ => continue,
+            };
+            let posv = pos(s, t.span.start, u);
+            let line = posv["line"].as_u64().unwrap_or(0) as u32;
+            let ch = posv["character"].as_u64().unwrap_or(0) as u32;
+            let (dl, dc) = if line == prev_line {
+                (0, ch - prev_char)
+            } else {
+                (line - prev_line, ch)
+            };
+            let len = units(&s[t.span.start..t.span.end], u) as u32;
+            data.extend_from_slice(&[dl, dc, len, ty, 0]);
+            prev_line = line;
+            prev_char = ch;
+        }
+        return Some(json!({"data":data}));
+    }
+    if method == "textDocument/prepareRename" {
+        let i = offset(s, &p["position"], u)?;
+        let tok = tokens
+            .iter()
+            .find(|t| t.span.start <= i && i < t.span.end)?;
+        return Some(range(s, tok.span.start, tok.span.end, u));
+    }
     let i = offset(s, &p["position"], u)?;
     let token = tokens.windows(2).find(|w| {
         w[0].span.start <= i && i < w[0].span.end && w[1].kind == TokenKind::Symbol('(')
@@ -244,7 +598,7 @@ fn main() -> Result<()> {
     } else {
         "en"
     };
-    c.initialize_finish(id,json!({"capabilities":{"positionEncoding":if u{"utf-8"}else{"utf-16"},"textDocumentSync":2,"definitionProvider":true,"completionProvider":{},"documentFormattingProvider":true}}))?;
+    c.initialize_finish(id,json!({"capabilities":{"positionEncoding":if u{"utf-8"}else{"utf-16"},"textDocumentSync":2,"definitionProvider":true,"completionProvider":{},"documentFormattingProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":[",","("]},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","string","number","variable"],"tokenModifiers":[]},"full":true},"documentFormattingOptions":{},"codeActionProvider":true}}))?;
     let mut docs: HashMap<String, (i64, String)> = HashMap::new();
     for msg in &c.receiver {
         match msg {
@@ -255,7 +609,13 @@ fn main() -> Result<()> {
                 let reply = match r.method.as_str() {
                     "textDocument/definition"
                     | "textDocument/completion"
-                    | "textDocument/formatting" => Response::new_ok(
+                    | "textDocument/formatting"
+                    | "textDocument/hover"
+                    | "textDocument/references"
+                    | "textDocument/rename"
+                    | "textDocument/prepareRename"
+                    | "textDocument/signatureHelp"
+                    | "textDocument/semanticTokens/full" => Response::new_ok(
                         r.id,
                         r.params["textDocument"]["uri"]
                             .as_str()

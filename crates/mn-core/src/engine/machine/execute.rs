@@ -102,32 +102,43 @@ impl Executable {
     pub fn execute_traced(
         &self,
         limits: Limits,
-        trace: impl FnMut(usize, usize, usize, Span),
+        mut trace: impl FnMut(usize, usize, usize, Span),
     ) -> Result<(String, Statistics), Trap> {
-        self.execute_on(limits, trace, None)
+        self.execute_on2(limits, move |f, b, i, s, _| trace(f, b, i, s), None)
+    }
+    pub fn execute_traced_locals(
+        &self,
+        limits: Limits,
+        mut trace: impl FnMut(usize, usize, usize, Span, &[String]),
+    ) -> Result<(String, Statistics), Trap> {
+        self.execute_on2(
+            limits,
+            move |f, b, i, s, locals| trace(f, b, i, s, locals),
+            None,
+        )
     }
     pub fn run_cuda(&self, worker: &std::path::Path) -> Result<String, Error> {
-        self.execute_on(
+        self.execute_on2(
             Limits::default(),
-            |_, _, _, _| {},
+            |_, _, _, _, _| {},
             Some(crate::engine::device::Worker::Cuda(worker)),
         )
         .map(|(text, _)| text)
         .map_err(|trap| trap.error)
     }
     pub fn run_webgpu(&self, worker: &std::path::Path) -> Result<String, Error> {
-        self.execute_on(
+        self.execute_on2(
             Limits::default(),
-            |_, _, _, _| {},
+            |_, _, _, _, _| {},
             Some(crate::engine::device::Worker::WebGpu(worker)),
         )
         .map(|(text, _)| text)
         .map_err(|trap| trap.error)
     }
-    fn execute_on(
+    fn execute_on2(
         &self,
         limits: Limits,
-        mut trace: impl FnMut(usize, usize, usize, Span),
+        mut trace: impl FnMut(usize, usize, usize, Span, &[String]),
         worker: Option<crate::engine::device::Worker<'_>>,
     ) -> Result<(String, Statistics), Trap> {
         let m = &self.0;
@@ -176,7 +187,16 @@ impl Executable {
                     return Err(error(span, "E_LIMIT", "VM instruction budget exceeded"));
                 }
                 stats.instructions += 1;
-                trace(f.id, f.block, f.pc - 1, *span);
+                let locals_snap: Vec<String> = {
+                    let mut v = Vec::with_capacity(f.locals.len());
+                    for val in &f.locals {
+                        let mut s = String::new();
+                        let _ = val.print_line(&mut s, &Span::default());
+                        v.push(s.trim_end_matches('\n').to_string());
+                    }
+                    v
+                };
+                trace(f.id, f.block, f.pc - 1, *span, &locals_snap);
                 if let Op::Enter(d) | Op::EnterConst(d, _) = i.op {
                     if f.depth + 1 + d > MAX_DEPTH {
                         return Err(error(span, "E_LIMIT", "evaluation depth exceeded"));

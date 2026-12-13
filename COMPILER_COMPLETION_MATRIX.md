@@ -1,6 +1,7 @@
 # Compiler Completion Matrix
 
-**Phase baseline:** C16 accepted the bounded offline package graph and locked-build workflow after C15 cross-target compile and Linux host package qualification
+**Phase baseline:** C20 gate = HOLD for 0.4.0-dev.3 (C17-C20 bounded evidence accepted locally)
+**Phase baseline (historical):** C16 accepted the bounded offline package graph and locked-build workflow after C15 cross-target compile and Linux host package qualification
 **C16 verification baseline:** `a057fb12205699fb16c5745101802997bd813e6f`
 **C16 decision:** `C16_ACCEPTANCE_DECISION.md`
 **Machine-readable source:** `COMPILER_FEATURE_REGISTRY.json`
@@ -51,3 +52,13 @@ RELEASE GATE: HOLD
 ```
 
 C16 acceptance is a bounded development-phase decision, not a v1.0 release decision. Use `C16_ACCEPTANCE_DECISION.md` and `C16_BUILD_VERIFICATION.md` for package evidence; use `C15_ACCEPTANCE_DECISION.md` and `C15_BUILD_VERIFICATION.md` for target/package evidence; use `C14_ACCEPTANCE_DECISION.md` and `C14_BUILD_VERIFICATION.md` for hybrid evidence; use `C13_ACCEPTANCE_DECISION.md` and `C13_BUILD_VERIFICATION.md` for device evidence; use `C12_ACCEPTANCE_DECISION.md` and `C12_BUILD_VERIFICATION.md` for AD evidence; use `C11_ACCEPTANCE_DECISION.md` for tensor evidence; and use `C10_ACCEPTANCE_DECISION.md` for CPU evidence. Source-level ownership/borrowing, public FFI, authenticated package distribution, hosted CI, foreign platform runtime, NPU, signing, provenance, and executable JIT gates keep release `HOLD`.
+
+
+## C17-C20 (accepted bounded, 2026-12-13)
+
+| Phase | Status | Evidence |
+|---|---|---|
+| C17 Toolchain | IMPLEMENTED_AND_VERIFIED (bounded) | `C17_ACCEPTANCE_DECISION.md`, `verification/c17/` |
+| C18 Security | IMPLEMENTED_AND_VERIFIED (bounded; fuzz runs NOT_EXECUTED where tool absent) | `C18_ACCEPTANCE_DECISION.md`, `verification/c18/` |
+| C19 Benchmarks | IMPLEMENTED_AND_VERIFIED (local debug) | `C19_ACCEPTANCE_DECISION.md`, `verification/c19/` |
+| C20 Release | IMPLEMENTATION HOLD; v1.0.0 NOT CLAIMED | `C20_ACCEPTANCE_DECISION.md`, `verification/c20/` |

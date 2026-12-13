@@ -90,6 +90,32 @@ mod native;
 mod project;
 mod scaffold;
 
+fn format_source(source: &str) -> Option<String> {
+    let tokens = frontend::lex(source).ok()?;
+    let mut out = String::with_capacity(source.len());
+    let mut prev_end: Option<usize> = None;
+    for pair in tokens.windows(2) {
+        let (a, b) = (pair[0].span.end, pair[1].span.start);
+        let gap = &source[a..b];
+        // rebuild from original slices, collapsing multi-space gaps on same line
+        let start = prev_end.unwrap_or(0);
+        let _ = start;
+        out.push_str(&source[prev_end.unwrap_or(0)..a]);
+        if gap.len() > 1
+            && gap.bytes().all(|v| v == b' ')
+            && pair[1].kind != frontend::TokenKind::Eof
+        {
+            out.push(' ');
+        } else {
+            out.push_str(gap);
+        }
+        prev_end = Some(b);
+    }
+    if let Some(tok) = tokens.last() {
+        out.push_str(&source[tok.span.start..tok.span.end]);
+    }
+    Some(out)
+}
 fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
     execute_with_root(args, None)
 }
@@ -149,7 +175,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             optimize = false;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn --help\nmn --version\nOther commands are not implemented.");
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -197,6 +223,135 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 .map_err(|e| (2, e.to_string()))?;
             writeln!(std::io::stdout(), "Created mn.toml and main.mn")
                 .map_err(|e| (2, e.to_string()))?;
+            Ok(())
+        }
+        "fmt" if args.len() == 2 || (args.len() == 3 && args[2] == "--check") => {
+            use std::io::Read as _;
+            let check_only = args.len() == 3;
+            let path = Path::new(&args[1]);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            if bytes.len() > frontend::MAX_SOURCE_BYTES {
+                return Err((1, "E_LIMIT: source exceeds 1 MiB limit".into()));
+            }
+            let source = String::from_utf8(bytes).map_err(|e| {
+                (
+                    1,
+                    format!(
+                        "E_UTF8: invalid UTF-8 at byte {}",
+                        e.utf8_error().valid_up_to()
+                    ),
+                )
+            })?;
+            let formatted = format_source(&source)
+                .ok_or_else(|| (1, "E_LEX: cannot format malformed source".to_string()))?;
+            if check_only {
+                if formatted != source {
+                    return Err((1, "formatting differs".into()));
+                }
+                return Ok(());
+            }
+            if formatted != source {
+                let tmp = path.with_extension("mn.fmt.tmp");
+                fs::write(&tmp, &formatted).map_err(|e| (2, e.to_string()))?;
+                fs::rename(&tmp, path).map_err(|e| (2, e.to_string()))?;
+            }
+            Ok(())
+        }
+        "repl" if args.len() == 1 => {
+            use std::io::{BufRead, Write as _};
+            let stdin = std::io::stdin();
+            let mut lines = stdin.lock().lines();
+            let mut defs = String::new();
+            loop {
+                eprint!("> ");
+                let _ = std::io::stderr().flush();
+                let Some(line) = lines.next() else { break };
+                let Ok(line) = line else { break };
+                let trimmed = line.trim();
+                if trimmed == ".quit" || trimmed == ".exit" {
+                    break;
+                }
+                if trimmed.is_empty() {
+                    continue;
+                }
+                // function definitions accumulate; statements become print in main
+                let candidate = if trimmed.starts_with("fn ")
+                    || trimmed.starts_with("функц ")
+                    || trimmed.starts_with("struct ")
+                    || trimmed.starts_with("бүтэц ")
+                    || trimmed.starts_with("enum ")
+                    || trimmed.starts_with("тоочилт ")
+                    || trimmed.starts_with("trait ")
+                    || trimmed.starts_with("шинж ")
+                    || trimmed.starts_with("impl ")
+                    || trimmed.starts_with("хэрэгжүүлэх ")
+                    || trimmed.starts_with("import ")
+                    || trimmed.starts_with("импорт ")
+                {
+                    format!("{} \n{}", defs, trimmed)
+                } else if trimmed.starts_with("let ")
+                    || trimmed.starts_with("хувьсагч ")
+                    || trimmed.starts_with("print(")
+                    || trimmed.starts_with("хэвлэх(")
+                {
+                    format!("{} fn main() {{ {} }}", defs, trimmed)
+                } else {
+                    format!("{} fn main() {{ print({}); }}", defs, trimmed)
+                };
+                let parsed = frontend::parse(&candidate);
+                let checked_res = match &parsed {
+                    Ok(prog) => engine::validate(prog).map_err(|e| e.clone()),
+                    Err(e) => Err(e.clone()),
+                };
+                match checked_res {
+                    Ok(checked) => {
+                        match checked.run() {
+                            Ok(out) => {
+                                print!("{out}");
+                                let _ = std::io::stdout().flush();
+                            }
+                            Err(e) => eprintln!(
+                                "{} {}",
+                                e.code,
+                                mn_core::diagnostics::render_detail(&e, &lang)
+                            ),
+                        }
+                        if candidate != format!("{} fn main() {{ {} }}", defs, trimmed)
+                            && !trimmed.starts_with("let ")
+                            && !trimmed.starts_with("хувьсагч ")
+                            && !trimmed.starts_with("print(")
+                            && !trimmed.starts_with("хэвлэх(")
+                        {
+                            // definition-only input: keep defs
+                            if trimmed.starts_with("fn ")
+                                || trimmed.starts_with("функц ")
+                                || trimmed.starts_with("struct ")
+                                || trimmed.starts_with("бүтэц ")
+                                || trimmed.starts_with("enum ")
+                                || trimmed.starts_with("тоочилт ")
+                                || trimmed.starts_with("trait ")
+                                || trimmed.starts_with("шинж ")
+                                || trimmed.starts_with("impl ")
+                                || trimmed.starts_with("хэрэгжүүлэх ")
+                                || trimmed.starts_with("import ")
+                                || trimmed.starts_with("импорт ")
+                            {
+                                defs = format!("{} \n{}", defs, trimmed);
+                            }
+                        }
+                    }
+                    Err(e) => eprintln!(
+                        "{} {}",
+                        e.code,
+                        mn_core::diagnostics::render_detail(&e, &lang)
+                    ),
+                }
+            }
             Ok(())
         }
         "test" if args.len() == 2 => {

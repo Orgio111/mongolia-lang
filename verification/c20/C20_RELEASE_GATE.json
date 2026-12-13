@@ -1,0 +1,59 @@
+{
+  "phase": "C20",
+  "decision": "HOLD",
+  "candidate_version": "0.4.0-dev.3",
+  "git_head": "8bcadd2a1c485a02e934e7fb70686b9efc6817c3",
+  "gates": [
+    {
+      "gate": "version_consistency",
+      "status": "PASS",
+      "detail": "workspace=0.4.0-dev.3 binary=0.4.0-dev.3"
+    },
+    {
+      "gate": "source_integrity_markers",
+      "status": "PASS",
+      "detail": "no conflict markers"
+    },
+    {
+      "gate": "cargo_metadata_locked",
+      "status": "PASS",
+      "detail": "rc=0"
+    },
+    {
+      "gate": "sbom_tooling",
+      "status": "PASS",
+      "detail": "inventory.py/check_sbom.py present"
+    },
+    {
+      "gate": "provenance_verifier",
+      "status": "PASS",
+      "detail": "unsigned archive = blocker by design; signing key absent locally"
+    },
+    {
+      "gate": "cargo_audit_available",
+      "status": "PASS",
+      "detail": "rc=0"
+    },
+    {
+      "gate": "hosted_ci_runtime",
+      "status": "NOT_EXECUTED",
+      "detail": "workflows=['ci.yml', 'distribution.yml', 'rust.yml']; run evidence is on GitHub, not local"
+    },
+    {
+      "gate": "cross_platform_runtime",
+      "status": "BLOCKED",
+      "detail": "C15 compile-only; Windows/macOS/ARM/WASM runtime not qualified locally"
+    },
+    {
+      "gate": "physical_gpu_npu",
+      "status": "BLOCKED",
+      "detail": "OpenVINO GPU bounded evidence in RELEASE_QUALIFICATION.md; NPU not qualified"
+    },
+    {
+      "gate": "artifact_signing",
+      "status": "NOT_EXECUTED",
+      "detail": "sign.sh present"
+    }
+  ],
+  "note": "v1.0.0 is NOT claimed. 0.4.0-dev.3 bounded scope only. See C20_ACCEPTANCE_DECISION.md."
+}

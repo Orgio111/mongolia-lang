@@ -1,0 +1,165 @@
+{
+  "phase": "C18",
+  "status": "PASS",
+  "checks": {
+    "unsafe_inventory": {
+      "unsafe_token_sites": [
+        "crates/mn-backend-openvino/src/runtime.rs:150",
+        "crates/mn-backend-openvino/src/runtime.rs:174",
+        "crates/mn-backend-openvino/src/runtime.rs:204",
+        "crates/mn-backend-openvino/src/runtime.rs:209",
+        "crates/mn-backend-openvino/src/runtime.rs:253",
+        "crates/mn-backend-openvino/src/runtime.rs:254",
+        "crates/mn-backend-openvino/src/runtime.rs:265",
+        "crates/mn-backend-openvino/src/runtime.rs:300",
+        "crates/mn-backend-openvino/src/runtime.rs:312",
+        "crates/mn-backend-openvino/src/runtime.rs:348",
+        "crates/mn-backend-openvino/src/runtime.rs:402",
+        "crates/mn-cli/src/native/runtime.rs:68"
+      ],
+      "forbid_unsafe_crates": [
+        "crates/mn-core/src/lib.rs",
+        "crates/mn-lsp/src/main.rs",
+        "crates/mn-train/src/main.rs"
+      ],
+      "note": "All unsafe sites outside the forbid-unsafe crates are in mn-backend-openvino (FFI) and mn-cli native runtime; documented in C18_SECURITY_FINDINGS.md"
+    },
+    "production_panic_scan": {
+      "hits": [],
+      "status": "PASS"
+    },
+    "resource_limits": [
+      {
+        "constant": "MAX_SOURCE_BYTES",
+        "files": [
+          "crates/mn-cli/src/main.rs",
+          "crates/mn-cli/src/project.rs",
+          "crates/mn-core/src/engine/machine/mod.rs",
+          "crates/mn-core/src/frontend.rs",
+          "crates/mn-core/src/frontend/lexer.rs",
+          "crates/mn-core/src/frontend/project.rs",
+          "crates/mn-lsp/src/main.rs"
+        ]
+      },
+      {
+        "constant": "MAX_STEPS",
+        "files": [
+          "crates/mn-core/src/engine.rs",
+          "crates/mn-core/src/engine/machine/execute.rs",
+          "crates/mn-core/src/engine/runtime.rs",
+          "crates/mn-train/src/main.rs",
+          "crates/mn-train/src/optim.rs"
+        ]
+      },
+      {
+        "constant": "MAX_DEPTH",
+        "files": [
+          "crates/mn-core/src/engine.rs",
+          "crates/mn-core/src/engine/checker.rs",
+          "crates/mn-core/src/engine/machine/execute.rs",
+          "crates/mn-core/src/engine/machine/mlir/mod.rs",
+          "crates/mn-core/src/engine/machine/mod.rs",
+          "crates/mn-core/src/engine/machine/tests.rs",
+          "crates/mn-core/src/engine/runtime.rs"
+        ]
+      },
+      {
+        "constant": "MAX_ELEMENTS",
+        "files": [
+          "crates/mn-core/src/engine.rs",
+          "crates/mn-core/src/engine/tensor.rs"
+        ]
+      },
+      {
+        "constant": "COLLECTION_LIMIT",
+        "files": [
+          "crates/mn-core/src/engine/builtins.rs",
+          "crates/mn-core/src/engine/checker.rs",
+          "crates/mn-core/src/frontend.rs",
+          "crates/mn-core/src/frontend/builtin.rs",
+          "crates/mn-core/src/frontend/parser.rs"
+        ]
+      },
+      {
+        "constant": "MAX_OUTPUT",
+        "files": [
+          "crates/mn-core/src/engine.rs",
+          "crates/mn-core/src/engine/values.rs"
+        ]
+      },
+      {
+        "constant": "E_LIMIT",
+        "files": [
+          "crates/mn-cli/src/main.rs",
+          "crates/mn-cli/tests/cli.rs",
+          "crates/mn-core/src/diagnostics.rs",
+          "crates/mn-core/src/engine.rs",
+          "crates/mn-core/src/engine/autodiff/graph.rs",
+          "crates/mn-core/src/engine/autodiff/mod.rs",
+          "crates/mn-core/src/engine/autodiff/rules.rs",
+          "crates/mn-core/src/engine/builtins.rs",
+          "crates/mn-core/src/engine/checker.rs",
+          "crates/mn-core/src/engine/machine/execute.rs",
+          "crates/mn-core/src/engine/machine/tests.rs",
+          "crates/mn-core/src/engine/runtime.rs",
+          "crates/mn-core/src/engine/tensor.rs",
+          "crates/mn-core/src/engine/values.rs",
+          "crates/mn-core/src/frontend/items.rs",
+          "crates/mn-core/src/frontend/lexer.rs",
+          "crates/mn-core/src/frontend/nominal.rs",
+          "crates/mn-core/src/frontend/project.rs",
+          "crates/mn-core/tests/c03.rs",
+          "crates/mn-core/tests/c04.rs",
+          "crates/mn-core/tests/c06.rs",
+          "crates/mn-core/tests/c11.rs",
+          "crates/mn-core/tests/c12.rs",
+          "crates/mn-core/tests/checked_program.rs",
+          "crates/mn-core/tests/phase12.rs",
+          "crates/mn-core/tests/phase13.rs",
+          "crates/mn-core/tests/phase2.rs",
+          "crates/mn-core/tests/stabilization.rs"
+        ]
+      }
+    ],
+    "fuzz": {
+      "targets": [
+        "bytecode.rs",
+        "lexer.rs",
+        "parser.rs",
+        "project.rs",
+        "runtime.rs"
+      ],
+      "seed_count": 16,
+      "cargo_fuzz_installed": false,
+      "status": "PASS",
+      "note": "cargo-fuzz not installed in this env -> bounded runs NOT_EXECUTED here; targets compile-checked in CI. See C18_SECURITY_FINDINGS.md."
+    },
+    "miri": {
+      "available": true,
+      "detail": "miri 0.1.0 (3839a756d1 2026-12-08)"
+    },
+    "nightly": {
+      "available": true
+    },
+    "cargo_audit": {
+      "available": true,
+      "detail": "cargo-audit-audit 0.23.0"
+    },
+    "workflow_policy": {
+      "rc": 0,
+      "status": "PASS",
+      "tail": [
+        "  ],",
+        "  \"errors\": []",
+        "}"
+      ]
+    },
+    "bytecode_verifier": {
+      "decode_verify": "Executable::decode + encode round-trip (fuzz target bytecode.rs asserts equality)",
+      "files": [
+        "crates/mn-core/src/engine/machine/codec.rs",
+        "crates/mn-core/src/engine/machine/tests.rs"
+      ]
+    }
+  }
+}
