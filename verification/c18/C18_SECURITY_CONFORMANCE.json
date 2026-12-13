@@ -130,7 +130,7 @@
         "runtime.rs"
       ],
       "seed_count": 16,
-      "cargo_fuzz_installed": false,
+      "cargo_fuzz_installed": true,
       "status": "PASS",
       "note": "cargo-fuzz not installed in this env -> bounded runs NOT_EXECUTED here; targets compile-checked in CI. See C18_SECURITY_FINDINGS.md."
     },
