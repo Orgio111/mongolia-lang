@@ -1,0 +1,127 @@
+{
+  "registry": "nexus",
+  "version": "0.1.0",
+  "head_at_audit": "c639fabe7067bd96e84c54a855d35aa5438d895b",
+  "captured_at": "2026-12-13",
+  "classifications": [
+    "IMPLEMENTED_AND_VERIFIED",
+    "IMPLEMENTED_PARTIAL",
+    "IMPLEMENTED_UNVERIFIED",
+    "NOT_IMPLEMENTED",
+    "EXPERIMENTAL",
+    "BLOCKED",
+    "DEFERRED_BY_DESIGN"
+  ],
+  "features": [
+    {
+      "id": "bilingual-frontend",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "evidence": "crates/mn-core/src/frontend; C11/C12 suites"
+    },
+    {
+      "id": "rank2-f64-tensor",
+      "status": "IMPLEMENTED_PARTIAL",
+      "evidence": "values.rs Tensor{rows,cols,data:f64}; KNOWN_LIMITATIONS.md:19"
+    },
+    {
+      "id": "ndim-dynamic-tensor",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N02"
+    },
+    {
+      "id": "numeric-types",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "phase": "N01",
+      "evidence": "crates/mn-core/tests/n01.rs (9 tests, EN+MN aliases, interpreter/VM/MNBC parity); types i8,i16,i32,i64,u8,u16,u32,u64,f16,f32,f64,bf16 as scalar variables; MNBC7 for extended numerics. Bounded: no implicit promotion (explicit casts), i8/i16/i32 stored as i64 with range checks at literals/binds/casts, nominal record payloads remain i64/f64/bool/string, MLIR rejects new types"
+    },
+    {
+      "id": "buffer-ownership-views",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N03"
+    },
+    {
+      "id": "while-closures-collections",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N04"
+    },
+    {
+      "id": "nn-primitives",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N05"
+    },
+    {
+      "id": "reusable-ad",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N06",
+      "evidence": "unary pure fns only"
+    },
+    {
+      "id": "training-runtime",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N07",
+      "evidence": "mn-train 7-param source-gen model"
+    },
+    {
+      "id": "cpu-simd",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N08"
+    },
+    {
+      "id": "cuda-runtime",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N09",
+      "evidence": "one-op worker; KNOWN_LIMITATIONS.md:29"
+    },
+    {
+      "id": "mixed-precision",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N10"
+    },
+    {
+      "id": "dataset-engine",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N11"
+    },
+    {
+      "id": "mnmf",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N12"
+    },
+    {
+      "id": "nexus-model",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N14-N15"
+    },
+    {
+      "id": "counterfactual-router",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N17"
+    },
+    {
+      "id": "exact-byte-memory",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N18"
+    },
+    {
+      "id": "compiler-guided",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N19"
+    },
+    {
+      "id": "quantization",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N22"
+    },
+    {
+      "id": "mn-ai-cli",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "N07+",
+      "evidence": "mn-cli has no ai subcommand"
+    },
+    {
+      "id": "jit",
+      "status": "DEFERRED_BY_DESIGN",
+      "evidence": "CURRENT_STATUS.md:64"
+    }
+  ]
+}

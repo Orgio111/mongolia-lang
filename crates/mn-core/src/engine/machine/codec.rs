@@ -23,6 +23,16 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         Type::OptionI64 => 10,
         Type::ResultI64 => 11,
         Type::Data(_) => 12,
+        Type::I8 => 13,
+        Type::I16 => 14,
+        Type::I32 => 15,
+        Type::U8 => 16,
+        Type::U16 => 17,
+        Type::U32 => 18,
+        Type::U64 => 19,
+        Type::F16 => 20,
+        Type::F32 => 21,
+        Type::BF16 => 22,
         Type::Named(..) => return Err(invalid("unresolved nominal type")),
     });
     if let Type::Data(layout) = t {
@@ -87,6 +97,16 @@ impl<'a> Reader<'a> {
                 crate::frontend::DataType::decode(self.word()?)
                     .ok_or_else(|| invalid("invalid nominal type"))?,
             ),
+            13 => Type::I8,
+            14 => Type::I16,
+            15 => Type::I32,
+            16 => Type::U8,
+            17 => Type::U16,
+            18 => Type::U32,
+            19 => Type::U64,
+            20 => Type::F16,
+            21 => Type::F32,
+            22 => Type::BF16,
             _ => return Err(invalid("unknown type")),
         })
     }
@@ -98,7 +118,7 @@ macro_rules! opcodes{
     }
 }
 opcodes! {
-0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),
+0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,
 }
 fn put_op(out: &mut Vec<u8>, op: Op, version: u8) -> Result<(), Error> {
     if let Op::Data(operation, layout, arity) = op {
@@ -130,6 +150,23 @@ fn get_op(r: &mut Reader<'_>, version: u8) -> Result<Op, Error> {
 pub(super) fn format_version(m: &Module<Inst>) -> u8 {
     let mut version = 1;
     for f in &m.functions {
+        if f.params.iter().chain([&f.result]).any(|t| {
+            matches!(
+                t,
+                Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::F16
+                    | Type::F32
+                    | Type::BF16
+            )
+        }) {
+            version = version.max(7);
+        }
         if f.params.iter().chain([&f.result]).any(|t| {
             matches!(
                 t,
@@ -183,6 +220,18 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                 }
                 Op::Take(_) => {
                     version = version.max(6);
+                }
+                Op::U8
+                | Op::U16
+                | Op::U32
+                | Op::U64
+                | Op::F16
+                | Op::F32
+                | Op::BF16
+                | Op::I8
+                | Op::I16
+                | Op::I32 => {
+                    version = version.max(7);
                 }
                 _ => {}
             }
@@ -268,6 +317,7 @@ impl Executable {
             b"MNBC\x04\x00" => 4,
             b"MNBC\x05\x00" => 5,
             b"MNBC\x06\x00" => 6,
+            b"MNBC\x07\x00" => 7,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -348,6 +398,9 @@ impl Executable {
         }
         if version == 6 && required < 6 {
             return Err(invalid("MNBC 6 requires immutable move semantics"));
+        }
+        if version == 7 && required < 7 {
+            return Err(invalid("MNBC 7 requires an extended numeric primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

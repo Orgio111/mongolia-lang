@@ -134,7 +134,7 @@ fn lower_block<'a>(
             Stmt::TryLet(name, annotation, expr) | Stmt::Let(name, annotation, expr) => {
                 let inferred = infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
                 let propagate = matches!(statement, Stmt::TryLet(..));
-                let ty = if propagate {
+                let mut ty = if propagate {
                     if inferred != result || !matches!(inferred, Type::ResultI64 | Type::OptionI64)
                     {
                         return Err(error(
@@ -149,7 +149,26 @@ fn lower_block<'a>(
                 };
                 if let Some(expected) = annotation {
                     validate_type(expected, &expr.span)?;
-                    require_type(&ty, expected, &expr.span)?;
+                    if &ty != expected && literal_coercible(&ty, expected) {
+                        if matches!(
+                            &expr.kind,
+                            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Neg(_)
+                        ) {
+                            validate_literal_range(expr, expected, &expr.span)?;
+                            ops.push(Node {
+                                op: Op::Cast(expected.clone()),
+                                ty: expected.clone(),
+                                span: expr.span,
+                            });
+                            ty = expected.clone();
+                        } else {
+                            push_narrow_cast(&mut ops, expected, expr.span);
+                            ty = expected.clone();
+                        }
+                    } else {
+                        require_type(&ty, expected, &expr.span)?;
+                        push_narrow_cast(&mut ops, expected, expr.span);
+                    }
                 }
                 if !declared.insert(name.as_str()) {
                     return Err(error(
@@ -317,6 +336,9 @@ fn lower_block<'a>(
                 };
                 let origin = expr.as_ref().map_or(&span, |e| &e.span);
                 require_type(&ty, &result, origin)?;
+                if expr.is_some() {
+                    push_narrow_cast(&mut ops, &result, *origin);
+                }
                 (End::Return(expr.is_some()), false)
             }
             Stmt::Print(expr) | Stmt::Expr(expr) => {
@@ -360,6 +382,148 @@ fn require_type(actual: &Type, expected: &Type, span: &Span) -> Result<(), Error
         ))
     }
 }
+pub(crate) fn is_numeric_type(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::F16
+            | Type::F32
+            | Type::F64
+            | Type::BF16
+    )
+}
+fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(), Error> {
+    // Extract literal value (possibly negated)
+    let (neg, lit_kind) = match &expr.kind {
+        ExprKind::Neg(inner) => (
+            true,
+            match &inner.kind {
+                ExprKind::Int(v) => Some(LitVal::Int(*v)),
+                ExprKind::Float(_v) => Some(LitVal::Float),
+                _ => None,
+            },
+        ),
+        ExprKind::Int(v) => (false, Some(LitVal::Int(*v))),
+        ExprKind::Float(_v) => (false, Some(LitVal::Float)),
+        _ => (false, None),
+    };
+    let Some(lit) = lit_kind else { return Ok(()) };
+    match (lit, expected) {
+        (LitVal::Int(v), Type::U8) => {
+            let val = if neg { -v } else { v };
+            if !(0..=255).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for u8"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::U16) => {
+            let val = if neg { -v } else { v };
+            if !(0..=65535).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for u16"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::U32) => {
+            let val = if neg { -v } else { v };
+            if val < 0 || val > u32::MAX as i64 {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for u32"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::U64) => {
+            let val = if neg { -v } else { v };
+            if val < 0 {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for u64"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::I8) => {
+            let val = if neg { -v } else { v };
+            if !(-128..=127).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for i8"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::I16) => {
+            let val = if neg { -v } else { v };
+            if !(-32768..=32767).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for i16"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::I32) => {
+            let val = if neg { -v } else { v };
+            if !(i32::MIN as i64..=i32::MAX as i64).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for i32"),
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+enum LitVal {
+    Int(i64),
+    Float,
+}
+fn needs_narrow_check(t: &Type) -> bool {
+    matches!(t, Type::I8 | Type::I16 | Type::I32)
+}
+fn push_narrow_cast(ops: &mut Vec<Node>, target: &Type, span: Span) {
+    if needs_narrow_check(target) {
+        ops.push(Node {
+            op: Op::Cast(target.clone()),
+            ty: target.clone(),
+            span,
+        });
+    }
+}
+fn literal_coercible(lit: &Type, expected: &Type) -> bool {
+    // Int literal -> any integer type; Float literal -> any float type (range checked at eval)
+    (matches!(lit, Type::I64)
+        && matches!(
+            expected,
+            Type::I8
+                | Type::I16
+                | Type::I32
+                | Type::I64
+                | Type::U8
+                | Type::U16
+                | Type::U32
+                | Type::U64
+        ))
+        || (matches!(lit, Type::F64)
+            && matches!(expected, Type::F16 | Type::F32 | Type::F64 | Type::BF16))
+        || (*lit == Type::I64 && matches!(expected, Type::F32 | Type::F16 | Type::BF16))
+}
 pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<Type, Error> {
     if op == '@' {
         return match (a, b) {
@@ -372,7 +536,23 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
     }
     if op == '=' {
         require_type(b, a, span)?;
-        if matches!(a, Type::I64 | Type::F64 | Type::Bool | Type::String) {
+        if matches!(
+            a,
+            Type::I8
+                | Type::I16
+                | Type::I32
+                | Type::I64
+                | Type::U8
+                | Type::U16
+                | Type::U32
+                | Type::U64
+                | Type::F16
+                | Type::F32
+                | Type::F64
+                | Type::BF16
+                | Type::Bool
+                | Type::String
+        ) {
             return Ok(Type::Bool);
         }
         return Err(error(
@@ -385,7 +565,22 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
         return Err(error(span, "E_OPERATOR", "unsupported binary operator"));
     }
     require_type(b, a, span)?;
-    if matches!(a, Type::I64 | Type::F64 | Type::Tensor(_, _)) {
+    if matches!(
+        a,
+        Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::F16
+            | Type::F32
+            | Type::F64
+            | Type::BF16
+            | Type::Tensor(_, _)
+    ) {
         Ok(a.clone())
     } else {
         Err(error(
@@ -500,22 +695,32 @@ fn infer(
         }
         ExprKind::Cast(to, x) => {
             let ty = nested(x)?;
-            if !matches!(to, Type::I64 | Type::F64) || !matches!(ty, Type::I64 | Type::F64) {
+            if !is_numeric_type(to) || !is_numeric_type(&ty) {
                 return Err(error(
                     &expr.span,
                     "E_CAST",
-                    format!("cannot convert {ty:?} to {to:?}; use i64 or f64"),
+                    format!("cannot convert {ty:?} to {to:?}; numeric operands required"),
                 ));
             }
             (Op::Cast(to.clone()), to.clone())
         }
         ExprKind::Neg(x) => {
             let ty = nested(x)?;
-            if !matches!(ty, Type::I64 | Type::F64) {
+            if !matches!(
+                ty,
+                Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::F16
+                    | Type::F32
+                    | Type::F64
+                    | Type::BF16
+            ) {
                 return Err(error(
                     &expr.span,
                     "E_TYPE",
-                    "negation requires a scalar number",
+                    "negation requires a signed numeric operand",
                 ));
             }
             (Op::Neg, ty)
@@ -547,7 +752,26 @@ fn infer(
                 ));
             }
             for (a, (_, expected)) in args.iter().zip(&f.params) {
-                require_type(&nested(a)?, expected, &a.span)?;
+                let arg_ty = infer(a, env, signatures, requests, moved, ops, depth + 1)?;
+                if &arg_ty != expected && literal_coercible(&arg_ty, expected) {
+                    if matches!(
+                        &a.kind,
+                        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Neg(_)
+                    ) {
+                        validate_literal_range(a, expected, &a.span)?;
+                        ops.push(Node {
+                            op: Op::Cast(expected.clone()),
+                            ty: expected.clone(),
+                            span: a.span,
+                        });
+                    } else {
+                        require_type(&arg_ty, expected, &a.span)?;
+                        push_narrow_cast(ops, expected, a.span);
+                    }
+                } else {
+                    require_type(&arg_ty, expected, &a.span)?;
+                    push_narrow_cast(ops, expected, a.span);
+                }
             }
             (Op::Call(id), f.result.clone())
         }

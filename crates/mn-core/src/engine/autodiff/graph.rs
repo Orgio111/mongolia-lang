@@ -305,15 +305,15 @@ mod tests {
     fn rejection_of_large_input_and_acyclic_expansion() {
         let src = "fn loss(x:Tensor<f64,[257,256]>)->Tensor<f64,[257,256]>{return x;} fn main(){}";
         assert_eq!(build(src, usize::MAX).unwrap_err().code, "E_LIMIT");
-        let mut src = String::from("fn f0(x:f64)->f64{return x;}");
+        let mut src = String::from("fn g0(x:f64)->f64{return x;}");
         for i in 1..20 {
             src.push_str(&format!(
-                "fn f{i}(x:f64)->f64{{return f{}(f{}(x));}}",
+                "fn g{i}(x:f64)->f64{{return g{}(g{}(x));}}",
                 i - 1,
                 i - 1
             ));
         }
-        src.push_str("fn loss(x:f64)->f64{return f19(x);} fn main(){}");
+        src.push_str("fn loss(x:f64)->f64{return g19(x);} fn main(){}");
         assert_eq!(build(&src, usize::MAX).unwrap_err().code, "E_LIMIT");
     }
 }

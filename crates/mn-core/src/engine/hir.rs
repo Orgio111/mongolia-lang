@@ -300,15 +300,24 @@ impl Node {
             }
             Op::Neg => {
                 let ty = stack.pop().ok_or_else(bad)?;
-                if !matches!(ty, Type::I64 | Type::F64) {
+                if !matches!(
+                    ty,
+                    Type::I8
+                        | Type::I16
+                        | Type::I32
+                        | Type::I64
+                        | Type::F16
+                        | Type::F32
+                        | Type::F64
+                        | Type::BF16
+                ) {
                     return Err(bad());
                 }
                 ty
             }
             Op::Cast(to) => {
-                if !matches!(stack.pop(), Some(Type::I64 | Type::F64))
-                    || !matches!(to, Type::I64 | Type::F64)
-                {
+                let from = stack.pop().ok_or_else(bad)?;
+                if !super::checker::is_numeric_type(&from) || !super::checker::is_numeric_type(to) {
                     return Err(bad());
                 }
                 to.clone()

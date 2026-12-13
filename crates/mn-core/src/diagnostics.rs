@@ -11,7 +11,7 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
     let detail = error.detail.as_str();
     if let Some(types) = detail
         .strip_prefix("cannot convert ")
-        .and_then(|s| s.strip_suffix("; use i64 or f64"))
+        .and_then(|s| s.strip_suffix("; numeric operands required"))
     {
         if let Some((from, to)) = types.split_once(" to ") {
             return format!("{from} төрлөөс {to} төрөлд хөрвүүлэх боломжгүй. бүхэл64 эсвэл бодит64 төрлийн утга хэрэглэнэ үү.");
