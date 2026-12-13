@@ -1,0 +1,254 @@
+module std::ai::router;
+import std::ai::global as g;
+import std::ai::patcher as pa;
+import std::collections as c;
+import std::error as e;
+import std::nn as nn;
+
+// NEXUS Counterfactual Compute Router reference (N17).
+//
+// At each candidate position the model may either reuse the previous
+// global state (cheap) or refresh it by encoding the accumulated patch
+// (expensive). The router predicts the expected quality gain of a
+// refresh from causal features only:
+//
+//   gain = Loss_reuse - Loss_refresh        (nats, per future byte)
+//
+// Both losses are evaluated against identical subsequent byte targets
+// during training (counterfactual sampling); at inference only the
+// predicted gain is used:
+//
+//   score = predicted_gain - lambda * compute_cost
+//   refresh iff score > 0 and the interval since the last refresh is
+//   within [min_interval, max_interval].
+//
+// Hard bounds (always enforced, learned score never overrides them):
+//   * a refresh is forced at every document boundary,
+//   * a refresh is forced once max_interval bytes pass without one,
+//   * a refresh is forbidden before min_interval bytes have passed,
+//   * the long-run refresh rate matches the budget: lambda is the
+//     dual variable, raised when the measured rate exceeds the budget
+//     and lowered otherwise (see budget_step).
+//
+// Causal contract: features at position t use bytes[0..=t] only.
+// Future bytes enter only the training-time gain label, never the
+// predictor. Deterministic mode (gain_predictor = identity on the
+// surprise feature) exists for scientific evaluation.
+//
+// This reference keeps the predictor scalar (a learned linear map on
+// causal statistics); the vector form awaits the tensor engine.
+
+pub fn min_interval() -> i64 {
+    return 1;
+}
+
+pub fn max_interval() -> i64 {
+    return 32;
+}
+
+pub fn default_lambda() -> f64 {
+    return 0.01;
+}
+
+pub fn default_budget() -> f64 {
+    return 0.125;
+}
+
+pub fn default_cost() -> f64 {
+    return 1.0;
+}
+
+// Document boundary ids that force a refresh (std::ai::byte).
+pub fn is_boundary(b: i64) -> bool {
+    if b == 256 {
+        return true;
+    }
+    if b == 262 {
+        return true;
+    }
+    return false;
+}
+
+fn len_of(bytes: Vec<i64>) -> i64 {
+    return c::len(bytes);
+}
+
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), 258); // PAD
+}
+
+// --- Counterfactual gain label (training time only) ---------------------
+//
+// Reuse branch: decoder scores use the stale context (previous patches
+// only). Refresh branch: scores use the context including the current
+// patch latent. Gain is the mean per-byte loss difference over the next
+// `horizon` bytes. Losses are the scalar reference cross-entropies
+// implied by g::next_score treated as logits over the byte alphabet
+// surrogate (see g::next_score): loss = -log sigmoid(score * cos) is
+// replaced by the plain squared surrogate below so the label is an
+// exact, reproducible function of the prefix and the target window.
+
+fn surrogate_loss(score: f64, target_emb: f64) -> f64 {
+    let d = score - target_emb;
+    return d * d;
+}
+
+fn embed_of(b: i64) -> f64 {
+    // Same deterministic pseudo-embedding as reflex/global (kept local
+    // so the router has no learned-parameter dependency).
+    let m = 2000003;
+    let h0 = b * 1103515245 + 12345;
+    let h = h0 - (h0 / m) * m;
+    return f64(h) / 1000001.0 - 1.0;
+}
+
+// Loss of the reuse branch over bytes (t+1 .. t+1+horizon), scored with
+// the stale context at patch index base-1 (empty context when base is 0).
+fn reuse_loss(bytes: Vec<i64>, t: i64, horizon: i64, patch: i64) -> f64 {
+    let base = g::patch_count(t + 1, patch);
+    if base < 2 {
+        return window_loss(bytes, t + 1, horizon, 0.0);
+    }
+    return window_loss(bytes, t + 1, horizon, causal_context(bytes, t, patch, base - 2));
+}
+
+// Loss of the refresh branch over the same window, scored with the
+// context that includes the current patch.
+fn refresh_loss(bytes: Vec<i64>, t: i64, horizon: i64, patch: i64) -> f64 {
+    let base = g::patch_count(t + 1, patch);
+    return window_loss(bytes, t + 1, horizon, causal_context(bytes, t, patch, base - 1));
+}
+
+// Context of completed patches 0..=up_to, truncated at byte t.
+// g::context_at reads whole patches [(s*patch), (s+1)*patch); the
+// patch containing t extends past t, which would leak future bytes
+// into the gain label. This variant stops every latent at t, so the
+// gain depends only on bytes[0..=t] and the target window.
+fn causal_context(bytes: Vec<i64>, t: i64, patch: i64, up_to: i64) -> f64 {
+    return causal_from(bytes, t, patch, 0, up_to, 1.0, 0.0);
+}
+
+fn causal_from(bytes: Vec<i64>, t: i64, patch: i64, s: i64, up_to: i64, w: f64, acc: f64) -> f64 {
+    if up_to < s {
+        return acc;
+    }
+    let lat = causal_latent(bytes, t, patch, s);
+    return causal_from(bytes, t, patch, s + 1, up_to, w * g::decay(), acc + w * lat);
+}
+
+fn causal_latent(bytes: Vec<i64>, t: i64, patch: i64, s: i64) -> f64 {
+    return latent_trunc(bytes, t, patch, s, s * patch, 0.0, 0);
+}
+
+fn latent_trunc(bytes: Vec<i64>, t: i64, patch: i64, s: i64, i: i64, acc: f64, cnt: i64) -> f64 {
+    let full_end = (s + 1) * patch;
+    if t + 1 < full_end {
+        return latent_to(bytes, t, patch, s, i, acc, cnt, t + 1);
+    }
+    return latent_to(bytes, t, patch, s, i, acc, cnt, full_end);
+}
+
+fn latent_to(bytes: Vec<i64>, t: i64, patch: i64, s: i64, i: i64, acc: f64, cnt: i64, end: i64) -> f64 {
+    if end < i + 1 {
+        if cnt == 0 {
+            return 0.0;
+        }
+        return acc / f64(cnt);
+    }
+    return latent_to(bytes, t, patch, s, i + 1, acc + embed_of(byte_at(bytes, i)), cnt + 1, end);
+}
+
+fn window_loss(bytes: Vec<i64>, start: i64, horizon: i64, ctx: f64) -> f64 {
+    return window_from(bytes, start, start + horizon, ctx, 0.0, 0);
+}
+
+fn window_from(bytes: Vec<i64>, i: i64, end: i64, ctx: f64, acc: f64, cnt: i64) -> f64 {
+    if end < i + 1 {
+        if cnt == 0 {
+            return 0.0;
+        }
+        return acc / f64(cnt);
+    }
+    let target = embed_of(byte_at(bytes, i));
+    let score = nn::silu(ctx);
+    return window_from(bytes, i + 1, end, ctx, acc + surrogate_loss(score, target), cnt + 1);
+}
+
+// Counterfactual gain at position t: positive means refreshing helps.
+pub fn gain(bytes: Vec<i64>, t: i64, horizon: i64, patch: i64) -> f64 {
+    return reuse_loss(bytes, t, horizon, patch) - refresh_loss(bytes, t, horizon, patch);
+}
+
+// --- Causal gain predictor ----------------------------------------------
+// Features (bytes[0..=t] only): surprise (patcher), local byte id,
+// interval since last refresh. The reference predictor is linear in the
+// surprise feature with a learned coefficient w and bias b:
+//
+//   predicted_gain = w * surprise(t) + b
+//
+// (w, b) are fitted by ordinary least squares on sampled counterfactual
+// gains during training; here they are explicit parameters.
+pub fn predict_gain(bytes: Vec<i64>, t: i64, w: f64, b: f64) -> f64 {
+    return w * pa::surprise(bytes, t) + b;
+}
+
+// Routing score: predicted gain minus compute penalty.
+pub fn score(predicted_gain: f64, lambda: f64, cost: f64) -> f64 {
+    return predicted_gain - lambda * cost;
+}
+
+// Decision at position t given the interval since the last refresh.
+// Boundary and interval bounds override the score (hard rules first).
+pub fn decide(bytes: Vec<i64>, t: i64, since: i64, w: f64, b: f64, lambda: f64, cost: f64) -> bool {
+    if is_boundary(byte_at(bytes, t)) {
+        return true;
+    }
+    if max_interval() < since + 1 {
+        return true;
+    }
+    if since + 1 < min_interval() {
+        return false;
+    }
+    return 0.0 < score(predict_gain(bytes, t, w, b), lambda, cost);
+}
+
+// Long-run refresh rate of the router over the prefix (diagnostic for
+// budget calibration and route-collapse detection).
+pub fn refresh_rate(bytes: Vec<i64>, w: f64, b: f64, lambda: f64, cost: f64, patch: i64) -> f64 {
+    let n = len_of(bytes);
+    if n < 1 {
+        return 0.0;
+    }
+    return f64(count_refreshes(bytes, 0, 0, w, b, lambda, cost, patch)) / f64(n);
+}
+
+fn count_refreshes(bytes: Vec<i64>, t: i64, since: i64, w: f64, b: f64, lambda: f64, cost: f64, patch: i64) -> i64 {
+    if len_of(bytes) < t + 1 {
+        return 0;
+    }
+    if decide(bytes, t, since, w, b, lambda, cost) {
+        return 1 + count_refreshes(bytes, t + 1, 0, w, b, lambda, cost, patch);
+    }
+    return count_refreshes(bytes, t + 1, since + 1, w, b, lambda, cost, patch);
+}
+
+// Dual update for lambda: raise when the measured rate exceeds the
+// budget, lower (never below 0) otherwise. Keeps the average compute
+// near the budget without collapsing to always/never refresh.
+pub fn budget_step(lambda: f64, measured_rate: f64, budget: f64, eta: f64) -> f64 {
+    let next = lambda + eta * (measured_rate - budget);
+    if next < 0.0 {
+        return 0.0;
+    }
+    return next;
+}
+
+// Route-collapse detector: true when the router has degenerated to a
+// single action over the whole prefix (rate 0 or 1).
+pub fn collapsed(bytes: Vec<i64>, w: f64, b: f64, lambda: f64, cost: f64, patch: i64) -> bool {
+    let rate = refresh_rate(bytes, w, b, lambda, cost, patch);
+    if rate == 0.0 {
+        return len_of(bytes) > 0;
+    }
+    return rate == 1.0;
+}

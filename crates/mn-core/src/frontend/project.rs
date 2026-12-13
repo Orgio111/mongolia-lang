@@ -132,6 +132,10 @@ impl Sources {
                     "std::ai::byte" => include_str!("../../../../std/ai/byte.mn").into(),
                     "std::ai::reflex" => include_str!("../../../../std/ai/reflex.mn").into(),
                     "std::ai::global" => include_str!("../../../../std/ai/global.mn").into(),
+                    "std::ai::patcher" => include_str!("../../../../std/ai/patcher.mn").into(),
+                    "std::ai::router" => include_str!("../../../../std/ai/router.mn").into(),
+                    "std::ai::memory" => include_str!("../../../../std/ai/memory.mn").into(),
+                    "std::ai::compiler" => include_str!("../../../../std/ai/compiler.mn").into(),
                     p if p == "std" || p.starts_with("std::") => {
                         return Err(error(i.span, "E_MODULE", "unknown standard module"))
                     }

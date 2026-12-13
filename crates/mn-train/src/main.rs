@@ -2,6 +2,7 @@
 mod dataset;
 mod io;
 mod model;
+mod nexus;
 mod optim;
 
 use io::Dataset;
@@ -15,7 +16,7 @@ pub(crate) enum Backend {
 }
 
 type Failure = (u8, String);
-const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL";
+const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]";
 
 fn usage(msg: impl Into<String>) -> Failure {
     (2, msg.into())
@@ -88,6 +89,9 @@ fn execute(args: &[String]) -> Result<String, Failure> {
             s.weights.map(|x| x.to_string()).join(",")
         ));
     }
+    if matches!(cmd.as_str(), "nexus-train" | "nexus-resume" | "nexus-eval") {
+        return nexus_execute(cmd, rest);
+    }
     let [input, output, flags @ ..] = rest else {
         return Err(usage(HELP));
     };
@@ -149,6 +153,81 @@ fn execute(args: &[String]) -> Result<String, Failure> {
     }
     let loss = evaluate(&state, &data, backend).map_err(failed)?;
     io::save(output, &state, &data, size).map_err(failed)?;
+    Ok(format!("step={} loss={loss}", state.step))
+}
+
+fn nexus_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
+    // nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]
+    // nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]
+    // nexus-eval MODEL DATA [--backend interpreter|vm]
+    let scratch = std::env::temp_dir().join("mn-nexus-scratch");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let result = nexus_execute_inner(cmd, rest, &scratch);
+    let _ = nexus::cleanup_scratch(&scratch);
+    result
+}
+
+fn nexus_execute_inner(cmd: &str, rest: &[String], scratch: &Path) -> Result<String, Failure> {
+    let (input, output, data_path, flags): (&Path, Option<&Path>, Option<&Path>, &[String]) =
+        match cmd {
+            "nexus-train" => {
+                let [i, o, f @ ..] = rest else {
+                    return Err(usage(HELP));
+                };
+                (Path::new(i), Some(Path::new(o)), Some(Path::new(i)), f)
+            }
+            "nexus-resume" => {
+                let [i, o, d, f @ ..] = rest else {
+                    return Err(usage(HELP));
+                };
+                (Path::new(i), Some(Path::new(o)), Some(Path::new(d)), f)
+            }
+            _ => {
+                let [i, d, f @ ..] = rest else {
+                    return Err(usage(HELP));
+                };
+                (Path::new(i), None, Some(Path::new(d)), f)
+            }
+        };
+    let allowed: &[&str] = match cmd {
+        "nexus-train" => &["--steps", "--seed", "--rate", "--patch", "--backend"],
+        "nexus-resume" => &["--steps", "--rate", "--backend"],
+        _ => &["--backend"],
+    };
+    let opts = Options::parse(flags, allowed)?;
+    let backend = opts.backend()?;
+    let data_path = data_path.expect("data path");
+    let dataset = dataset::ByteDataset::load(data_path, Some(b'\n')).map_err(failed)?;
+    if cmd == "nexus-eval" {
+        let bytes =
+            std::fs::read(input).map_err(|e| failed(format!("{}: {e}", input.display())))?;
+        let state = nexus::NexusState::from_mnmf(&bytes).map_err(failed)?;
+        let corpus: Vec<u8> = dataset.documents.concat();
+        let model = nexus::NexusModel::new(&corpus, 8, backend, false).map_err(failed)?;
+        let (loss, _) = model.evaluate(&state.weights, false).map_err(failed)?;
+        return Ok(format!("step={} loss={loss}", state.step));
+    }
+    let output = output.expect("output path");
+    let mut state = if cmd == "nexus-resume" {
+        let bytes =
+            std::fs::read(input).map_err(|e| failed(format!("{}: {e}", input.display())))?;
+        nexus::NexusState::from_mnmf(&bytes).map_err(failed)?
+    } else {
+        nexus::NexusState::new(opts.number::<u64>("--seed", 42)?)
+    };
+    let cfg = nexus::Config {
+        steps: opts.number::<usize>("--steps", 20)?,
+        rate: opts.number::<f64>("--rate", 0.01)?,
+        patch: opts.number::<i64>("--patch", 8)?,
+        horizon: 8,
+    };
+    if !(1..=32).contains(&cfg.patch) {
+        return Err(usage("patch must be in 1..32"));
+    }
+    let loss =
+        nexus::train(&mut state, &dataset.documents, &cfg, backend, scratch).map_err(failed)?;
+    let bytes = state.to_mnmf().map_err(failed)?;
+    std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
     Ok(format!("step={} loss={loss}", state.step))
 }
 

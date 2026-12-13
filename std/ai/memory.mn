@@ -1,0 +1,155 @@
+module std::ai::memory;
+import std::collections as c;
+import std::error as e;
+
+// NEXUS Exact Byte Memory reference (N18): causal pointer/copy head.
+//
+// The model keeps the last `window` bytes exactly. At each position it
+// scores every remembered byte position against the current causal
+// state (here: the previous byte and patch position) and mixes:
+//
+//   P(next) = (1 - gate) * P_neural(next) + gate * P_copy(next)
+//
+// P_copy is the copy distribution: attention weights over memory
+// positions scattered onto their byte values (scatter-add, so repeated
+// bytes accumulate mass). The gate is a learned scalar in [0, 1]
+// produced by a sigmoid; this reference takes it as a parameter.
+//
+// Causal contract: memory holds bytes[0..=t] only. Scoring position t
+// never reads bytes after t, and the window slides without ever
+// crossing a document boundary (callers reset with a fresh memory).
+
+pub fn default_window() -> i64 {
+    return 256;
+}
+
+pub fn min_window() -> i64 {
+    return 1;
+}
+
+pub fn max_window() -> i64 {
+    return 4096;
+}
+
+fn len_of(bytes: Vec<i64>) -> i64 {
+    return c::len(bytes);
+}
+
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), 258); // PAD
+}
+
+fn clamp_window(w: i64) -> i64 {
+    if w < min_window() {
+        return min_window();
+    }
+    if max_window() < w {
+        return max_window();
+    }
+    return w;
+}
+
+// First memory index retained at position t (inclusive lower bound).
+pub fn window_start(t: i64, window: i64) -> i64 {
+    let lo = t + 1 - clamp_window(window);
+    if lo < 0 {
+        return 0;
+    }
+    return lo;
+}
+
+// Key similarity between memory position i and the query at t:
+// exact match of the preceding byte scores 1, mismatch scores 0.
+// Deterministic and causal; the learned form replaces the indicator
+// with a dot product once vector state exists.
+// Bigram copy key: position i is a candidate copy source for the
+// *next* byte after t when the byte preceding i equals the byte at t
+// (the last consumed byte). I.e. we copy what followed this context
+// before. Match is exact byte equality, causal by construction.
+fn key_match(bytes: Vec<i64>, i: i64, t: i64) -> f64 {
+    if i < 1 {
+        return 0.0;
+    }
+    let before_mem = byte_at(bytes, i - 1);
+    let query = byte_at(bytes, t);
+    if before_mem == query {
+        return 1.0;
+    }
+    return 0.0;
+}
+
+// Unnormalized copy mass for byte value v at position t: sum of the
+// key scores of all in-window positions holding v (scatter-add).
+// The denominator (total mass) is computed by copy_total.
+pub fn copy_mass(bytes: Vec<i64>, t: i64, window: i64, v: i64) -> f64 {
+    return mass_from(bytes, t, window, v, window_start(t, window), 0.0);
+}
+
+fn mass_from(bytes: Vec<i64>, t: i64, window: i64, v: i64, i: i64, acc: f64) -> f64 {
+    if t < i {
+        return acc;
+    }
+    if byte_at(bytes, i) == v {
+        return mass_from(bytes, t, window, v, i + 1, acc + key_match(bytes, i, t));
+    }
+    return mass_from(bytes, t, window, v, i + 1, acc);
+}
+
+// Total copy mass (normalizer). Zero when no position matches the key.
+pub fn copy_total(bytes: Vec<i64>, t: i64, window: i64) -> f64 {
+    return total_from(bytes, t, window, window_start(t, window), 0.0);
+}
+
+fn total_from(bytes: Vec<i64>, t: i64, window: i64, i: i64, acc: f64) -> f64 {
+    if t < i {
+        return acc;
+    }
+    return total_from(bytes, t, window, i + 1, acc + key_match(bytes, i, t));
+}
+
+// Copy probability of byte v: mass/total, 0 when total is 0.
+pub fn copy_prob(bytes: Vec<i64>, t: i64, window: i64, v: i64) -> f64 {
+    let total = copy_total(bytes, t, window);
+    if total == 0.0 {
+        return 0.0;
+    }
+    return copy_mass(bytes, t, window, v) / total;
+}
+
+// Mixture gate in [0, 1]: explicit parameter clamped to the unit range.
+pub fn clamp_gate(g: f64) -> f64 {
+    if g < 0.0 {
+        return 0.0;
+    }
+    if 1.0 < g {
+        return 1.0;
+    }
+    return g;
+}
+
+// Mixed next-byte probability: gate * P_copy + (1 - gate) * P_neural.
+// Both inputs are probabilities over the same byte value.
+pub fn mixed_prob(p_neural: f64, p_copy: f64, gate: f64) -> f64 {
+    let g = clamp_gate(gate);
+    return g * p_copy + (1.0 - g) * p_neural;
+}
+
+// True when position t can copy byte v from memory (in-window hit).
+pub fn has_copy(bytes: Vec<i64>, t: i64, window: i64, v: i64) -> bool {
+    return 0.0 < copy_mass(bytes, t, window, v);
+}
+
+// Number of in-window occurrences of byte v up to position t (causal).
+pub fn count_in_window(bytes: Vec<i64>, t: i64, window: i64, v: i64) -> i64 {
+    return count_from(bytes, t, window, v, window_start(t, window), 0);
+}
+
+fn count_from(bytes: Vec<i64>, t: i64, window: i64, v: i64, i: i64, acc: i64) -> i64 {
+    if t < i {
+        return acc;
+    }
+    if byte_at(bytes, i) == v {
+        return count_from(bytes, t, window, v, i + 1, acc + 1);
+    }
+    return count_from(bytes, t, window, v, i + 1, acc);
+}

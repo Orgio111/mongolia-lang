@@ -103,19 +103,34 @@
       "evidence": "std/ai/byte.mn + reflex.mn (scalar GRU fold) + global.mn (fixed patch-8 decay context); crates/mn-core/tests/n13.rs 4 tests incl. causality + interpreter/VM parity. Scalar reference only: pseudo-embedding, no learned weights, no Transformer Nano, no training."
     },
     {
+      "id": "dynamic-patching",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N16",
+      "evidence": "std/ai/patcher.mn entropy-proxied causal patching (min 1 / max 16, default fixed 8 via global); crates/mn-core/tests/n16.rs causality/bounds/VM parity. First-order count proxy, not a learned boundary model."
+    },
+    {
       "id": "counterfactual-router",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N17"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N17",
+      "evidence": "std/ai/router.mn counterfactual gain label (truncated causal context both branches), linear surprise predictor, budget dual step, hard interval/boundary rules, collapse detector; n16.rs gain-causality + budget tests. Scalar reference; no learned (w,b) fitting loop yet."
     },
     {
       "id": "exact-byte-memory",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N18"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N18",
+      "evidence": "std/ai/memory.mn bigram pointer/copy head (window 1..4096, default 256), scatter-add copy mass, gated mixture, causal window expiry; n16.rs exact-copy + mixture bounds + VM parity. Indicator key, not learned attention."
     },
     {
       "id": "compiler-guided",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N19"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N19",
+      "evidence": "std/ai/compiler.mn prefix features (delimiter depth, in-string/escape state, ident hash, digit run, scope depth, plausibility) over raw bytes; n16.rs prefix-invariance + hand-computed + string tests and real-compiler verification of generated code. Reference over bytes, not live lexer state."
+    },
+    {
+      "id": "nexus-nano-training",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N20",
+      "evidence": "crates/mn-train/src/nexus.rs 11-param scalar reference trained from Mongolia-source forward (std::ai fold+context) with central finite-difference gradients (AD rejects recursion), AdamW, MNMF checkpoint/resume, scratch cleanup on all paths; 4 unit tests incl. loss decrease, INTERP/VM parity, corrupt-MNMF rejection. CLI: nexus-train/nexus-resume/nexus-eval. No Transformer Nano, no CUDA/BF16 training, corpus baked as literals (<=1 MiB)."
     },
     {
       "id": "quantization",

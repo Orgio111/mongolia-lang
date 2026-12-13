@@ -1,0 +1,193 @@
+module std::ai::patcher;
+import std::ai::global as g;
+import std::collections as c;
+import std::error as e;
+import std::math as math;
+
+// NEXUS dynamic patching reference (N16): entropy-proxy boundary rule.
+//
+// For each byte position the model must decide, causally, whether to close
+// the current patch. This reference uses a bounded entropy proxy: bytes
+// whose id is "surprising" under the running first-order statistic close
+// the patch early. The proxy is the additive-smoothed negative log
+// probability of the current byte given its causal predecessor:
+//
+//   surprise(x_t | x_{t-1}) = -log( (count(x_{t-1} -> x_t) + 1)
+//                                   / (count(x_{t-1}) + 256) )
+//
+// Counts are the exact causal counts over the prefix bytes[0..t] (no
+// look-ahead), so the boundary at t depends only on bytes through t.
+// Learned boundary prediction (N17 router) and fixed patching
+// (std::ai::global) remain separate modes; this module adds the third,
+// entropy-proxied mode with hard bounds:
+//
+//   min_patch <=len<= max_patch, always.
+//   A document boundary resets the running patch (see std::ai::byte).
+//
+// Only O(1) streaming state is threaded by recursion: previous byte,
+// patch length so far, and the boundary decisions emitted so far.
+
+pub fn min_patch() -> i64 {
+    return 1;
+}
+
+pub fn max_patch() -> i64 {
+    return 16;
+}
+
+pub fn default_patch() -> i64 {
+    return 8;
+}
+
+// Additive smoothing constant for the first-order count table.
+pub fn smoothing() -> f64 {
+    return 1.0;
+}
+
+// Alphabet size of the smoothed conditional (raw bytes only).
+pub fn alphabet() -> i64 {
+    return 256;
+}
+
+fn clamp_id(b: i64) -> i64 {
+    if b < 0 {
+        return 0;
+    }
+    if b < 256 {
+        return b;
+    }
+    return 255;
+}
+
+fn len_of(bytes: Vec<i64>) -> i64 {
+    return c::len(bytes);
+}
+
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), 258); // PAD
+}
+
+// Causal first-order counts over bytes[0..t]: (count(prev -> cur), count(prev)).
+// Single pass from 0 so the statistic at t is a pure function of the prefix.
+fn count_prev_to(bytes: Vec<i64>, prev: i64, cur: i64, t: i64) -> i64 {
+    return count_pt(bytes, prev, cur, t, 0, 0);
+}
+
+fn count_pt(bytes: Vec<i64>, prev: i64, cur: i64, t: i64, i: i64, hit: i64) -> i64 {
+    if t < i + 1 {
+        return hit;
+    }
+    let p = byte_at(bytes, i);
+    let q = byte_at(bytes, i + 1);
+    if p == prev {
+        if q == cur {
+            return count_pt(bytes, prev, cur, t, i + 1, hit + 1);
+        }
+    }
+    return count_pt(bytes, prev, cur, t, i + 1, hit);
+}
+
+fn count_prev(bytes: Vec<i64>, prev: i64, t: i64) -> i64 {
+    return count_pv(bytes, prev, t, 0, 0);
+}
+
+fn count_pv(bytes: Vec<i64>, prev: i64, t: i64, i: i64, hit: i64) -> i64 {
+    if t < i + 1 {
+        return hit;
+    }
+    let p = byte_at(bytes, i);
+    if p == prev {
+        return count_pv(bytes, prev, t, i + 1, hit + 1);
+    }
+    return count_pv(bytes, prev, t, i + 1, hit);
+}
+
+// -log( conditional probability ) via natural log of the smoothed ratio.
+// math::log is the language builtin (MNBC 8); ratio is in (0, 1].
+fn nat_log(x: f64) -> f64 {
+    return math::log(x);
+}
+
+// Surprise of byte x_t given x_{t-1} under causal counts over bytes[0..t].
+// At t == 0 there is no predecessor: use the uniform first-byte model.
+pub fn surprise(bytes: Vec<i64>, t: i64) -> f64 {
+    if t < 1 {
+        return uniform_surprise();
+    }
+    let prev = clamp_id(byte_at(bytes, t - 1));
+    let cur = clamp_id(byte_at(bytes, t));
+    let num = f64(count_prev_to(bytes, prev, cur, t)) + smoothing();
+    let den = f64(count_prev(bytes, prev, t)) + f64(alphabet()) * smoothing();
+    return -nat_log(num / den);
+}
+
+fn uniform_surprise() -> f64 {
+    return -nat_log(1.0 / 256.0);
+}
+
+// Entropy threshold: close the patch early when surprise exceeds it.
+// Default 4.0 nats (about 1.8 pct conditional probability).
+pub fn entropy_threshold() -> f64 {
+    return 4.0;
+}
+
+// Decide, at byte t, whether the patch containing t closes at t.
+// Rules (all causal, all bounded):
+//   len < min_patch            -> never close (unless max also reached)
+//   len at max_patch           -> always close
+//   surprise(t) > threshold    -> close (entropy rule)
+// `len` is the current patch length in bytes, ending at t inclusive.
+pub fn should_close(bytes: Vec<i64>, t: i64, len: i64, threshold: f64) -> bool {
+    if max_patch() < len + 1 {
+        return true;
+    }
+    if len + 1 < min_patch() {
+        return false;
+    }
+    return threshold < surprise(bytes, t);
+}
+
+pub fn should_close_default(bytes: Vec<i64>, t: i64, len: i64) -> bool {
+    return should_close(bytes, t, len, entropy_threshold());
+}
+
+// Number of patches produced by the entropy rule over the whole prefix.
+// Causal: boundaries(t) depends only on bytes[0..=t].
+pub fn patch_sequence_count(bytes: Vec<i64>, threshold: f64) -> i64 {
+    return count_from(bytes, 0, 0, 0, threshold);
+}
+
+fn count_from(bytes: Vec<i64>, t: i64, len: i64, patches: i64, threshold: f64) -> i64 {
+    if len_of(bytes) < t + 1 {
+        if len == 0 {
+            return patches;
+        }
+        return patches + 1;
+    }
+    let len2 = len + 1;
+    if should_close(bytes, t, len, threshold) {
+        return count_from(bytes, t + 1, 0, patches + 1, threshold);
+    }
+    return count_from(bytes, t + 1, len2, patches, threshold);
+}
+
+// Patch index of byte t under the entropy rule: 0-based count of closes
+// strictly before t. Equal for any two inputs sharing the prefix ..=t.
+pub fn patch_index_at(bytes: Vec<i64>, t: i64, threshold: f64) -> i64 {
+    return index_from(bytes, 0, 0, 0, t, threshold);
+}
+
+fn index_from(bytes: Vec<i64>, i: i64, len: i64, patches: i64, t: i64, threshold: f64) -> i64 {
+    if i == t {
+        return patches;
+    }
+    if should_close(bytes, i, len, threshold) {
+        return index_from(bytes, i + 1, 0, patches + 1, t, threshold);
+    }
+    return index_from(bytes, i + 1, len + 1, patches, t, threshold);
+}
+
+// Fixed-patch count for comparison (delegates to the verified N15 rule).
+pub fn fixed_patch_count(n: i64) -> i64 {
+    return g::patch_count(n, default_patch());
+}

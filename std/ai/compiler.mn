@@ -1,0 +1,227 @@
+module std::ai::compiler;
+import std::collections as c;
+import std::error as e;
+
+// NEXUS Compiler-Guided Intelligence reference (N19): prefix features.
+//
+// The Mongolia compiler itself supplies causal features derived from
+// the input prefix only: delimiter depth, last completed identifier
+// hash, digit-run state and whitespace state. These features are a
+// pure function of bytes[0..=t]; appending future bytes never changes
+// the feature vector at t (prefix invariance, tested). The neural
+// verifier heads consume the same features:
+//
+//   syntax_valid(prefix)  -> delimiter balance + string/char state
+//   identifier_repeat     -> current ident already seen in this scope
+//
+// The real compiler remains the authority: generated Mongolia code is
+// verified by actually compiling it (see the n19 test), never by the
+// neural confidence. Feature extraction here is the reference
+// implementation over raw bytes; the production path reads lexer state
+// from mn-core directly with identical semantics.
+
+pub fn feature_count() -> i64 {
+    return 6;
+}
+
+fn len_of(bytes: Vec<i64>) -> i64 {
+    return c::len(bytes);
+}
+
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), 258); // PAD
+}
+
+fn is_space(b: i64) -> bool {
+    if b == 32 {
+        return true;
+    }
+    if b == 9 {
+        return true;
+    }
+    if b == 10 {
+        return true;
+    }
+    return b == 13;
+}
+
+fn is_digit(b: i64) -> bool {
+    if b < 48 {
+        return false;
+    }
+    return b < 58;
+}
+
+fn is_ident_start(b: i64) -> bool {
+    if 65 < b {
+        if b < 91 {
+            return true;
+        }
+    }
+    if 97 < b + 1 {
+        if b < 123 {
+            return true;
+        }
+    }
+    if b == 95 {
+        return true;
+    }
+    return 127 < b;
+}
+
+fn is_ident(b: i64) -> bool {
+    if is_ident_start(b) {
+        return true;
+    }
+    return is_digit(b);
+}
+
+// Delimiter depth over bytes[0..=t]: '(' '[' '{' minus ')' ']' '}'.
+// Goes negative on unbalanced input (verifier-visible, not fatal).
+pub fn delimiter_depth(bytes: Vec<i64>, t: i64) -> i64 {
+    return depth_from(bytes, t, 0, 0);
+}
+
+fn depth_from(bytes: Vec<i64>, t: i64, i: i64, depth: i64) -> i64 {
+    if t < i {
+        return depth;
+    }
+    let b = byte_at(bytes, i);
+    let d = delta(b, depth);
+    return depth_from(bytes, t, i + 1, d);
+}
+
+fn delta(b: i64, depth: i64) -> i64 {
+    if b == 40 {
+        return depth + 1;
+    }
+    if b == 91 {
+        return depth + 1;
+    }
+    if b == 123 {
+        return depth + 1;
+    }
+    if b == 41 {
+        return depth - 1;
+    }
+    if b == 93 {
+        return depth - 1;
+    }
+    if b == 125 {
+        return depth - 1;
+    }
+    return depth;
+}
+
+// In-string state at t (double quote seen an odd number of times,
+// backslash escapes honored). Prefix-valid parser state.
+pub fn in_string(bytes: Vec<i64>, t: i64) -> bool {
+    return string_from(bytes, t, 0, false, false);
+}
+
+fn string_from(bytes: Vec<i64>, t: i64, i: i64, inside: bool, escaped: bool) -> bool {
+    if t < i {
+        return inside;
+    }
+    let b = byte_at(bytes, i);
+    if escaped {
+        return string_from(bytes, t, i + 1, inside, false);
+    }
+    if inside {
+        if b == 92 {
+            return string_from(bytes, t, i + 1, inside, true);
+        }
+        if b == 34 {
+            return string_from(bytes, t, i + 1, false, false);
+        }
+        return string_from(bytes, t, i + 1, inside, false);
+    }
+    if b == 34 {
+        return string_from(bytes, t, i + 1, true, false);
+    }
+    return string_from(bytes, t, i + 1, inside, false);
+}
+
+// Trailing identifier hash at t: polynomial rolling hash of the
+// identifier run ending at or before t (0 when not in an identifier).
+pub fn current_ident_hash(bytes: Vec<i64>, t: i64) -> i64 {
+    return ident_from(bytes, t, 0, 0);
+}
+
+fn ident_from(bytes: Vec<i64>, i: i64, acc: i64, run: i64) -> i64 {
+    if i < 0 {
+        return acc;
+    }
+    let b = byte_at(bytes, i);
+    if is_ident(b) {
+        if run == 0 {
+            return ident_from(bytes, i - 1, b + 1, 1);
+        }
+        return ident_from(bytes, i - 1, acc * 31 + b + 1, run + 1);
+    }
+    return acc;
+}
+
+// Digit-run length ending at t (0 when the last byte is not a digit).
+pub fn digit_run(bytes: Vec<i64>, t: i64) -> i64 {
+    return digit_from(bytes, t, 0);
+}
+
+fn digit_from(bytes: Vec<i64>, i: i64, run: i64) -> i64 {
+    if i < 0 {
+        return run;
+    }
+    if is_digit(byte_at(bytes, i)) {
+        if run == 0 {
+            return digit_from(bytes, i - 1, 1);
+        }
+        return digit_from(bytes, i - 1, run + 1);
+    }
+    return run;
+}
+
+// Whole-prefix syntax plausibility at t: balanced delimiters so far
+// and not inside a string literal. A verifier feature, never proof.
+pub fn syntax_plausible(bytes: Vec<i64>, t: i64) -> bool {
+    if in_string(bytes, t) {
+        return false;
+    }
+    return 0 < delimiter_depth(bytes, t) + 1;
+}
+
+// Feature vector packed into scalars for the verifier heads. Each
+// accessor is independently causal (prefix function).
+pub fn depth_feature(bytes: Vec<i64>, t: i64) -> f64 {
+    return f64(delimiter_depth(bytes, t));
+}
+
+pub fn ident_feature(bytes: Vec<i64>, t: i64) -> f64 {
+    return f64(current_ident_hash(bytes, t)) / 1000003.0;
+}
+
+pub fn digit_feature(bytes: Vec<i64>, t: i64) -> f64 {
+    return f64(digit_run(bytes, t));
+}
+
+pub fn space_feature(bytes: Vec<i64>, t: i64) -> f64 {
+    if is_space(byte_at(bytes, t)) {
+        return 1.0;
+    }
+    return 0.0;
+}
+
+pub fn plausible_feature(bytes: Vec<i64>, t: i64) -> f64 {
+    if syntax_plausible(bytes, t) {
+        return 1.0;
+    }
+    return 0.0;
+}
+
+// Scope-depth proxy: delimiter depth above zero opens a scope.
+pub fn scope_depth(bytes: Vec<i64>, t: i64) -> i64 {
+    let d = delimiter_depth(bytes, t);
+    if d < 0 {
+        return 0;
+    }
+    return d;
+}
