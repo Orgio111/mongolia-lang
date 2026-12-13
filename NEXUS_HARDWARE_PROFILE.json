@@ -1,0 +1,75 @@
+{
+  "profile_version": 1,
+  "captured_at": "2026-12-13",
+  "host": {
+    "os": "Linux x86-64",
+    "kernel": "7.3.8-1-cachyos",
+    "distro_family": "CachyOS (Arch-based)"
+  },
+  "cpu": {
+    "vendor": "GenuineIntel",
+    "model": "13th Gen Intel(R) Core(TM) i5-13420H",
+    "family_model_stepping": "6/186/2",
+    "physical_cores": 8,
+    "logical_threads": 12,
+    "topology_note": "Raptor Lake-H: 4P + 4E cores (per MTD topology, Intel Hybrid Technology); OS exposes 12 logical CPUs",
+    "max_freq_mhz": 4600,
+    "features_verified_via_proc_cpuinfo": [
+      "sse", "sse2", "ssse3", "sse4_1", "sse4_2",
+      "avx", "avx2", "fma", "avx_vnni",
+      "f16c", "bmi1", "bmi2", "xsave", "xsavec", "xgetbv1", "xsaves"
+    ],
+    "features_absent": ["avx512f", "amx_tile"],
+    "caches": { "l1d_kib": 320, "l1i_kib": 384, "l2_mib": 7, "l3_mib": 12 },
+    "microcode": "0x6136"
+  },
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "uuid": "GPU-43bbb208-7782-8fc6-5164-6bfd7f3c7467",
+    "compute_capability": "8.9",
+    "sm": 89,
+    "total_vram_mib": 6141,
+    "free_vram_mib_at_capture": 5785,
+    "driver_version": "620.85.02",
+    "cuda_toolkit": "13.5 (nvcc V13.5.79)",
+    "nvcc_sm89_compile_probe": "PASS (exit 0)",
+    "power_limit_w": null,
+    "temperature_c_at_capture": 45.56,
+    "tensor_core_precision_support": "PENDING_RUNTIME_DETECTION (BF16/FP16/TF32/INT8 via cuBLASLt probe at N09)"
+  },
+  "memory": {
+    "ram_total_mib": 15686,
+    "ram_available_mib_at_capture": 4525,
+    "swap_total_mib": 21930,
+    "swap_used_mib_at_capture": 14421,
+    "swap_note": "Emergency-only per §4.3; currently under pressure — training must stream, never swap-resident"
+  },
+  "storage": {
+    "home_filesystem": "/dev/nvme0n1p6",
+    "size_gib": 235,
+    "used_gib": 107,
+    "available_gib": 126,
+    "note": "Admission floor: keep >=20 GiB free (§9.3)"
+  },
+  "toolchains": {
+    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "1.100.0 (3acc79c0c 2026-11-05)",
+    "cargo_lockfile": "present, --locked builds verified",
+    "mlir_llvm": "19.1.7 external (per CURRENT_STATUS.md; not re-probed this audit)",
+    "openvino": "2025.4.0 external (per CURRENT_STATUS.md; not re-probed this audit)"
+  },
+  "environment_hazards": [
+    {
+      "id": "user-global-cargo-config",
+      "detail": "~/.cargo/config.toml injects sccache wrapper, clang+mold, -C target-cpu=native, -Zshare-generics=y (nightly). Reproducible builds MUST clear RUSTFLAGS/RUSTC_WRAPPER and use isolated CARGO_TARGET_DIR."
+    },
+    {
+      "id": "swap-pressure",
+      "detail": "14.4/21.9 GiB swap used at capture; dataset/checkpoint policy must bound cache and prefetch."
+    }
+  ],
+  "early_baseline": {
+    "cargo_test_workspace": "PASS (all suites; 3 ignored CUDA/OpenVINO = NOT_EXECUTED)",
+    "method": "RUSTFLAGS= RUSTC_WRAPPER= CARGO_TARGET_DIR=/tmp/mn-nexus-sandbox/target cargo test --workspace --locked"
+  }
+}

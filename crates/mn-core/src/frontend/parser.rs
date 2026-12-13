@@ -77,8 +77,18 @@ impl Parser {
         }
         match token.kind {
             TokenKind::Word(s) => match s.as_str() {
+                "i8" => Ok(Type::I8),
+                "i16" => Ok(Type::I16),
+                "i32" => Ok(Type::I32),
                 "i64" => Ok(Type::I64),
+                "u8" => Ok(Type::U8),
+                "u16" => Ok(Type::U16),
+                "u32" => Ok(Type::U32),
+                "u64" => Ok(Type::U64),
+                "f16" => Ok(Type::F16),
+                "f32" => Ok(Type::F32),
                 "f64" => Ok(Type::F64),
+                "bf16" => Ok(Type::BF16),
                 "bool" => Ok(Type::Bool),
                 "string" => Ok(Type::String),
                 "Array" | "Vec" | "Map" | "Set" | "Option" | "Result" => {
@@ -453,11 +463,40 @@ impl Parser {
             TokenKind::Str(s) => ExprKind::Str(s),
             TokenKind::Word(s) if s == "true" || s == "false" => ExprKind::Bool(s == "true"),
             TokenKind::Word(s) if s == "move" => ExprKind::Move(Box::new(self.expr(30)?)),
-            TokenKind::Word(s) if s == "i64" || s == "f64" => {
+            TokenKind::Word(s)
+                if matches!(
+                    s.as_str(),
+                    "i8" | "i16"
+                        | "i32"
+                        | "i64"
+                        | "u8"
+                        | "u16"
+                        | "u32"
+                        | "u64"
+                        | "f16"
+                        | "f32"
+                        | "f64"
+                        | "bf16"
+                ) =>
+            {
                 self.expect('(')?;
                 let x = self.expr(0)?;
                 self.expect(')')?;
-                ExprKind::Cast(if s == "i64" { Type::I64 } else { Type::F64 }, Box::new(x))
+                let ty = match s.as_str() {
+                    "i8" => Type::I8,
+                    "i16" => Type::I16,
+                    "i32" => Type::I32,
+                    "i64" => Type::I64,
+                    "u8" => Type::U8,
+                    "u16" => Type::U16,
+                    "u32" => Type::U32,
+                    "u64" => Type::U64,
+                    "f16" => Type::F16,
+                    "f32" => Type::F32,
+                    "bf16" => Type::BF16,
+                    _ => Type::F64,
+                };
+                ExprKind::Cast(ty, Box::new(x))
             }
             TokenKind::Word(s)
                 if matches!(s.as_str(), "match" | "тохируулах")

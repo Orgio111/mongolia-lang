@@ -94,15 +94,15 @@ fn unsupported_ad_targets_and_bad_seeds_fail_before_execution() {
 
 #[test]
 fn derivative_expansion_remains_bounded() {
-    let mut functions = vec!["fn f0(x:f64)->f64{return x*x; }".to_owned()];
+    let mut functions = vec!["fn g0(x:f64)->f64{return x*x; }".to_owned()];
     for i in 1..19 {
         functions.push(format!(
-            "fn f{i}(x:f64)->f64{{return f{i_minus}(x)+f{i_minus}(x);}}",
+            "fn g{i}(x:f64)->f64{{return g{i_minus}(x)+g{i_minus}(x);}}",
             i_minus = i - 1
         ));
     }
     let source = format!(
-        "{}fn loss(x:f64)->f64{{return f18(x);}}fn main(){{print(grad(loss)(1.0));}}",
+        "{}fn loss(x:f64)->f64{{return g18(x);}}fn main(){{print(grad(loss)(1.0));}}",
         functions.join("")
     );
     reject(&source, "E_LIMIT");

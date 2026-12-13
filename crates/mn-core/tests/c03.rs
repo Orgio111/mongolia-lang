@@ -86,7 +86,7 @@ fn multi_field_record_diagnostics_are_bounded() {
     );
 
     let fields = (0..17)
-        .map(|index| format!("f{index}:T"))
+        .map(|index| format!("fld{index}:T"))
         .collect::<Vec<_>>()
         .join(",");
     reject(

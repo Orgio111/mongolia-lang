@@ -294,11 +294,21 @@ impl Executable {
                         f.pop()?;
                     }
                     Print => f.pop()?.print_line(&mut output, span)?,
-                    Neg | I64 | F64 => {
+                    Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16 | I32 => {
                         let v = f.pop()?;
                         let x = match i.op {
                             I64 => values::cast(&Type::I64, v, span)?,
                             F64 => values::cast(&Type::F64, v, span)?,
+                            U8 => values::cast(&Type::U8, v, span)?,
+                            U16 => values::cast(&Type::U16, v, span)?,
+                            U32 => values::cast(&Type::U32, v, span)?,
+                            U64 => values::cast(&Type::U64, v, span)?,
+                            F16 => values::cast(&Type::F16, v, span)?,
+                            F32 => values::cast(&Type::F32, v, span)?,
+                            BF16 => values::cast(&Type::BF16, v, span)?,
+                            I8 => values::cast(&Type::I8, v, span)?,
+                            I16 => values::cast(&Type::I16, v, span)?,
+                            I32 => values::cast(&Type::I32, v, span)?,
                             _ => values::negate(v, span)?,
                         };
                         f.stack.push(x);

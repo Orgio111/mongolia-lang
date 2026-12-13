@@ -45,6 +45,16 @@ enum Op {
     Neg,
     I64,
     F64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F16,
+    F32,
+    BF16,
+    I8,
+    I16,
+    I32,
     Add,
     Sub,
     Mul,
@@ -271,7 +281,8 @@ fn verify<T: Instruction>(
                 use Op::*;
                 let count = match i.op {
                     Print | Drop | Bind | BindAt(_) | TryBind | TryBindAt(_) | Neg | I64 | F64
-                    | Return | Branch(..) | Not => 1,
+                    | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16 | I32 | Return
+                    | Branch(..) | Not => 1,
                     ClearIter | Unreachable => 0,
                     Eq | Lt | And | Add | Sub | Div | Mul | Matmul => 2,
                     Each(_) | Case(..) | ForEnter(..) => 1,
@@ -384,10 +395,22 @@ fn verify<T: Instruction>(
                         locals[index] = Some(args[0].clone());
                         None
                     }
-                    Neg | I64 | F64 if matches!(args[0], Type::I64 | Type::F64) => {
+                    Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16 | I32
+                        if checker::is_numeric_type(&args[0]) =>
+                    {
                         Some(match i.op {
                             I64 => Type::I64,
                             F64 => Type::F64,
+                            U8 => Type::U8,
+                            U16 => Type::U16,
+                            U32 => Type::U32,
+                            U64 => Type::U64,
+                            F16 => Type::F16,
+                            F32 => Type::F32,
+                            BF16 => Type::BF16,
+                            I8 => Type::I8,
+                            I16 => Type::I16,
+                            I32 => Type::I32,
                             _ => args[0].clone(),
                         })
                     }
@@ -399,10 +422,8 @@ fn verify<T: Instruction>(
                     }
                     Eq | Lt
                         if args[0] == args[1]
-                            && matches!(
-                                args[0],
-                                Type::I64 | Type::F64 | Type::Bool | Type::String
-                            ) =>
+                            && (checker::is_numeric_type(&args[0])
+                                || matches!(args[0], Type::Bool | Type::String)) =>
                     {
                         Some(Type::Bool)
                     }

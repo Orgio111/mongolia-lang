@@ -5,6 +5,13 @@ use std::borrow::Cow;
 pub(super) enum Value<'ast> {
     Int(i64),
     Float(f64),
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+    F16(u16),
+    F32(f32),
+    BF16(u16),
     Bool(bool),
     Str(Cow<'ast, str>),
     Seq(std::rc::Rc<Vec<i64>>),
@@ -42,6 +49,13 @@ impl Value<'_> {
         match self {
             Self::Int(v) => append(&v.to_string())?,
             Self::Float(v) => append(&format!("{v:?}"))?,
+            Self::U8(v) => append(&v.to_string())?,
+            Self::U16(v) => append(&v.to_string())?,
+            Self::U32(v) => append(&v.to_string())?,
+            Self::U64(v) => append(&v.to_string())?,
+            Self::F16(v) => append(&format!("{:?}", f32_from_f16(*v)))?,
+            Self::F32(v) => append(&format!("{v:?}"))?,
+            Self::BF16(v) => append(&format!("{:?}", f32_from_bf16(*v)))?,
             Self::Bool(v) => append(if *v { "true" } else { "false" })?,
             Self::Str(v) => append(v)?,
             Self::Maybe(x) => match x {
@@ -156,9 +170,32 @@ pub(super) fn read<'a>(
     }
 }
 pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value<'a>, Error> {
+    // Identity casts
+    match (to, &value) {
+        (Type::I64, Value::Int(_))
+        | (Type::F64, Value::Float(_))
+        | (Type::U8, Value::U8(_))
+        | (Type::U16, Value::U16(_))
+        | (Type::U32, Value::U32(_))
+        | (Type::U64, Value::U64(_))
+        | (Type::F16, Value::F16(_))
+        | (Type::F32, Value::F32(_))
+        | (Type::BF16, Value::BF16(_)) => return Ok(value),
+        _ => {}
+    }
     match (to, value) {
-        (Type::I64, v @ Value::Int(_)) | (Type::F64, v @ Value::Float(_)) => Ok(v),
         (Type::F64, Value::Int(v)) => Ok(Value::Float(v as f64)),
+        (Type::F32, Value::Int(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::Float(v)) => Ok(Value::F32(v as f32)),
+        (Type::F64, Value::F32(v)) => Ok(Value::Float(v as f64)),
+        (Type::BF16, Value::Float(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::F32(v)) => Ok(Value::BF16(bf16_from_f32(v))),
+        (Type::F32, Value::BF16(v)) => Ok(Value::F32(f32_from_bf16(v))),
+        (Type::F64, Value::BF16(v)) => Ok(Value::Float(f32_from_bf16(v) as f64)),
+        (Type::F16, Value::Float(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::F32(v)) => Ok(Value::F16(f16_from_f32(v))),
+        (Type::F32, Value::F16(v)) => Ok(Value::F32(f32_from_f16(v))),
+        (Type::F64, Value::F16(v)) => Ok(Value::Float(f32_from_f16(v) as f64)),
         (Type::I64, Value::Float(v))
             if (-9223372036854775808.0..9223372036854775808.0).contains(&v) =>
         {
@@ -169,12 +206,113 @@ pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value
             "E_CAST_RANGE",
             "value outside i64 conversion range",
         )),
+        (Type::I8, Value::Int(v)) if (-128..=127).contains(&v) => Ok(Value::Int(v)),
+        (Type::I16, Value::Int(v)) if (-32768..=32767).contains(&v) => Ok(Value::Int(v)),
+        (Type::I32, Value::Int(v)) if (i32::MIN as i64..=i32::MAX as i64).contains(&v) => {
+            Ok(Value::Int(v))
+        }
+        (Type::U8, Value::Int(v)) if (0..=255).contains(&v) => Ok(Value::U8(v as u8)),
+        (Type::U16, Value::Int(v)) if (0..=65535).contains(&v) => Ok(Value::U16(v as u16)),
+        (Type::U32, Value::Int(v)) if v >= 0 && v <= u32::MAX as i64 => Ok(Value::U32(v as u32)),
+        (Type::U64, Value::Int(v)) if v >= 0 => Ok(Value::U64(v as u64)),
+        (Type::I64, Value::U64(v)) if v <= i64::MAX as u64 => Ok(Value::Int(v as i64)),
+        (Type::I64, Value::U32(v)) => Ok(Value::Int(v as i64)),
+        (Type::I64, Value::U16(v)) => Ok(Value::Int(v as i64)),
+        (Type::I64, Value::U8(v)) => Ok(Value::Int(v as i64)),
+        (Type::U8, Value::U16(v)) if v <= u8::MAX as u16 => Ok(Value::U8(v as u8)),
+        (Type::U16, Value::U32(v)) if v <= u16::MAX as u32 => Ok(Value::U16(v as u16)),
+        (Type::U32, Value::U64(v)) if v <= u32::MAX as u64 => Ok(Value::U32(v as u32)),
+        (Type::U64, Value::U32(v)) => Ok(Value::U64(v as u64)),
+        (Type::U64, Value::U16(v)) => Ok(Value::U64(v as u64)),
+        (Type::U64, Value::U8(v)) => Ok(Value::U64(v as u64)),
         _ => Err(error(
             span,
             "E_CAST",
-            "numeric operand required for conversion",
+            "numeric operand required for conversion or value out of range",
         )),
     }
+}
+pub(super) fn bf16_from_f32(v: f32) -> u16 {
+    // Round-to-nearest-even: add 0x7FFF + lsb before truncating to top 16 bits
+    let bits = v.to_bits().wrapping_add(0x7FFF + ((v.to_bits() >> 16) & 1));
+    (bits >> 16) as u16
+}
+pub(super) fn f32_from_bf16(v: u16) -> f32 {
+    f32::from_bits((v as u32) << 16)
+}
+pub(super) fn f16_from_f32(v: f32) -> u16 {
+    // IEEE 754 half conversion with round-to-nearest-even
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let mut exp = ((bits >> 23) & 0xff) as i32;
+    let mut frac = bits & 0x7fffff;
+    if exp == 0xff {
+        // Inf or NaN
+        return sign | 0x7c00 | if frac != 0 { 0x200 } else { 0 };
+    }
+    exp -= 112; // 127 - 15
+    if exp >= 31 {
+        return sign | 0x7c00; // Inf
+    }
+    if exp <= 0 {
+        if exp < -10 {
+            return sign; // Underflow to zero
+        }
+        frac |= 0x800000;
+        let shift = (14 - exp) as u32;
+        let half_frac = frac >> shift;
+        let rem = frac & ((1u32 << shift) - 1);
+        let halfway = 1u32 << (shift - 1);
+        let rounded = half_frac
+            + if rem > halfway || (rem == halfway && (half_frac & 1) == 1) {
+                1
+            } else {
+                0
+            };
+        return sign | (rounded as u16);
+    }
+    // Normal: round fraction from 23 to 10 bits
+    let half_frac = frac >> 13;
+    let rem = frac & 0x1fff;
+    let rounded = half_frac
+        + if rem > 0x1000 || (rem == 0x1000 && (half_frac & 1) == 1) {
+            1
+        } else {
+            0
+        };
+    if rounded == 0x400 {
+        // Overflowed mantissa
+        if exp == 30 {
+            return sign | 0x7c00;
+        }
+        return sign | (((exp + 1) as u16) << 10);
+    }
+    sign | (((exp as u16) << 10) | (rounded as u16))
+}
+pub(super) fn f32_from_f16(v: u16) -> f32 {
+    let sign = ((v >> 15) & 1) as u32;
+    let exp = ((v >> 10) & 0x1f) as i32;
+    let frac = (v & 0x3ff) as u32;
+    let bits = if exp == 0 {
+        if frac == 0 {
+            sign << 31
+        } else {
+            // Subnormal half -> normalize
+            let mut e = -14i32;
+            let mut f = frac;
+            while f & 0x400 == 0 {
+                f <<= 1;
+                e -= 1;
+            }
+            f &= 0x3ff;
+            (sign << 31) | (((e + 127) as u32) << 23) | (f << 13)
+        }
+    } else if exp == 31 {
+        (sign << 31) | (0xff << 23) | (frac << 13)
+    } else {
+        (sign << 31) | (((exp - 15 + 127) as u32) << 23) | (frac << 13)
+    };
+    f32::from_bits(bits)
 }
 pub(super) fn negate<'a>(value: Value<'a>, span: &Span) -> Result<Value<'a>, Error> {
     match value {
@@ -183,6 +321,12 @@ pub(super) fn negate<'a>(value: Value<'a>, span: &Span) -> Result<Value<'a>, Err
             .map(Value::Int)
             .ok_or_else(|| error(span, "E_OVERFLOW", "integer negation overflow")),
         Value::Float(v) => Ok(Value::Float(-v)),
+        Value::F32(v) => Ok(Value::F32(-v)),
+        Value::F16(v) => Ok(Value::F16(v ^ 0x8000)),
+        Value::BF16(v) => Ok(Value::BF16(v ^ 0x8000)),
+        Value::U8(_) | Value::U16(_) | Value::U32(_) | Value::U64(_) => {
+            Err(error(span, "E_TYPE", "unsigned negation not allowed"))
+        }
         _ => Err(error(span, "E_TYPE", "invalid negation")),
     }
 }
@@ -207,6 +351,13 @@ pub(super) fn binary_on<'a>(
         return match (a, b) {
             (Value::Int(x), Value::Int(y)) => Ok(Value::Bool(x == y)),
             (Value::Float(x), Value::Float(y)) => Ok(Value::Bool(x == y)),
+            (Value::U8(x), Value::U8(y)) => Ok(Value::Bool(x == y)),
+            (Value::U16(x), Value::U16(y)) => Ok(Value::Bool(x == y)),
+            (Value::U32(x), Value::U32(y)) => Ok(Value::Bool(x == y)),
+            (Value::U64(x), Value::U64(y)) => Ok(Value::Bool(x == y)),
+            (Value::F16(x), Value::F16(y)) => Ok(Value::Bool(x == y)),
+            (Value::F32(x), Value::F32(y)) => Ok(Value::Bool(x == y)),
+            (Value::BF16(x), Value::BF16(y)) => Ok(Value::Bool(x == y)),
             (Value::Bool(x), Value::Bool(y)) => Ok(Value::Bool(x == y)),
             (Value::Str(x), Value::Str(y)) => Ok(Value::Bool(x == y)),
             _ => Err(error(span, "E_TYPE", "invalid equality operands")),
@@ -229,6 +380,95 @@ pub(super) fn binary_on<'a>(
                 .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))
         }
         (Value::Float(x), Value::Float(y)) => Ok(Value::Float(float_op(op, x, y))),
+        (Value::U8(x), Value::U8(y)) => {
+            let v = match op {
+                '+' => x.checked_add(y),
+                '-' => x.checked_sub(y),
+                '*' => x.checked_mul(y),
+                '/' => {
+                    if y == 0 {
+                        return Err(error(span, "E_DIV_ZERO", "division by zero"));
+                    } else {
+                        x.checked_div(y)
+                    }
+                }
+                _ => None,
+            };
+            v.map(Value::U8)
+                .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))
+        }
+        (Value::U16(x), Value::U16(y)) => {
+            let v = match op {
+                '+' => x.checked_add(y),
+                '-' => x.checked_sub(y),
+                '*' => x.checked_mul(y),
+                '/' => {
+                    if y == 0 {
+                        return Err(error(span, "E_DIV_ZERO", "division by zero"));
+                    } else {
+                        x.checked_div(y)
+                    }
+                }
+                _ => None,
+            };
+            v.map(Value::U16)
+                .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))
+        }
+        (Value::U32(x), Value::U32(y)) => {
+            let v = match op {
+                '+' => x.checked_add(y),
+                '-' => x.checked_sub(y),
+                '*' => x.checked_mul(y),
+                '/' => {
+                    if y == 0 {
+                        return Err(error(span, "E_DIV_ZERO", "division by zero"));
+                    } else {
+                        x.checked_div(y)
+                    }
+                }
+                _ => None,
+            };
+            v.map(Value::U32)
+                .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))
+        }
+        (Value::U64(x), Value::U64(y)) => {
+            let v = match op {
+                '+' => x.checked_add(y),
+                '-' => x.checked_sub(y),
+                '*' => x.checked_mul(y),
+                '/' => {
+                    if y == 0 {
+                        return Err(error(span, "E_DIV_ZERO", "division by zero"));
+                    } else {
+                        x.checked_div(y)
+                    }
+                }
+                _ => None,
+            };
+            v.map(Value::U64)
+                .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))
+        }
+        (Value::F32(x), Value::F32(y)) => Ok(Value::F32(match op {
+            '+' => x + y,
+            '-' => x - y,
+            '*' => x * y,
+            '/' => x / y,
+            _ => f32::NAN,
+        })),
+        (Value::F16(x), Value::F16(y)) => Ok(Value::F16(f16_from_f32(match op {
+            '+' => f32_from_f16(x) + f32_from_f16(y),
+            '-' => f32_from_f16(x) - f32_from_f16(y),
+            '*' => f32_from_f16(x) * f32_from_f16(y),
+            '/' => f32_from_f16(x) / f32_from_f16(y),
+            _ => f32::NAN,
+        }))),
+        (Value::BF16(x), Value::BF16(y)) => Ok(Value::BF16(bf16_from_f32(match op {
+            '+' => f32_from_bf16(x) + f32_from_bf16(y),
+            '-' => f32_from_bf16(x) - f32_from_bf16(y),
+            '*' => f32_from_bf16(x) * f32_from_bf16(y),
+            '/' => f32_from_bf16(x) / f32_from_bf16(y),
+            _ => f32::NAN,
+        }))),
         (
             Value::Tensor {
                 rows: m,

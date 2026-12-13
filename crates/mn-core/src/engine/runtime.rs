@@ -118,12 +118,23 @@ impl<'ast> Machine<'_, 'ast> {
             .or_else(|| self.derivatives.get(name))
             .ok_or_else(|| error(span, "E_NAME", "function unavailable"))?;
         let mut env = Scope::new();
-        for ((name, _), value) in function.params.iter().zip(args) {
+        for ((name, ty), value) in function.params.iter().zip(args) {
+            let value = if super::checker::is_numeric_type(ty) {
+                values::cast(ty, value, span)?
+            } else {
+                value
+            };
             env.bind(name.as_str(), value, span)?;
         }
         match self.exec_block(&function.body, &mut env, depth)? {
             Flow::Normal => Ok(Value::Unit),
-            Flow::Return(value) => Ok(value),
+            Flow::Return(value) => {
+                if super::checker::is_numeric_type(&function.result) {
+                    values::cast(&function.result, value, &function.span)
+                } else {
+                    Ok(value)
+                }
+            }
             Flow::Break | Flow::Continue => Err(error(
                 &function.span,
                 "E_CONTROL",
@@ -143,17 +154,29 @@ impl<'ast> Machine<'_, 'ast> {
             for statement in statements {
                 self.fuel.tick(1, &Span::default())?;
                 let flow = match statement {
-                    Stmt::TryLet(name, _, expr) => {
+                    Stmt::TryLet(name, annotation, expr) => {
                         match values::propagate(self.eval(expr, env, depth + 1)?)? {
                             std::ops::ControlFlow::Continue(value) => {
+                                let value = match annotation {
+                                    Some(ty) if super::checker::is_numeric_type(ty) => {
+                                        values::cast(ty, value, &expr.span)?
+                                    }
+                                    _ => value,
+                                };
                                 env.bind(name.as_str(), value, &expr.span)?;
                                 Flow::Normal
                             }
                             std::ops::ControlFlow::Break(value) => Flow::Return(value),
                         }
                     }
-                    Stmt::Let(name, _, expr) => {
+                    Stmt::Let(name, annotation, expr) => {
                         let value = self.eval(expr, env, depth + 1)?;
+                        let value = match annotation {
+                            Some(ty) if super::checker::is_numeric_type(ty) => {
+                                values::cast(ty, value, &expr.span)?
+                            }
+                            _ => value,
+                        };
                         env.bind(name.as_str(), value, &expr.span)?;
                         Flow::Normal
                     }
