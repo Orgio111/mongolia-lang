@@ -1,0 +1,50 @@
+name: Attest Linux development candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: cargo fetch --locked
+      - run: python3 scripts/release/build_binary.py x86_64-unknown-linux-gnu dist
+      - run: python3 scripts/release/verify_binary.py dist/mn-*-x86_64-unknown-linux-gnu.zip
+      - name: Check source identity and prepare subjects
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          python3 -c 'import glob, os; from pathlib import Path; from scripts.release.verify_provenance import verify_archive; paths = glob.glob("dist/mn-*-x86_64-unknown-linux-gnu.zip"); assert len(paths) == 1; result = verify_archive(Path(paths[0]), Path(".")); assert result["source_commit"] == os.environ["EXPECTED_SHA"]'
+          unzip -p dist/mn-*-x86_64-unknown-linux-gnu.zip BUILD.json > dist/BUILD.json
+          (cd dist && sha256sum mn-*-x86_64-unknown-linux-gnu.zip BUILD.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Attest candidate, checksums and build record
+        id: attest
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-path: |
+            dist/mn-*-x86_64-unknown-linux-gnu.zip
+            dist/BUILD.json
+            dist/SHA256SUMS
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v4
+        with:
+          name: linux-development-candidate-${{ github.sha }}
+          path: |
+            dist/mn-*-x86_64-unknown-linux-gnu.zip
+            dist/BUILD.json
+            dist/SHA256SUMS
+            ${{ steps.attest.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 14
