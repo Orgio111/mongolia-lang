@@ -671,6 +671,31 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
             "equality requires matching scalar operands",
         ));
     }
+    if op == '<' {
+        require_type(b, a, span)?;
+        if matches!(
+            a,
+            Type::I8
+                | Type::I16
+                | Type::I32
+                | Type::I64
+                | Type::U8
+                | Type::U16
+                | Type::U32
+                | Type::U64
+                | Type::F16
+                | Type::F32
+                | Type::F64
+                | Type::BF16
+        ) {
+            return Ok(Type::Bool);
+        }
+        return Err(error(
+            span,
+            "E_TYPE",
+            "ordering requires matching numeric operands",
+        ));
+    }
     if !matches!(op, '+' | '-' | '*' | '/') {
         return Err(error(span, "E_OPERATOR", "unsupported binary operator"));
     }

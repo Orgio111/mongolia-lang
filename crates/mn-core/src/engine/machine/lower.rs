@@ -177,6 +177,7 @@ impl CfgBuilder {
                 H::Binary('/') => Op::Div,
                 H::Binary('@') => Op::Matmul,
                 H::Binary('=') => Op::Eq,
+                H::Binary('<') => Op::Lt,
                 _ => return Err(invalid("unsupported HIR operation")),
             };
             self.emit(op, node.span);

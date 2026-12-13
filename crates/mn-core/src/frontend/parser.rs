@@ -402,6 +402,46 @@ impl Parser {
                 })
             )
     }
+    // True when tokens after '<' look like a type-argument list closed by '>'.
+    // Distinguishes generic `f<i64>(x)` from ordering `x < 0.0`.
+    fn generic_args_ahead(&self) -> bool {
+        fn type_token(t: Option<&Token>) -> bool {
+            matches!(
+                t.map(|t| &t.kind),
+                Some(TokenKind::Word(s)) if matches!(s.as_str(), "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f16" | "f32" | "f64" | "bf16" | "bool" | "string" | "Tensor" | "Vec" | "Array" | "Map" | "Set" | "Option" | "Result")
+            ) || matches!(t.map(|t| &t.kind), Some(TokenKind::Symbol('(')))
+        }
+        let mut i = self.pos + 1; // skip '<'
+                                  // `f<,>` is a malformed generic call, not an ordering comparison.
+        if matches!(
+            self.tokens.get(i).map(|t| &t.kind),
+            Some(TokenKind::Symbol(','))
+        ) {
+            return true;
+        }
+        if !type_token(self.tokens.get(i)) {
+            return false;
+        }
+        while let Some(t) = self.tokens.get(i) {
+            match &t.kind {
+                TokenKind::Symbol('>') => return true,
+                TokenKind::Symbol(',')
+                | TokenKind::Symbol('<')
+                | TokenKind::Symbol('[')
+                | TokenKind::Symbol(']')
+                | TokenKind::Symbol('(')
+                | TokenKind::Symbol(')')
+                | TokenKind::Symbol(':') => i += 1,
+                TokenKind::Word(_) => i += 1,
+                TokenKind::Number(_) => i += 1,
+                _ => return false,
+            }
+            if i - self.pos > 64 {
+                return false;
+            }
+        }
+        false
+    }
     fn block_after_open_brace(&mut self) -> Result<Vec<Stmt>, Error> {
         let mut body = Vec::new();
         while !self.symbol('}') {
@@ -551,7 +591,8 @@ impl Parser {
                     s.push_str("::");
                     s.push_str(&self.ident()?);
                 }
-                if self.symbol('<') {
+                if self.current().kind == TokenKind::Symbol('<') && self.generic_args_ahead() {
+                    self.bump();
                     let mut arguments = Vec::new();
                     loop {
                         let ty = self.ty()?;
@@ -669,8 +710,14 @@ impl Parser {
             };
         }
         loop {
+            let mut swapped = false;
             let (op, prec) = match self.current().kind {
                 TokenKind::Symbol(c @ ('+' | '-')) => (c, 10),
+                TokenKind::Symbol('<') => ('<', 5),
+                TokenKind::Symbol('>') => {
+                    swapped = true;
+                    ('<', 5)
+                }
                 TokenKind::Symbol('=')
                     if self
                         .tokens
@@ -689,11 +736,14 @@ impl Parser {
             if op == '=' {
                 self.expect('=')?;
             }
-            let right = self.expr(prec + 1)?;
+            let mut right = self.expr(prec + 1)?;
             let span = Span {
                 start: left.span.start,
                 end: right.span.end,
             };
+            if swapped {
+                std::mem::swap(&mut left, &mut right);
+            }
             left = Expr {
                 kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
                 span,

@@ -595,6 +595,25 @@ pub(super) fn binary_on<'a>(
             _ => Err(error(span, "E_TYPE", "invalid equality operands")),
         };
     }
+    if op == '<' {
+        return match (a, b) {
+            (Value::Int(x), Value::Int(y)) => Ok(Value::Bool(x < y)),
+            (Value::Float(x), Value::Float(y)) => Ok(Value::Bool(x < y)),
+            (Value::U8(x), Value::U8(y)) => Ok(Value::Bool(x < y)),
+            (Value::U16(x), Value::U16(y)) => Ok(Value::Bool(x < y)),
+            (Value::U32(x), Value::U32(y)) => Ok(Value::Bool(x < y)),
+            (Value::U64(x), Value::U64(y)) => Ok(Value::Bool(x < y)),
+            (Value::I8(x), Value::I8(y)) => Ok(Value::Bool(x < y)),
+            (Value::I16(x), Value::I16(y)) => Ok(Value::Bool(x < y)),
+            (Value::I32(x), Value::I32(y)) => Ok(Value::Bool(x < y)),
+            (Value::F16(x), Value::F16(y)) => Ok(Value::Bool(f32_from_f16(x) < f32_from_f16(y))),
+            (Value::F32(x), Value::F32(y)) => Ok(Value::Bool(x < y)),
+            (Value::BF16(x), Value::BF16(y)) => {
+                Ok(Value::Bool(f32_from_bf16(x) < f32_from_bf16(y)))
+            }
+            _ => Err(error(span, "E_TYPE", "invalid ordering operands")),
+        };
+    }
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => {
             if op == '/' && y == 0 {

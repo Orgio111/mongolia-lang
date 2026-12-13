@@ -50,7 +50,10 @@ jobs:
       - run: python -X utf8 scripts/verify.py
       - run: cargo test --release --workspace --locked
       - run: python -X utf8 scripts/release/build_binary.py ${{ matrix.target }} dist
-      - run: python -X utf8 scripts/release/verify_binary.py dist/mn-${{ steps.release.outputs.version }}-${{ matrix.target }}.zip
+      - env:
+          MN_VERSION: ${{ steps.release.outputs.version }}
+          MN_TARGET: ${{ matrix.target }}
+        run: python -X utf8 scripts/release/verify_binary.py "dist/mn-$MN_VERSION-$MN_TARGET.zip"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: mn-${{ matrix.target }}
@@ -65,7 +68,9 @@ jobs:
           persist-credentials: false
       - id: release
         run: python3 scripts/release/version.py
-      - run: python3 scripts/release/source.py dist/mongolia-lang-${{ steps.release.outputs.version }}-source.zip
+      - env:
+          MN_VERSION: ${{ steps.release.outputs.version }}
+        run: python3 scripts/release/source.py "dist/mongolia-lang-$MN_VERSION-source.zip"
       - run: unzip -q dist/*.zip -d "$RUNNER_TEMP/source"
       - run: cd "$RUNNER_TEMP/source/mongolia-lang" && sha256sum -c SHA256SUMS && python3 scripts/verify_install.py
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f

@@ -4,26 +4,55 @@ use std::{
     process::Command,
 };
 
-fn resolve_sdk_layout(sdk: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn find_library(lib_dir: &Path, soname_stem: &str) -> Option<PathBuf> {
+    // Accept unversioned link names (libopenvino_c.so) and versioned sonames
+    // (libopenvino_c.so.2540, .so.2650, ...). Prefer the newest versioned file
+    // so a host with several SDKs resolves deterministically.
+    let mut versioned: Vec<(u64, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(lib_dir).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == soname_stem {
+            return Some(entry.path());
+        }
+        if let Some(rest) = name.strip_prefix(&format!("{soname_stem}.")) {
+            if let Ok(version) = rest.parse::<u64>() {
+                versioned.push((version, entry.path()));
+            }
+        }
+    }
+    versioned.sort_by_key(|(v, _)| *v);
+    versioned.pop().map(|(_, p)| p)
+}
+
+fn resolve_sdk_layout(sdk: &Path) -> Result<(PathBuf, PathBuf, PathBuf, PathBuf), String> {
     // Support both the historical extracted SDK layout and the official
-    // OpenVINO archive layout (`runtime/include`, `runtime/lib/intel64`).
+    // OpenVINO archive layout (`runtime/include`, `runtime/lib/intel64`), plus
+    // a system install (/usr: include/ + lib/). Library versions are detected
+    // from the directory, not hardcoded, so 2025.4 (2540) and 2026.5 (2650) SDKs
+    // both resolve.
     let candidates = [
         (sdk.join("include"), sdk.join("libs")),
         (sdk.join("include"), sdk.join("lib/intel64")),
         (sdk.join("runtime/include"), sdk.join("runtime/lib/intel64")),
+        (sdk.join("include"), sdk.join("lib")),
     ];
 
     for (include, lib) in candidates {
         let header = include.join("openvino/c/openvino.h");
-        let c_library = lib.join("libopenvino_c.so.2540");
-        let core_library = lib.join("libopenvino.so.2540");
-        if header.is_file() && c_library.is_file() && core_library.is_file() {
-            return Ok((include, lib));
+        if !header.is_file() || !lib.is_dir() {
+            continue;
+        }
+        if let (Some(c_library), Some(core_library)) = (
+            find_library(&lib, "libopenvino_c.so"),
+            find_library(&lib, "libopenvino.so"),
+        ) {
+            return Ok((include, lib, c_library, core_library));
         }
     }
 
     Err(format!(
-        "OpenVINO 2025.4.0 SDK layout not found under {}; expected include/openvino/c/openvino.h plus matching libopenvino_c.so.2540 and libopenvino.so.2540 in libs, lib/intel64, or runtime/include and runtime/lib/intel64",
+        "OpenVINO SDK layout not found under {}; expected include/openvino/c/openvino.h plus libopenvino_c.so and libopenvino.so in libs, lib/intel64, runtime/lib/intel64, or lib",
         sdk.display()
     ))
 }
@@ -37,10 +66,9 @@ fn run() -> Result<(), String> {
 
     let sdk = env::var_os("OPENVINO_ROOT")
         .map(PathBuf::from)
-        .ok_or_else(|| "set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory".to_string())?;
-    let (include, lib) = resolve_sdk_layout(&sdk)?;
+        .ok_or_else(|| "set OPENVINO_ROOT to the OpenVINO SDK directory".to_string())?;
+    let (include, lib, c_library, core_library) = resolve_sdk_layout(&sdk)?;
     let header = include.join("openvino/c/openvino.h");
-    let library = lib.join("libopenvino_c.so.2540");
     let out = env::var_os("OUT_DIR")
         .map(PathBuf::from)
         .ok_or_else(|| "Cargo did not provide OUT_DIR".to_string())?;
@@ -53,7 +81,8 @@ fn run() -> Result<(), String> {
 
     for (label, path) in [
         ("OpenVINO header", &header),
-        ("OpenVINO C library", &library),
+        ("OpenVINO C library", &c_library),
+        ("OpenVINO core library", &core_library),
     ] {
         if !path.is_file() {
             return Err(format!("{label} not found: {}", path.display()));
@@ -93,8 +122,15 @@ fn run() -> Result<(), String> {
     println!("cargo:rustc-link-lib=static=mn_ov");
     // The C API library has a runtime dependency on the OpenVINO core
     // library. Link both explicitly so official SDK archives resolve.
-    println!("cargo:rustc-link-lib=dylib:+verbatim=libopenvino_c.so.2540");
-    println!("cargo:rustc-link-lib=dylib:+verbatim=libopenvino.so.2540");
+    // Link by file name so versioned sonames (e.g. libopenvino_c.so.2650)
+    // resolve on hosts where only the versioned name exists.
+    for library in [&c_library, &core_library] {
+        let file_name = library
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("invalid library name: {}", library.display()))?;
+        println!("cargo:rustc-link-lib=dylib:+verbatim={file_name}");
+    }
     let _ = fs::metadata(&archive).map_err(|error| format!("archive metadata failed: {error}"))?;
     Ok(())
 }

@@ -431,26 +431,28 @@ impl Executable {
                         let args = f.stack.split_off(start);
                         frames.push(Frame::new(id, depth, live.saturating_sub(argc), args));
                     }
-                    Eq if matches!(
-                        (
-                            &f.stack[f.stack.len().saturating_sub(2)],
-                            &f.stack[f.stack.len().saturating_sub(1)]
-                        ),
-                        (Value::I8(_), Value::I8(_))
-                            | (Value::I16(_), Value::I16(_))
-                            | (Value::I32(_), Value::I32(_))
-                            | (Value::U8(_), Value::U8(_))
-                            | (Value::U16(_), Value::U16(_))
-                            | (Value::U32(_), Value::U32(_))
-                            | (Value::U64(_), Value::U64(_))
-                            | (Value::F16(_), Value::F16(_))
-                            | (Value::F32(_), Value::F32(_))
-                            | (Value::BF16(_), Value::BF16(_))
-                    ) =>
+                    Eq | Lt
+                        if matches!(
+                            (
+                                &f.stack[f.stack.len().saturating_sub(2)],
+                                &f.stack[f.stack.len().saturating_sub(1)]
+                            ),
+                            (Value::I8(_), Value::I8(_))
+                                | (Value::I16(_), Value::I16(_))
+                                | (Value::I32(_), Value::I32(_))
+                                | (Value::U8(_), Value::U8(_))
+                                | (Value::U16(_), Value::U16(_))
+                                | (Value::U32(_), Value::U32(_))
+                                | (Value::U64(_), Value::U64(_))
+                                | (Value::F16(_), Value::F16(_))
+                                | (Value::F32(_), Value::F32(_))
+                                | (Value::BF16(_), Value::BF16(_))
+                        ) =>
                     {
                         let b = f.pop()?;
                         let a = f.pop()?;
-                        f.stack.push(values::binary('=', a, b, &mut fuel, span)?);
+                        let op = if i.op == Eq { '=' } else { '<' };
+                        f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
                     }
                     Eq | Lt => {
                         let b = f.pop()?;

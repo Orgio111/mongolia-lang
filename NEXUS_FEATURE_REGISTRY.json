@@ -48,13 +48,13 @@
       "id": "nn-primitives",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N05",
-      "evidence": "crates/mn-core/tests/n05.rs (5 tests); std::math::exp/log/sqrt f64 builtins MNBC8; std/nn.mn scalar sigmoid/silu/tanh in Mongolia source. Bounded: no ordering comparisons in language (no relu/branch-stable forms), no AD rules for new builtins, MLIR rejects them"
+      "evidence": "crates/mn-core/tests/n05.rs (5 tests) + n06 ordering; std::math::exp/log/sqrt f64 builtins MNBC8 with AD rules; std/nn.mn scalar sigmoid (branch-stable)/silu/tanh/relu in Mongolia source. Bounded: ordering is < and > only (no <=/>=), numeric matching operands only; MLIR lowering of new builtins/Lt unverified"
     },
     {
       "id": "reusable-ad",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N06",
-      "evidence": "unary pure fns only"
+      "evidence": "crates/mn-core/tests/n06.rs (3 tests) + c12 (6 tests): unary pure fns, f64/rank-2 tensor, grad/jvp/vjp; exp/log/sqrt derivative rules. Bounded: no branching/loops/recursion/custom rules"
     },
     {
       "id": "training-runtime",

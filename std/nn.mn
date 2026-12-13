@@ -11,7 +11,18 @@ pub fn square(x: f64) -> f64 {
 }
 
 pub fn sigmoid(x: f64) -> f64 {
+    if x < 0.0 {
+        let e = math::exp(x);
+        return e / (1.0 + e);
+    }
     return 1.0 / (1.0 + math::exp(-x));
+}
+
+pub fn relu(x: f64) -> f64 {
+    if x > 0.0 {
+        return x;
+    }
+    return 0.0;
 }
 
 pub fn silu(x: f64) -> f64 {
