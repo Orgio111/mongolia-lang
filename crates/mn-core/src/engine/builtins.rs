@@ -168,6 +168,9 @@ pub(super) fn apply_on<'a>(
                 data: out,
             }
         }
+        (Exp, [V::Float(x)]) => V::Float(x.exp()),
+        (Log, [V::Float(x)]) => V::Float(x.ln()),
+        (Sqrt, [V::Float(x)]) => V::Float(x.sqrt()),
         _ => {
             return Err(error(
                 span,

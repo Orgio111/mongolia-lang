@@ -4,6 +4,9 @@ use std::borrow::Cow;
 #[derive(Clone, Debug)]
 pub(super) enum Value<'ast> {
     Int(i64),
+    I8(i8),
+    I16(i16),
+    I32(i32),
     Float(f64),
     U8(u8),
     U16(u16),
@@ -48,6 +51,9 @@ impl Value<'_> {
         let mut append = |s: &str| append_output(out, s, span);
         match self {
             Self::Int(v) => append(&v.to_string())?,
+            Self::I8(v) => append(&v.to_string())?,
+            Self::I16(v) => append(&v.to_string())?,
+            Self::I32(v) => append(&v.to_string())?,
             Self::Float(v) => append(&format!("{v:?}"))?,
             Self::U8(v) => append(&v.to_string())?,
             Self::U16(v) => append(&v.to_string())?,
@@ -172,7 +178,10 @@ pub(super) fn read<'a>(
 pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value<'a>, Error> {
     // Identity casts
     match (to, &value) {
-        (Type::I64, Value::Int(_))
+        (Type::I8, Value::I8(_))
+        | (Type::I16, Value::I16(_))
+        | (Type::I32, Value::I32(_))
+        | (Type::I64, Value::Int(_))
         | (Type::F64, Value::Float(_))
         | (Type::U8, Value::U8(_))
         | (Type::U16, Value::U16(_))
@@ -206,10 +215,10 @@ pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value
             "E_CAST_RANGE",
             "value outside i64 conversion range",
         )),
-        (Type::I8, Value::Int(v)) if (-128..=127).contains(&v) => Ok(Value::Int(v)),
-        (Type::I16, Value::Int(v)) if (-32768..=32767).contains(&v) => Ok(Value::Int(v)),
+        (Type::I8, Value::Int(v)) if (-128..=127).contains(&v) => Ok(Value::I8(v as i8)),
+        (Type::I16, Value::Int(v)) if (-32768..=32767).contains(&v) => Ok(Value::I16(v as i16)),
         (Type::I32, Value::Int(v)) if (i32::MIN as i64..=i32::MAX as i64).contains(&v) => {
-            Ok(Value::Int(v))
+            Ok(Value::I32(v as i32))
         }
         (Type::U8, Value::Int(v)) if (0..=255).contains(&v) => Ok(Value::U8(v as u8)),
         (Type::U16, Value::Int(v)) if (0..=65535).contains(&v) => Ok(Value::U16(v as u16)),
@@ -220,11 +229,217 @@ pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value
         (Type::I64, Value::U16(v)) => Ok(Value::Int(v as i64)),
         (Type::I64, Value::U8(v)) => Ok(Value::Int(v as i64)),
         (Type::U8, Value::U16(v)) if v <= u8::MAX as u16 => Ok(Value::U8(v as u8)),
+        (Type::U8, Value::U32(v)) if v <= u8::MAX as u32 => Ok(Value::U8(v as u8)),
+        (Type::U8, Value::U64(v)) if v <= u8::MAX as u64 => Ok(Value::U8(v as u8)),
         (Type::U16, Value::U32(v)) if v <= u16::MAX as u32 => Ok(Value::U16(v as u16)),
+        (Type::U16, Value::U64(v)) if v <= u16::MAX as u64 => Ok(Value::U16(v as u16)),
         (Type::U32, Value::U64(v)) if v <= u32::MAX as u64 => Ok(Value::U32(v as u32)),
+        (Type::I8, Value::U8(v)) if v <= 127 => Ok(Value::I8(v as i8)),
+        (Type::I8, Value::U16(v)) if v <= 127 => Ok(Value::I8(v as i8)),
+        (Type::I8, Value::U32(v)) if v <= 127 => Ok(Value::I8(v as i8)),
+        (Type::I8, Value::U64(v)) if v <= 127 => Ok(Value::I8(v as i8)),
+        (Type::I16, Value::U8(v)) => Ok(Value::I16(v as i16)),
+        (Type::I16, Value::U16(v)) if v <= 32767 => Ok(Value::I16(v as i16)),
+        (Type::I16, Value::U32(v)) if v <= 32767 => Ok(Value::I16(v as i16)),
+        (Type::I16, Value::U64(v)) if v <= 32767 => Ok(Value::I16(v as i16)),
+        (Type::I32, Value::U8(v)) => Ok(Value::I32(v as i32)),
+        (Type::I32, Value::U16(v)) => Ok(Value::I32(v as i32)),
+        (Type::I32, Value::U32(v)) if v <= i32::MAX as u32 => Ok(Value::I32(v as i32)),
+        (Type::I32, Value::U64(v)) if v <= i32::MAX as u64 => Ok(Value::I32(v as i32)),
+        (Type::I8, Value::Float(v)) if v.is_finite() && (-128.0..128.0).contains(&v) => {
+            Ok(Value::I8(v as i8))
+        }
+        (Type::I16, Value::Float(v)) if v.is_finite() && (-32768.0..32768.0).contains(&v) => {
+            Ok(Value::I16(v as i16))
+        }
+        (Type::I32, Value::Float(v))
+            if v.is_finite() && (-2147483648.0..2147483648.0).contains(&v) =>
+        {
+            Ok(Value::I32(v as i32))
+        }
+        (Type::U8, Value::Float(v)) if v.is_finite() && (0.0..256.0).contains(&v) => {
+            Ok(Value::U8(v as u8))
+        }
+        (Type::U16, Value::Float(v)) if v.is_finite() && (0.0..65536.0).contains(&v) => {
+            Ok(Value::U16(v as u16))
+        }
+        (Type::U32, Value::Float(v)) if v.is_finite() && (0.0..4294967296.0).contains(&v) => {
+            Ok(Value::U32(v as u32))
+        }
+        (Type::U64, Value::Float(v))
+            if v.is_finite() && (0.0..18446744073709551616.0).contains(&v) =>
+        {
+            Ok(Value::U64(v as u64))
+        }
+        (Type::I8, Value::F32(v)) if v.is_finite() && (-128.0..128.0).contains(&v) => {
+            Ok(Value::I8(v as i8))
+        }
+        (Type::I16, Value::F32(v)) if v.is_finite() && (-32768.0..32768.0).contains(&v) => {
+            Ok(Value::I16(v as i16))
+        }
+        (Type::I32, Value::F32(v))
+            if v.is_finite() && (-2147483648.0..2147483648.0).contains(&v) =>
+        {
+            Ok(Value::I32(v as i32))
+        }
+        (Type::U8, Value::F32(v)) if v.is_finite() && (0.0..256.0).contains(&v) => {
+            Ok(Value::U8(v as u8))
+        }
+        (Type::U16, Value::F32(v)) if v.is_finite() && (0.0..65536.0).contains(&v) => {
+            Ok(Value::U16(v as u16))
+        }
+        (Type::U32, Value::F32(v)) if v.is_finite() && (0.0..4294967296.0).contains(&v) => {
+            Ok(Value::U32(v as u32))
+        }
+        (Type::U64, Value::F32(v))
+            if v.is_finite() && (0.0..18446744073709551616.0).contains(&v) =>
+        {
+            Ok(Value::U64(v as u64))
+        }
+        (Type::I8, Value::F16(v))
+            if f32_from_f16(v).is_finite() && (-128.0..128.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::I8(f32_from_f16(v) as i8))
+        }
+        (Type::I16, Value::F16(v))
+            if f32_from_f16(v).is_finite() && (-32768.0..32768.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::I16(f32_from_f16(v) as i16))
+        }
+        (Type::I32, Value::F16(v))
+            if f32_from_f16(v).is_finite()
+                && (-2147483648.0..2147483648.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::I32(f32_from_f16(v) as i32))
+        }
+        (Type::U8, Value::F16(v))
+            if f32_from_f16(v).is_finite() && (0.0..256.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::U8(f32_from_f16(v) as u8))
+        }
+        (Type::U16, Value::F16(v))
+            if f32_from_f16(v).is_finite() && (0.0..65536.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::U16(f32_from_f16(v) as u16))
+        }
+        (Type::U32, Value::F16(v))
+            if f32_from_f16(v).is_finite() && (0.0..4294967296.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::U32(f32_from_f16(v) as u32))
+        }
+        (Type::U64, Value::F16(v))
+            if f32_from_f16(v).is_finite()
+                && (0.0..18446744073709551616.0).contains(&f32_from_f16(v)) =>
+        {
+            Ok(Value::U64(f32_from_f16(v) as u64))
+        }
+        (Type::I8, Value::BF16(v))
+            if f32_from_bf16(v).is_finite() && (-128.0..128.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::I8(f32_from_bf16(v) as i8))
+        }
+        (Type::I16, Value::BF16(v))
+            if f32_from_bf16(v).is_finite() && (-32768.0..32768.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::I16(f32_from_bf16(v) as i16))
+        }
+        (Type::I32, Value::BF16(v))
+            if f32_from_bf16(v).is_finite()
+                && (-2147483648.0..2147483648.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::I32(f32_from_bf16(v) as i32))
+        }
+        (Type::U8, Value::BF16(v))
+            if f32_from_bf16(v).is_finite() && (0.0..256.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::U8(f32_from_bf16(v) as u8))
+        }
+        (Type::U16, Value::BF16(v))
+            if f32_from_bf16(v).is_finite() && (0.0..65536.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::U16(f32_from_bf16(v) as u16))
+        }
+        (Type::U32, Value::BF16(v))
+            if f32_from_bf16(v).is_finite() && (0.0..4294967296.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::U32(f32_from_bf16(v) as u32))
+        }
+        (Type::U64, Value::BF16(v))
+            if f32_from_bf16(v).is_finite()
+                && (0.0..18446744073709551616.0).contains(&f32_from_bf16(v)) =>
+        {
+            Ok(Value::U64(f32_from_bf16(v) as u64))
+        }
         (Type::U64, Value::U32(v)) => Ok(Value::U64(v as u64)),
         (Type::U64, Value::U16(v)) => Ok(Value::U64(v as u64)),
         (Type::U64, Value::U8(v)) => Ok(Value::U64(v as u64)),
+        (Type::F64, Value::U8(v)) => Ok(Value::Float(v as f64)),
+        (Type::F64, Value::U16(v)) => Ok(Value::Float(v as f64)),
+        (Type::F64, Value::U32(v)) => Ok(Value::Float(v as f64)),
+        (Type::F64, Value::U64(v)) => Ok(Value::Float(v as f64)),
+        (Type::F64, Value::I8(v)) => Ok(Value::Float(v as f64)),
+        (Type::F64, Value::I16(v)) => Ok(Value::Float(v as f64)),
+        (Type::F64, Value::I32(v)) => Ok(Value::Float(v as f64)),
+        (Type::F32, Value::U8(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::U16(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::U32(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::U64(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::I8(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::I16(v)) => Ok(Value::F32(v as f32)),
+        (Type::F32, Value::I32(v)) => Ok(Value::F32(v as f32)),
+        (Type::F16, Value::Int(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::U8(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::U16(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::U32(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::U64(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::I8(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::I16(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::I32(v)) => Ok(Value::F16(f16_from_f32(v as f32))),
+        (Type::F16, Value::BF16(v)) => Ok(Value::F16(f16_from_f32(f32_from_bf16(v)))),
+        (Type::BF16, Value::Int(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::U8(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::U16(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::U32(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::U64(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::I8(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::I16(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::I32(v)) => Ok(Value::BF16(bf16_from_f32(v as f32))),
+        (Type::BF16, Value::F16(v)) => Ok(Value::BF16(bf16_from_f32(f32_from_f16(v)))),
+        (Type::I64, Value::I8(v)) => Ok(Value::Int(v as i64)),
+        (Type::I64, Value::I16(v)) => Ok(Value::Int(v as i64)),
+        (Type::I64, Value::I32(v)) => Ok(Value::Int(v as i64)),
+        (Type::I64, Value::F32(v))
+            if v.is_finite() && (-9223372036854775808.0..9223372036854775808.0).contains(&v) =>
+        {
+            Ok(Value::Int(v as i64))
+        }
+        (Type::I64, Value::F16(v)) if f32_from_f16(v).is_finite() => {
+            Ok(Value::Int(f32_from_f16(v) as i64))
+        }
+        (Type::I64, Value::BF16(v)) if f32_from_bf16(v).is_finite() => {
+            Ok(Value::Int(f32_from_bf16(v) as i64))
+        }
+        (Type::I8, Value::I16(v)) if (-128..=127).contains(&v) => Ok(Value::I8(v as i8)),
+        (Type::I8, Value::I32(v)) if (-128..=127).contains(&v) => Ok(Value::I8(v as i8)),
+        (Type::I16, Value::I8(v)) => Ok(Value::I16(v as i16)),
+        (Type::I16, Value::I32(v)) if (-32768..=32767).contains(&v) => Ok(Value::I16(v as i16)),
+        (Type::I32, Value::I8(v)) => Ok(Value::I32(v as i32)),
+        (Type::I32, Value::I16(v)) => Ok(Value::I32(v as i32)),
+        (Type::U8, Value::I8(v)) if v >= 0 => Ok(Value::U8(v as u8)),
+        (Type::U8, Value::I16(v)) if (0..=255).contains(&v) => Ok(Value::U8(v as u8)),
+        (Type::U8, Value::I32(v)) if (0..=255).contains(&v) => Ok(Value::U8(v as u8)),
+        (Type::U16, Value::I8(v)) if v >= 0 => Ok(Value::U16(v as u16)),
+        (Type::U16, Value::I16(v)) if v >= 0 => Ok(Value::U16(v as u16)),
+        (Type::U16, Value::I32(v)) if (0..=65535).contains(&v) => Ok(Value::U16(v as u16)),
+        (Type::U32, Value::I8(v)) if v >= 0 => Ok(Value::U32(v as u32)),
+        (Type::U32, Value::I16(v)) if v >= 0 => Ok(Value::U32(v as u32)),
+        (Type::U32, Value::I32(v)) if v >= 0 => Ok(Value::U32(v as u32)),
+        (Type::U64, Value::I8(v)) if v >= 0 => Ok(Value::U64(v as u64)),
+        (Type::U64, Value::I16(v)) if v >= 0 => Ok(Value::U64(v as u64)),
+        (Type::U64, Value::I32(v)) if v >= 0 => Ok(Value::U64(v as u64)),
+        (Type::U16, Value::U8(v)) => Ok(Value::U16(v as u16)),
+        (Type::U32, Value::U8(v)) => Ok(Value::U32(v as u32)),
+        (Type::U32, Value::U16(v)) => Ok(Value::U32(v as u32)),
         _ => Err(error(
             span,
             "E_CAST",
@@ -320,6 +535,18 @@ pub(super) fn negate<'a>(value: Value<'a>, span: &Span) -> Result<Value<'a>, Err
             .checked_neg()
             .map(Value::Int)
             .ok_or_else(|| error(span, "E_OVERFLOW", "integer negation overflow")),
+        Value::I8(v) => v
+            .checked_neg()
+            .map(Value::I8)
+            .ok_or_else(|| error(span, "E_OVERFLOW", "integer negation overflow")),
+        Value::I16(v) => v
+            .checked_neg()
+            .map(Value::I16)
+            .ok_or_else(|| error(span, "E_OVERFLOW", "integer negation overflow")),
+        Value::I32(v) => v
+            .checked_neg()
+            .map(Value::I32)
+            .ok_or_else(|| error(span, "E_OVERFLOW", "integer negation overflow")),
         Value::Float(v) => Ok(Value::Float(-v)),
         Value::F32(v) => Ok(Value::F32(-v)),
         Value::F16(v) => Ok(Value::F16(v ^ 0x8000)),
@@ -355,9 +582,14 @@ pub(super) fn binary_on<'a>(
             (Value::U16(x), Value::U16(y)) => Ok(Value::Bool(x == y)),
             (Value::U32(x), Value::U32(y)) => Ok(Value::Bool(x == y)),
             (Value::U64(x), Value::U64(y)) => Ok(Value::Bool(x == y)),
-            (Value::F16(x), Value::F16(y)) => Ok(Value::Bool(x == y)),
+            (Value::I8(x), Value::I8(y)) => Ok(Value::Bool(x == y)),
+            (Value::I16(x), Value::I16(y)) => Ok(Value::Bool(x == y)),
+            (Value::I32(x), Value::I32(y)) => Ok(Value::Bool(x == y)),
+            (Value::F16(x), Value::F16(y)) => Ok(Value::Bool(f32_from_f16(x) == f32_from_f16(y))),
             (Value::F32(x), Value::F32(y)) => Ok(Value::Bool(x == y)),
-            (Value::BF16(x), Value::BF16(y)) => Ok(Value::Bool(x == y)),
+            (Value::BF16(x), Value::BF16(y)) => {
+                Ok(Value::Bool(f32_from_bf16(x) == f32_from_bf16(y)))
+            }
             (Value::Bool(x), Value::Bool(y)) => Ok(Value::Bool(x == y)),
             (Value::Str(x), Value::Str(y)) => Ok(Value::Bool(x == y)),
             _ => Err(error(span, "E_TYPE", "invalid equality operands")),
@@ -379,6 +611,21 @@ pub(super) fn binary_on<'a>(
                 .map(Value::Int)
                 .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))
         }
+        (Value::I8(x), Value::I8(y)) => {
+            narrow_signed(op, x as i64, y as i64, -128, 127, span).map(|v| Value::I8(v as i8))
+        }
+        (Value::I16(x), Value::I16(y)) => {
+            narrow_signed(op, x as i64, y as i64, -32768, 32767, span).map(|v| Value::I16(v as i16))
+        }
+        (Value::I32(x), Value::I32(y)) => narrow_signed(
+            op,
+            x as i64,
+            y as i64,
+            i32::MIN as i64,
+            i32::MAX as i64,
+            span,
+        )
+        .map(|v| Value::I32(v as i32)),
         (Value::Float(x), Value::Float(y)) => Ok(Value::Float(float_op(op, x, y))),
         (Value::U8(x), Value::U8(y)) => {
             let v = match op {
@@ -535,6 +782,23 @@ pub(super) fn binary_on<'a>(
         }
         _ => Err(error(span, "E_TYPE", "invalid arithmetic operands")),
     }
+}
+fn narrow_signed(op: char, x: i64, y: i64, min: i64, max: i64, span: &Span) -> Result<i64, Error> {
+    if op == '/' && y == 0 {
+        return Err(error(span, "E_DIV_ZERO", "integer division by zero"));
+    }
+    let value = match op {
+        '+' => x.checked_add(y),
+        '-' => x.checked_sub(y),
+        '*' => x.checked_mul(y),
+        '/' => x.checked_div(y),
+        _ => None,
+    };
+    let value = value.ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))?;
+    if value < min || value > max {
+        return Err(error(span, "E_OVERFLOW", "integer arithmetic overflow"));
+    }
+    Ok(value)
 }
 fn float_op(op: char, x: f64, y: f64) -> f64 {
     match op {

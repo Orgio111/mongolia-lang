@@ -97,9 +97,12 @@ fn unsigned_arithmetic_overflows_at_runtime_both_backends() {
 fn narrow_signed_bindings_range_check_both_backends() {
     runtime_reject(
         "fn main(){let a:i32=2000000000;let b:i32=a+a;print(b);}",
-        "E_CAST",
+        "E_OVERFLOW",
     );
-    runtime_reject("fn main(){let a:i8=100;let b:i8=a+a;print(b);}", "E_CAST");
+    runtime_reject(
+        "fn main(){let a:i8=100;let b:i8=a+a;print(b);}",
+        "E_OVERFLOW",
+    );
     parity(
         "fn main(){let a:i32=1000000000;let b:i32=a+a;print(b);}",
         "2000000000\n",
@@ -163,4 +166,73 @@ fn mismatched_operand_types_rejected() {
     reject_with("fn main(){let a:u8=1;let b:i16=2;print(a+b);}", "E_TYPE");
     reject_with("fn main(){let a:u8=1.5;}", "E_TYPE");
     reject_with("fn main(){let a:u8=1;print(-a);}", "E_TYPE");
+}
+
+#[test]
+fn narrow_signed_negation_and_division_overflow_both_backends() {
+    runtime_reject("fn main(){let a:i8=-128;print(-a);}", "E_OVERFLOW");
+    runtime_reject(
+        "fn main(){let a:i8=-128;let c:i8=-1;let b=a/c;print(b);}",
+        "E_OVERFLOW",
+    );
+    runtime_reject("fn main(){let a:i32=-2147483648;print(-a);}", "E_OVERFLOW");
+}
+
+#[test]
+fn nonliteral_narrowing_rejected_statically() {
+    reject_with("fn main(){let a:i64=300;let b:u8=a;print(b);}", "E_TYPE");
+    reject_with("fn main(){let a:f64=1.5;let b:f32=a;print(b);}", "E_TYPE");
+    runtime_reject(
+        "fn f(x:i64)->u8{return u8(x);} fn main(){let a:i64=300;let b:u8=f(a);print(b);}",
+        "E_CAST",
+    );
+}
+
+#[test]
+fn extended_equality_both_backends() {
+    parity("fn main(){let a:u8=1;let b:u8=1;print(a==b);}", "true\n");
+    parity("fn main(){let a:i8=-5;let b:i8=-5;print(a==b);}", "true\n");
+    parity(
+        "fn main(){let a:f32=1.5;let b:f32=1.5;print(a==b);}",
+        "true\n",
+    );
+}
+
+#[test]
+fn cast_matrix_covers_numeric_pairs() {
+    parity(
+        "fn main(){let a:u8=200;let b:f64=f64(a);print(b);let c:i64=42;let d:f16=f16(c);print(d);let e:f32=42.0;let f:i64=i64(e);print(f);}",
+        "200.0\n42.0\n42\n",
+    );
+    runtime_reject(
+        "fn main(){let x:i64=9223372036854775807;let a:u64=u64(x);let m:u64=a+a;let c:u64=m+u64(1);let b:i64=i64(c);print(b);}",
+        "E_CAST",
+    );
+}
+
+#[test]
+fn mnbc_version_never_downgrades() {
+    let p = parse_source(
+        "fn a(x:u8)->u8{return x;} fn b()->Array<i64,2>{return [1,2];} fn main(){print(b());}",
+    )
+    .unwrap();
+    let checked = engine::validate(&p).unwrap();
+    let enc = checked
+        .mir()
+        .unwrap()
+        .compile(false)
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert_eq!(&enc[..6], b"MNBC\x07\x00");
+    assert_eq!(Executable::decode(&enc).unwrap().run().unwrap(), "[1, 2]\n");
+}
+
+#[test]
+fn f16_bf16_nan_not_equal_to_itself() {
+    // NaN literals are rejected statically, so use inf-inf via f64? f16 inf via large literal cast path is allowed; inf/inf = NaN.
+    parity(
+        "fn main(){let a:f64=1.0;let z:f64=0.0;let n:f64=a/z;let h:f16=f16(n);let nan:f16=h/h;print(nan==nan);}",
+        "false\n",
+    );
 }

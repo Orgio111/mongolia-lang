@@ -179,7 +179,7 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     | Type::ResultI64
             )
         }) {
-            version = 2;
+            version = version.max(2);
         }
         if f.params
             .iter()
@@ -197,6 +197,18 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     ) =>
                 {
                     version = version.max(3);
+                }
+                Op::Builtin(id, _)
+                    if matches!(
+                        crate::frontend::Builtin::from_id(id),
+                        Some(
+                            crate::frontend::Builtin::Exp
+                                | crate::frontend::Builtin::Log
+                                | crate::frontend::Builtin::Sqrt
+                        )
+                    ) =>
+                {
+                    version = version.max(8);
                 }
                 Op::ForEnter(..)
                 | Op::ForNext(..)
@@ -318,6 +330,7 @@ impl Executable {
             b"MNBC\x05\x00" => 5,
             b"MNBC\x06\x00" => 6,
             b"MNBC\x07\x00" => 7,
+            b"MNBC\x08\x00" => 8,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;

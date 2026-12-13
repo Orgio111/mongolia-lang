@@ -161,13 +161,32 @@ fn lower_block<'a>(
                                 span: expr.span,
                             });
                             ty = expected.clone();
+                        } else if propagate {
+                            return Err(error(
+                                &expr.span,
+                                "E_TYPE",
+                                "propagation binding type must match the payload type",
+                            ));
                         } else {
-                            push_narrow_cast(&mut ops, expected, expr.span);
-                            ty = expected.clone();
+                            return Err(error(
+                                &expr.span,
+                                "E_TYPE",
+                                format!(
+                                    "expected {expected:?}, found {ty:?}; use an explicit cast"
+                                ),
+                            ));
                         }
                     } else {
                         require_type(&ty, expected, &expr.span)?;
-                        push_narrow_cast(&mut ops, expected, expr.span);
+                        if !propagate {
+                            push_narrow_cast(&mut ops, expected, expr.span);
+                        } else if *expected != Type::I64 {
+                            return Err(error(
+                                &expr.span,
+                                "E_TYPE",
+                                "propagation binding type must match the payload type",
+                            ));
+                        }
                     }
                 }
                 if !declared.insert(name.as_str()) {
@@ -417,7 +436,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
     let Some(lit) = lit_kind else { return Ok(()) };
     match (lit, expected) {
         (LitVal::Int(v), Type::U8) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if !(0..=255).contains(&val) {
                 return Err(error(
                     span,
@@ -427,7 +459,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
             }
         }
         (LitVal::Int(v), Type::U16) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if !(0..=65535).contains(&val) {
                 return Err(error(
                     span,
@@ -437,7 +482,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
             }
         }
         (LitVal::Int(v), Type::U32) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if val < 0 || val > u32::MAX as i64 {
                 return Err(error(
                     span,
@@ -447,7 +505,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
             }
         }
         (LitVal::Int(v), Type::U64) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if val < 0 {
                 return Err(error(
                     span,
@@ -457,7 +528,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
             }
         }
         (LitVal::Int(v), Type::I8) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if !(-128..=127).contains(&val) {
                 return Err(error(
                     span,
@@ -467,7 +551,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
             }
         }
         (LitVal::Int(v), Type::I16) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if !(-32768..=32767).contains(&val) {
                 return Err(error(
                     span,
@@ -477,7 +574,20 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
             }
         }
         (LitVal::Int(v), Type::I32) => {
-            let val = if neg { -v } else { v };
+            let val = if neg {
+                match v.checked_neg() {
+                    Some(x) => x,
+                    None => {
+                        return Err(error(
+                            span,
+                            "E_CAST_RANGE",
+                            format!("literal {v} out of range"),
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if !(i32::MIN as i64..=i32::MAX as i64).contains(&val) {
                 return Err(error(
                     span,
@@ -765,8 +875,13 @@ fn infer(
                             span: a.span,
                         });
                     } else {
-                        require_type(&arg_ty, expected, &a.span)?;
-                        push_narrow_cast(ops, expected, a.span);
+                        return Err(error(
+                            &a.span,
+                            "E_TYPE",
+                            format!(
+                                "expected {expected:?}, found {arg_ty:?}; use an explicit cast"
+                            ),
+                        ));
                     }
                 } else {
                     require_type(&arg_ty, expected, &a.span)?;

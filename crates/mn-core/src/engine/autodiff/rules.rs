@@ -136,6 +136,9 @@ impl Emitter {
                 Rule::Binary(op, x, y) => a.bin(*op, a.p(*x), a.p(*y)),
                 Rule::Transpose(x) => a.transpose(a.p(*x)),
                 Rule::Sum(x) => a.call(Builtin::Sum, vec![a.p(*x)]),
+                Rule::Exp(x) => a.call(Builtin::Exp, vec![a.p(*x)]),
+                Rule::Log(x) => a.call(Builtin::Log, vec![a.p(*x)]),
+                Rule::Sqrt(x) => a.call(Builtin::Sqrt, vec![a.p(*x)]),
                 Rule::Tensor(r, c, xs) => {
                     if *c == 0 || r.checked_mul(*c) != Some(xs.len()) {
                         return Err(Error {
@@ -163,6 +166,9 @@ impl Emitter {
                 Rule::Neg(x) => d(*x).map(|e| a.neg(e, &node.ty, id)),
                 Rule::Transpose(x) => d(*x).map(|e| a.transpose(e)),
                 Rule::Sum(x) => d(*x).map(|e| a.call(Builtin::Sum, vec![e])),
+                Rule::Exp(x) => d(*x).map(|u| a.bin('*', a.p(id), u)),
+                Rule::Log(x) => d(*x).map(|u| a.bin('/', u, a.p(*x))),
+                Rule::Sqrt(x) => d(*x).map(|u| a.bin('/', u, a.bin('*', a.scalar(2.0), a.p(id)))),
                 Rule::Tensor(_, c, xs) => xs
                     .iter()
                     .any(|&i| tangents[i].is_some())
@@ -211,7 +217,12 @@ impl Emitter {
             let depends = match &node.op {
                 Rule::Input => true,
                 Rule::Constant(_) => false,
-                Rule::Neg(x) | Rule::Transpose(x) | Rule::Sum(x) => active[*x],
+                Rule::Neg(x)
+                | Rule::Transpose(x)
+                | Rule::Sum(x)
+                | Rule::Exp(x)
+                | Rule::Log(x)
+                | Rule::Sqrt(x) => active[*x],
                 Rule::Binary(_, x, y) => active[*x] || active[*y],
                 Rule::Tensor(_, _, xs) => xs.iter().any(|&i| active[i]),
             };
@@ -246,6 +257,11 @@ impl Emitter {
                 Rule::Input | Rule::Constant(_) => {}
                 Rule::Neg(x) => contribute(*x, a.neg(seed(), &node.ty, id))?,
                 Rule::Sum(x) => contribute(*x, a.fill(*x, seed()))?,
+                Rule::Exp(x) => contribute(*x, a.bin('*', seed(), a.p(id)))?,
+                Rule::Log(x) => contribute(*x, a.bin('/', seed(), a.p(*x)))?,
+                Rule::Sqrt(x) => {
+                    contribute(*x, a.bin('/', seed(), a.bin('*', a.scalar(2.0), a.p(id))))?
+                }
                 Rule::Transpose(x) => contribute(*x, a.transpose(seed()))?,
                 Rule::Tensor(_, _, xs) => {
                     for (index, &x) in xs.iter().enumerate() {

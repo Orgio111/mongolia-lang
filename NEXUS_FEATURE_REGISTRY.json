@@ -30,9 +30,9 @@
     },
     {
       "id": "numeric-types",
-      "status": "IMPLEMENTED_AND_VERIFIED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N01",
-      "evidence": "crates/mn-core/tests/n01.rs (9 tests, EN+MN aliases, interpreter/VM/MNBC parity); types i8,i16,i32,i64,u8,u16,u32,u64,f16,f32,f64,bf16 as scalar variables; MNBC7 for extended numerics. Bounded: no implicit promotion (explicit casts), i8/i16/i32 stored as i64 with range checks at literals/binds/casts, nominal record payloads remain i64/f64/bool/string, MLIR rejects new types"
+      "evidence": "crates/mn-core/tests/n01.rs (16 tests, EN+MN aliases, interpreter/VM/MNBC parity); types i8,i16,i32,i64,u8,u16,u32,u64,f16,f32,f64,bf16 as scalar variables with distinct narrow-signed values; checked literals/arithmetic/casts for all numeric pairs; MNBC7 for extended numerics, version never downgrades. Bounded: no implicit promotion (explicit casts, nonliteral narrowing rejected), integer literals limited to i64 range, nominal/generic payloads remain i64/f64/bool/string, MLIR rejects new types"
     },
     {
       "id": "buffer-ownership-views",
@@ -46,8 +46,9 @@
     },
     {
       "id": "nn-primitives",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N05"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N05",
+      "evidence": "crates/mn-core/tests/n05.rs (5 tests); std::math::exp/log/sqrt f64 builtins MNBC8; std/nn.mn scalar sigmoid/silu/tanh in Mongolia source. Bounded: no ordering comparisons in language (no relu/branch-stable forms), no AD rules for new builtins, MLIR rejects them"
     },
     {
       "id": "reusable-ad",

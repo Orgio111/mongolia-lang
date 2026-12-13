@@ -2,7 +2,7 @@
   "phase": "C20",
   "decision": "HOLD",
   "candidate_version": "0.4.0-dev.3",
-  "git_head": "8bcadd2a1c485a02e934e7fb70686b9efc6817c3",
+  "git_head": "b6a6281bde10339e1d52614970f8f6c9e44b45df",
   "gates": [
     {
       "gate": "version_consistency",

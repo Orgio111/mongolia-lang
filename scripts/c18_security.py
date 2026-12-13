@@ -41,9 +41,11 @@ def main():
         "note": "All unsafe sites outside the forbid-unsafe crates are in mn-backend-openvino (FFI) and mn-cli native runtime; documented in C18_SECURITY_FINDINGS.md",
     }
 
-    # 2. Production panic/todo scan (exclude tests)
+    # 2. Production panic/todo scan (exclude tests/ dirs and #[cfg(test)] blocks)
     panic_hits = []
     for f in (ROOT / "crates").rglob("*.rs"):
+        if "tests" in f.parts:
+            continue
         text = f.read_text(errors="replace")
         # crude: strip #[cfg(test)] mod tests blocks by skipping files where hit is after mod tests
         test_at = text.find("#[cfg(test)]")

@@ -31,6 +31,9 @@ pub(super) enum Rule {
     Binary(char, usize, usize),
     Transpose(usize),
     Sum(usize),
+    Exp(usize),
+    Log(usize),
+    Sqrt(usize),
     Tensor(usize, usize, Vec<usize>),
 }
 
@@ -189,6 +192,9 @@ impl Builder {
             }
             Op::Builtin(Builtin::Transpose, 1) => Rule::Transpose(pop(stack)?),
             Op::Builtin(Builtin::Sum, 1) => Rule::Sum(pop(stack)?),
+            Op::Builtin(Builtin::Exp, 1) => Rule::Exp(pop(stack)?),
+            Op::Builtin(Builtin::Log, 1) => Rule::Log(pop(stack)?),
+            Op::Builtin(Builtin::Sqrt, 1) => Rule::Sqrt(pop(stack)?),
             Op::Tensor(r, c) => {
                 let cells = area(*r, *c, &span)?;
                 Rule::Tensor(*r, *c, take_tail(stack, cells, span)?)
