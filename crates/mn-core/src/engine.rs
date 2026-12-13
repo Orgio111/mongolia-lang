@@ -13,7 +13,7 @@ mod runtime;
 mod tensor;
 mod values;
 pub use checker::{check, validate};
-pub use runtime::run;
+pub use runtime::{run, Arg};
 use tensor::area;
 
 const MAX_ELEMENTS: usize = 1_000_000;

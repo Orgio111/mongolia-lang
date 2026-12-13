@@ -175,7 +175,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             optimize = false;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
+    mn hardware [--json]\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -196,6 +197,31 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 }
             )
             .map_err(|e| (2, e.to_string()))?;
+            Ok(())
+        }
+        "hardware" if args.len() <= 2 => {
+            let profile = mn_core::hardware::detect(std::time::Duration::from_secs(5));
+            if args.get(1).is_some_and(|a| a == "--json") {
+                let f = &profile.features;
+                let gpu = profile.gpu.as_ref().map_or("null".to_owned(), |(n, cc, t, fr, d)| {
+                    format!("{{\"name\":\"{}\",\"compute_capability\":\"{}\",\"memory_total_mib\":{},\"memory_free_mib\":{},\"driver\":\"{}\"}}", n.replace('"', "'"), cc, t, fr, d)
+                });
+                writeln!(
+                    std::io::stdout(),
+                    "{{\"cpu_model\":\"{}\",\"logical_cores\":{},\"avx2\":{},\"fma\":{},\"avx_vnni\":{},\"nvcc_present\":{},\"gpu\":{}}}",
+                    profile.cpu_model.replace('"', "'"),
+                    profile.logical_cores,
+                    f.avx2,
+                    f.fma,
+                    f.avx_vnni,
+                    profile.nvcc_present,
+                    gpu
+                )
+                .map_err(|e| (2, e.to_string()))?;
+            } else {
+                write!(std::io::stdout(), "{}", mn_core::hardware::render(&profile))
+                    .map_err(|e| (2, e.to_string()))?;
+            }
             Ok(())
         }
         "init" if args.len() <= 2 => {

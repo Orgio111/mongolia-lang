@@ -85,6 +85,23 @@ pub fn run(program: &Program) -> Result<String, Error> {
     validate(program)?.run()
 }
 
+/// Runtime argument for [`CheckedProgram::call`].
+///
+/// The scalar set mirrors the public numeric constructors; tensors are
+/// rank-2 f64 (the runtime's tensor representation). Non-finite f64 values
+/// are rejected at call time.
+#[derive(Clone, Debug)]
+pub enum Arg {
+    F64(f64),
+    I64(i64),
+    Bool(bool),
+    TensorF64 {
+        rows: usize,
+        cols: usize,
+        data: Vec<f64>,
+    },
+}
+
 impl CheckedProgram<'_> {
     /// Execute with fresh call frames, work budget and buffered output on each invocation.
     pub fn run(&self) -> Result<String, Error> {
@@ -95,6 +112,50 @@ impl CheckedProgram<'_> {
             output: String::new(),
         };
         machine.call("main", Vec::new(), 0, &Span { start: 0, end: 0 })?;
+        Ok(machine.output)
+    }
+    /// Call any checked function with runtime arguments, returning buffered
+    /// output (print text). Compile once via [`super::validate`], call many
+    /// times: parameters come from `args`, never from source text.
+    pub fn call(&self, name: &str, args: &[Arg]) -> Result<String, Error> {
+        let span = Span { start: 0, end: 0 };
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(match arg {
+                Arg::F64(x) => {
+                    if !x.is_finite() {
+                        return Err(error(&span, "E_TYPE", "non-finite f64 argument"));
+                    }
+                    Value::Float(*x)
+                }
+                Arg::I64(x) => Value::Int(*x),
+                Arg::Bool(b) => Value::Bool(*b),
+                Arg::TensorF64 { rows, cols, data } => {
+                    let expected = rows
+                        .checked_mul(*cols)
+                        .ok_or_else(|| error(&span, "E_TYPE", "tensor argument size overflow"))?;
+                    if data.len() != expected || data.iter().any(|x| !x.is_finite()) {
+                        return Err(error(
+                            &span,
+                            "E_TYPE",
+                            "tensor argument must be finite with rows*cols cells",
+                        ));
+                    }
+                    Value::Tensor {
+                        rows: *rows,
+                        cols: *cols,
+                        data: data.clone(),
+                    }
+                }
+            });
+        }
+        let mut machine = Machine {
+            signatures: &self.signatures,
+            derivatives: &self.derivatives,
+            fuel: Fuel(MAX_STEPS),
+            output: String::new(),
+        };
+        machine.call(name, values, 0, &span)?;
         Ok(machine.output)
     }
 }

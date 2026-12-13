@@ -10,7 +10,13 @@
     "NOT_IMPLEMENTED",
     "EXPERIMENTAL",
     "BLOCKED",
-    "DEFERRED_BY_DESIGN"
+    "DEFERRED_BY_DESIGN",
+    {
+      "id": "cpu-hardware-detection",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N08",
+      "evidence": "crates/mn-core/src/hardware.rs + mn hardware/--json CLI; this host (i5-13420H): avx2=yes fma=yes avx_vnni=yes (std is_x86_feature_detected), 12 logical cores. Bounded: detection only - no AVX2/FMA/VNNI kernels or P/E scheduling yet, no std binding"
+    }
   ],
   "features": [
     {
@@ -48,13 +54,13 @@
       "id": "nn-primitives",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N05",
-      "evidence": "crates/mn-core/tests/n05.rs (5 tests) + n06 ordering; std::math::exp/log/sqrt f64 builtins MNBC8 with AD rules; std/nn.mn scalar sigmoid (branch-stable)/silu/tanh/relu in Mongolia source. Bounded: ordering is < and > only (no <=/>=), numeric matching operands only; MLIR lowering of new builtins/Lt unverified"
+      "evidence": "n05 (5) + n06 ordering + n09 BF16: math exp/log/sqrt MNBC8+AD rules; nn.mn sigmoid(branch-stable)/silu/tanh/relu; ordering </> only. N10 bounded: BF16 storage contract verified (roundtrip <=2^-9 rel, F32-accumulate SGD step direction) in n09 tests - no native BF16 kernel/GPU mixed-precision path yet"
     },
     {
       "id": "reusable-ad",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N06",
-      "evidence": "crates/mn-core/tests/n06.rs (3 tests) + c12 (6 tests): unary pure fns, f64/rank-2 tensor, grad/jvp/vjp; exp/log/sqrt derivative rules. Bounded: no branching/loops/recursion/custom rules"
+      "evidence": "crates/mn-core/tests/n06.rs (3) + c12 (6): unary pure fns f64/rank-2 grad/jvp/vjp incl exp/log/sqrt. N07 compile-once: engine::CheckedProgram::call with Arg (F64/I64/Bool/TensorF64, finite/shape checked) in runtime.rs; mn-train BatchModel parses+validates once per sample set, weights as runtime tensor arg (entry wrapper). Bounded: VM backend has no parameterized MNBC entry - keeps per-batch source (parity-tested), samples remain literals (no tensor indexing), no branching/loops/recursion in AD graphs"
     },
     {
       "id": "training-runtime",
