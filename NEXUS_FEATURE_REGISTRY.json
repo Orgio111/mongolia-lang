@@ -86,18 +86,21 @@
     },
     {
       "id": "dataset-engine",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N11"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N11",
+      "evidence": "crates/mn-train/src/dataset.rs 7 tests; bounded load (16 MiB/4096 docs/1 MiB per doc), separator split, exact-dedup, CRC-32, deterministic shuffle+split, resumable in-memory cursor. No CLI, no streaming-from-disk, no JSONL/compression."
     },
     {
       "id": "mnmf",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N12"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N12",
+      "evidence": "crates/mn-core/src/model_format.rs MNMF v1: magic/LE/tensor directory/CRC-32, overlap+range+truncation checks, 5 unit tests. Rank<=2 f64 only; no checkpoints, no CLI, no mmap/lazy load."
     },
     {
       "id": "nexus-model",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N14-N15"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N13-N15",
+      "evidence": "std/ai/byte.mn + reflex.mn (scalar GRU fold) + global.mn (fixed patch-8 decay context); crates/mn-core/tests/n13.rs 4 tests incl. causality + interpreter/VM parity. Scalar reference only: pseudo-embedding, no learned weights, no Transformer Nano, no training."
     },
     {
       "id": "counterfactual-router",

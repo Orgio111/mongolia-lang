@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod dataset;
 mod io;
 mod model;
 mod optim;

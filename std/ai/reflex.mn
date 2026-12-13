@@ -1,0 +1,59 @@
+module std::ai::reflex;
+import std::ai::byte as byt;
+import std::collections as c;
+import std::error as e;
+import std::nn as nn;
+
+// NEXUS Reflex (N14): one-layer GRU over the raw byte stream.
+//
+// The language has immutable bindings and no assignment, so sequence state
+// is threaded by recursion: `fold` carries the hidden vector value through
+// the tail. Depth is bounded by MAX_DEPTH at runtime; callers should chunk
+// long documents. Hidden state is a scalar summary in this reference form
+// (fixed 1-D GRU): the full vector form depends on the N02 tensor engine.
+//
+// GRU cell (h = hidden, x = byte embedding scalar):
+//   z = sigmoid(wz*x + uz*h + bz)          update gate
+//   r = sigmoid(wr*x + ur*h + br)          reset gate
+//   n = tanh(wn*x + un*(r*h) + bn)         candidate
+//   h' = (1-z)*n + z*h
+pub fn gru_cell(x: f64, h: f64, wz: f64, wr: f64, wn: f64, uz: f64, ur: f64, un: f64, bz: f64, br: f64, bn: f64) -> f64 {
+    let z = nn::sigmoid(wz * x + uz * h + bz);
+    let r = nn::sigmoid(wr * x + ur * h + br);
+    let n = nn::tanh(wn * x + un * (r * h) + bn);
+    return (1.0 - z) * n + z * h;
+}
+
+// Byte embedding: deterministic pseudo-embedding of a byte id into (-1, 1).
+// (Real learned embeddings await the N02 tensor engine; this keeps the
+// reflex pipeline end-to-end and differentiable in the scalar sense.)
+pub fn embed(b: i64) -> f64 {
+    let m = 2000003;
+    let h0 = b * 1103515245 + 12345;
+    let h = h0 - (h0 / m) * m;
+    return f64(h) / 1000001.0 - 1.0;
+}
+
+// Fold a byte vector through the GRU cell. `bytes` are raw byte ids
+// (see std::ai::byte). Recursion carries the state — no mutation exists.
+pub fn fold(bytes: Vec<i64>, h0: f64, wz: f64, wr: f64, wn: f64, uz: f64, ur: f64, un: f64, bz: f64, br: f64, bn: f64) -> f64 {
+    return fold_from(bytes, 0, h0, wz, wr, wn, uz, ur, un, bz, br, bn);
+}
+
+fn fold_from(bytes: Vec<i64>, i: i64, h: f64, wz: f64, wr: f64, wn: f64, uz: f64, ur: f64, un: f64, bz: f64, br: f64, bn: f64) -> f64 {
+    if len_of(bytes) < i + 1 {
+        return h;
+    }
+    let b = byte_at(bytes, i);
+    let x = embed(b);
+    let h2 = gru_cell(x, h, wz, wr, wn, uz, ur, un, bz, br, bn);
+    return fold_from(bytes, i + 1, h2, wz, wr, wn, uz, ur, un, bz, br, bn);
+}
+
+fn len_of(bytes: Vec<i64>) -> i64 {
+    return c::len(bytes);
+}
+
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), byt::pad());
+}

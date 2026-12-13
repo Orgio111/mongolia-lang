@@ -129,6 +129,9 @@ impl Sources {
                     "std::math" => include_str!("../../../../std/math.mn").into(),
                     "std::nn" => include_str!("../../../../std/nn.mn").into(),
                     "std::tensor" => include_str!("../../../../std/tensor.mn").into(),
+                    "std::ai::byte" => include_str!("../../../../std/ai/byte.mn").into(),
+                    "std::ai::reflex" => include_str!("../../../../std/ai/reflex.mn").into(),
+                    "std::ai::global" => include_str!("../../../../std/ai/global.mn").into(),
                     p if p == "std" || p.starts_with("std::") => {
                         return Err(error(i.span, "E_MODULE", "unknown standard module"))
                     }

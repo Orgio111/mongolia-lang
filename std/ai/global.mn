@@ -1,0 +1,90 @@
+module std::ai::global;
+import std::collections as c;
+import std::error as e;
+import std::math as math;
+import std::nn as nn;
+
+// NEXUS Global Core reference (N15): fixed-size causal patching.
+//
+// Bytes are grouped into fixed patches of `patch` bytes (default 8). Each
+// patch is summarized by the mean of its byte embeddings (the latent), and
+// latents attend causally to earlier latents with decayed weights:
+//   context[t] = sum_{s<=t} alpha^(t-s) * latent[s]
+// This is the verified reference semantics the optimized transformer must
+// match; it deliberately materializes nothing beyond the running context.
+pub fn patch_size() -> i64 {
+    return 8;
+}
+
+pub fn decay() -> f64 {
+    return 0.9;
+}
+
+fn embed(b: i64) -> f64 {
+    let m = 2000003;
+    let h0 = b * 1103515245 + 12345;
+    let h = h0 - (h0 / m) * m;
+    return f64(h) / 1000001.0 - 1.0;
+}
+
+// Number of complete patches in `n` bytes (trailing partial patch counts).
+pub fn patch_count(n: i64, patch: i64) -> i64 {
+    if patch < 1 {
+        return 0;
+    }
+    if n < 1 {
+        return 0;
+    }
+    return (n + patch - 1) / patch;
+}
+
+// Mean embedding of patch `p` (bytes [p*patch, (p+1)*patch) intersected).
+pub fn patch_latent(bytes: Vec<i64>, p: i64, patch: i64) -> f64 {
+    return latent_from(bytes, p, patch, p * patch, 0.0, 0);
+}
+
+fn latent_from(bytes: Vec<i64>, p: i64, patch: i64, i: i64, acc: f64, cnt: i64) -> f64 {
+    let end = i64_min(len_of(bytes), (p + 1) * patch);
+    if end < i + 1 {
+        if cnt == 0 {
+            return 0.0;
+        }
+        return acc / f64(cnt);
+    }
+    let b = byte_at(bytes, i);
+    return latent_from(bytes, p, patch, i + 1, acc + embed(b), cnt + 1);
+}
+
+// Causal context at patch `t`: decay-weighted sum of latents 0..=t.
+pub fn context_at(bytes: Vec<i64>, t: i64, patch: i64) -> f64 {
+    return context_from(bytes, t, patch, 0, 1.0, 0.0);
+}
+
+fn context_from(bytes: Vec<i64>, t: i64, patch: i64, s: i64, w: f64, acc: f64) -> f64 {
+    if s > t {
+        return acc;
+    }
+    let lat = patch_latent(bytes, s, patch);
+    return context_from(bytes, t, patch, s + 1, w * decay(), acc + w * lat);
+}
+
+// Next-byte score at patch granularity: silu(context) — a scalar stand-in
+// for the decoder head until the vector global core lands (N02 tensors).
+pub fn next_score(bytes: Vec<i64>, t: i64, patch: i64) -> f64 {
+    return nn::silu(context_at(bytes, t, patch));
+}
+
+fn len_of(bytes: Vec<i64>) -> i64 {
+    return c::len(bytes);
+}
+
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), 258); // PAD
+}
+
+fn i64_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
