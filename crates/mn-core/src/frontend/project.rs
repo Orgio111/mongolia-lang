@@ -122,7 +122,7 @@ impl Sources {
             }
             if !units.contains_key(&i.path) {
                 let contents = match i.path.as_str() {
-                    "std::collections" | "std::string" | "std::error" => {
+                    "std::collections" | "std::string" | "std::error" | "std::hardware" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),

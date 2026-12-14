@@ -15,6 +15,12 @@ fn buffer<T>(len: usize, span: &Span) -> Result<Vec<T>, Error> {
         .map_err(|_| error(span, "E_ALLOCATION", "collection allocation failed"))?;
     Ok(out)
 }
+fn hardware_profile() -> &'static crate::hardware::HardwareProfile {
+    static PROFILE: std::sync::OnceLock<crate::hardware::HardwareProfile> =
+        std::sync::OnceLock::new();
+    PROFILE.get_or_init(|| crate::hardware::detect(std::time::Duration::from_secs(5)))
+}
+
 pub(super) fn apply<'a>(
     op: Builtin,
     args: &[V<'a>],
@@ -171,6 +177,19 @@ pub(super) fn apply_on<'a>(
         (Exp, [V::Float(x)]) => V::Float(x.exp()),
         (Log, [V::Float(x)]) => V::Float(x.ln()),
         (Sqrt, [V::Float(x)]) => V::Float(x.sqrt()),
+        (HwAvx2, []) => V::Bool(hardware_profile().features.avx2),
+        (HwFma, []) => V::Bool(hardware_profile().features.fma),
+        (HwAvxVnni, []) => V::Bool(hardware_profile().features.avx_vnni),
+        (HwCores, []) => V::Int(hardware_profile().logical_cores as i64),
+        (HwGpuName, []) => V::Str(
+            hardware_profile()
+                .gpu
+                .as_ref()
+                .map(|g| g.0.clone())
+                .unwrap_or_default()
+                .into(),
+        ),
+        (HwNvcc, []) => V::Bool(hardware_profile().nvcc_present),
         _ => {
             return Err(error(
                 span,

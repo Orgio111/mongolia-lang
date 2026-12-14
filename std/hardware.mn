@@ -1,0 +1,5 @@
+// std::hardware is a builtin-backed module (like std::collections):
+// avx2/fma/avx_vnni/cores/gpu_name/nvcc are MNBC9 builtins resolved by
+// name in the frontend, answered from runtime CPUID detection.
+// No source-level definitions live here; this file documents the surface.
+module std::hardware;

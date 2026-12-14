@@ -1,8 +1,8 @@
 {
   "registry": "nexus",
-  "version": "0.1.0",
-  "head_at_audit": "c639fabe7067bd96e84c54a855d35aa5438d895b",
-  "captured_at": "2026-12-13",
+  "version": "0.2.0",
+  "head_at_audit": "6640dea09333f45f5c31d18a9f7a9e8f86a0dd94",
+  "captured_at": "2026-12-15",
   "classifications": [
     "IMPLEMENTED_AND_VERIFIED",
     "IMPLEMENTED_PARTIAL",
@@ -10,13 +10,7 @@
     "NOT_IMPLEMENTED",
     "EXPERIMENTAL",
     "BLOCKED",
-    "DEFERRED_BY_DESIGN",
-    {
-      "id": "cpu-hardware-detection",
-      "status": "IMPLEMENTED_PARTIAL",
-      "phase": "N08",
-      "evidence": "crates/mn-core/src/hardware.rs + mn hardware/--json CLI; this host (i5-13420H): avx2=yes fma=yes avx_vnni=yes (std is_x86_feature_detected), 12 logical cores. Bounded: detection only - no AVX2/FMA/VNNI kernels or P/E scheduling yet, no std binding"
-    }
+    "DEFERRED_BY_DESIGN"
   ],
   "features": [
     {
@@ -31,8 +25,9 @@
     },
     {
       "id": "ndim-dynamic-tensor",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N02"
+      "status": "BLOCKED",
+      "phase": "N02",
+      "evidence": "Type system is static rank-2 only (frontend/parser.rs dimension() bounds 1..=1000000, Type::Tensor(r,c) with compile-time constants). N-dimensional/dynamic/symbolic shapes require a type-system redesign (shape expressions in types), which is out of scope for this pass; rank-2 static tensors remain the executable tensor type. Recorded BLOCKED rather than partial."
     },
     {
       "id": "numeric-types",
@@ -42,13 +37,15 @@
     },
     {
       "id": "buffer-ownership-views",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N03"
+      "status": "BLOCKED",
+      "phase": "N03",
+      "evidence": "Only bounded explicit move for local/parameter strings and rank-2 tensors exists (C05-R2). General owned buffers, safe views, alias validation and device tensor ownership do not exist; implementing them is a memory-model redesign. Recorded BLOCKED."
     },
     {
       "id": "while-closures-collections",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N04"
+      "status": "BLOCKED",
+      "phase": "N04",
+      "evidence": "while/Mongolian loop keyword is reserved in the lexer only; no parser/checker/HIR/interpreter/VM support. Assignment, closures and generic collections are likewise absent (immutable variables, i64-only collections). Each needs parser+checker+HIR+backends+MNBC work. Recorded BLOCKED."
     },
     {
       "id": "nn-primitives",
@@ -69,9 +66,16 @@
       "evidence": "mn-train 7-param source-gen model"
     },
     {
+      "id": "cpu-hardware-detection",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N08",
+      "evidence": "crates/mn-core/src/hardware.rs + mn hardware/--json + mn ai hardware/devices; this host (i5-13420H): avx2=yes fma=yes avx_vnni=yes (std is_x86_feature_detected), 12 logical cores, RTX 4050 sm_89 via nvidia-smi. std::hardware Mongolia binding (MNBC 9, builtins 35-40) answered from cached detection; crates/mn-core/tests/n08.rs 4 tests (interpreter/VM parity, gpu_name, arg rejection, dispatch). Bounded: P/E-core scheduling and thermal telemetry absent."
+    },
+    {
       "id": "cpu-simd",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N08"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N08",
+      "evidence": "crates/mn-core/src/simd.rs: scalar reference plus runtime-dispatched AVX2, AVX2+FMA FP32 dot/matvec and INT8 dot (AVX2 widening; AVX-VNNI arm uses the same widening kernel because stdarch exposes only the AVX-512 EVEX VPDPBUSD which SIGILLs without AVX-512). INT8 path uses +128 offset with exact i64 correction; tails/empty/non-multiple lengths handled; 8 unit tests incl. exact INT8 parity vs scalar on this host, length/shape errors. Bounded: no INT4 execution kernel (pack/unpack + dequant only), no fused dequant+GEMM, no P/E scheduling, crate unsafe_code policy is warn with allow confined to simd module."
     },
     {
       "id": "cuda-runtime",
@@ -81,20 +85,21 @@
     },
     {
       "id": "mixed-precision",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N10"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N10",
+      "evidence": "CPU contract in crates/mn-core/src/simd.rs: dot_bf16/dot_fp16/matvec_bf16/matvec_fp16 store u16 narrow bits and accumulate in f32 (N01 conversions in engine/values.rs now pub(crate)); tolerance tests vs f32 reference (bf16 rel ~2^-7 bound, fp16 tighter) plus exact small-integer cases. Bounded: CUDA BF16/FP16 Tensor Core execution is BLOCKED on the one-op f64 worker (no persistent context, no mixed-precision training loop); no loss scaling implemented because no FP16 GPU trainer exists."
     },
     {
       "id": "dataset-engine",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N11",
-      "evidence": "crates/mn-train/src/dataset.rs 7 tests; bounded load (16 MiB/4096 docs/1 MiB per doc), separator split, exact-dedup, CRC-32, deterministic shuffle+split, resumable in-memory cursor. No CLI, no streaming-from-disk, no JSONL/compression."
+      "evidence": "crates/mn-train/src/dataset.rs 10 tests; bounded load (16 MiB/4096 docs/1 MiB per doc), separator split, exact-dedup, CRC-32, deterministic shuffle+split, resumable in-memory cursor. JSONL supported via load_jsonl/from_jsonl_bytes (bare string or {\"text\":...} lines, full escape + surrogate-pair handling, bounded); mn-train dataset-info PATH [--jsonl] CLI prints documents/bytes/checksum/duplicates. Bounded: no streaming-from-disk (whole bounded file in memory), no compression."
     },
     {
       "id": "mnmf",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N12",
-      "evidence": "crates/mn-core/src/model_format.rs MNMF v1: magic/LE/tensor directory/CRC-32, overlap+range+truncation checks, 5 unit tests. Rank<=2 f64 only; no checkpoints, no CLI, no mmap/lazy load."
+      "evidence": "crates/mn-core/src/model_format.rs MNMF v1: magic/LE/tensor directory/CRC-32, overlap+range+truncation checks, 5 unit tests. Rank<=2 f64 only; nexus checkpoints save/load optimizer+cursor state (crates/mn-train/src/nexus.rs); mn ai inspect MODEL CLI prints architecture/parameters/tensors (256 MiB bound). Bounded: no mmap/lazy load, no INT8/INT4 tensor dtypes in the format."
     },
     {
       "id": "nexus-model",
@@ -134,14 +139,15 @@
     },
     {
       "id": "quantization",
-      "status": "NOT_IMPLEMENTED",
-      "phase": "N22"
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "N22",
+      "evidence": "crates/mn-core/src/simd.rs: symmetric per-row INT8 quantize/dequantize + matvec_i8 on the dispatched INT8 kernel; INT4 pack/unpack (offset-8 nibbles, odd tail) + per-row INT4 quantize with scales; 2 unit tests (roundtrip bounds, matvec tolerance vs f32, error cases). Bounded: no calibration datasets, no GPTQ/AWQ/QAT, no fused dequant+GEMM kernel, MNMF has no quantized dtypes - quantization is a runtime library surface, not yet a stored-model path."
     },
     {
       "id": "mn-ai-cli",
-      "status": "NOT_IMPLEMENTED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N07+",
-      "evidence": "mn-cli has no ai subcommand"
+      "evidence": "mn ai hardware [--json] / mn ai devices / mn ai inspect MODEL in crates/mn-cli (delegate to hardware::detect and model_format::read_model); mn-train nexus-train/nexus-resume/nexus-eval/dataset-info cover training. Bounded: no mn ai train/generate/quantize/benchmark/profile commands - those need functionality that does not exist yet and are not stubbed."
     },
     {
       "id": "jit",

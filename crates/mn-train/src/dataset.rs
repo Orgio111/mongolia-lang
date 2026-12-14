@@ -32,6 +32,214 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// Extract a document from one JSONL line: either a bare JSON string or an
+/// object whose `"text"` field is a string. Returns the document bytes.
+fn extract_json_text(line: &str, lineno: usize) -> Result<Vec<u8>, String> {
+    let b = line.as_bytes();
+    if b.first() == Some(&b'"') {
+        let (s, end) = parse_json_string(line, 0, lineno)?;
+        if end != b.len() {
+            return Err(format!("line {lineno}: trailing data after JSON string"));
+        }
+        return Ok(s.into_bytes());
+    }
+    if b.first() == Some(&b'{') {
+        let mut i = 1;
+        loop {
+            i = skip_ws(b, i);
+            if b.get(i) == Some(&b'}') {
+                return Err(format!("line {lineno}: object has no \"text\" field"));
+            }
+            if b.get(i) != Some(&b'"') {
+                return Err(format!("line {lineno}: expected object key"));
+            }
+            let (key, next) = parse_json_string(line, i, lineno)?;
+            i = skip_ws(b, next);
+            if b.get(i) != Some(&b':') {
+                return Err(format!("line {lineno}: expected ':' after key"));
+            }
+            i = skip_ws(b, i + 1);
+            if key == "text" {
+                if b.get(i) != Some(&b'"') {
+                    return Err(format!("line {lineno}: \"text\" must be a string"));
+                }
+                let (s, _) = parse_json_string(line, i, lineno)?;
+                return Ok(s.into_bytes());
+            }
+            // skip one JSON value (string / number / literal / nested)
+            i = skip_json_value(line, i, lineno)?;
+            i = skip_ws(b, i);
+            if b.get(i) == Some(&b',') {
+                i += 1;
+                continue;
+            }
+            if b.get(i) == Some(&b'}') {
+                return Err(format!("line {lineno}: object has no \"text\" field"));
+            }
+            return Err(format!("line {lineno}: expected ',' or '}}'"));
+        }
+    }
+    Err(format!("line {lineno}: expected JSON string or object"))
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && matches!(b[i], b' ' | b'\t') {
+        i += 1;
+    }
+    i
+}
+
+/// Skip one JSON value starting at `i`; returns the index just past it.
+fn skip_json_value(line: &str, i: usize, lineno: usize) -> Result<usize, String> {
+    let b = line.as_bytes();
+    match b.get(i) {
+        Some(b'"') => parse_json_string(line, i, lineno).map(|(_, end)| end),
+        Some(b'{') => {
+            let mut depth = 0usize;
+            let mut j = i;
+            while j < b.len() {
+                match b[j] {
+                    b'"' => {
+                        j = parse_json_string(line, j, lineno)?.1;
+                        continue;
+                    }
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok(j + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            Err(format!("line {lineno}: unterminated object"))
+        }
+        Some(b'[') => {
+            let mut depth = 0usize;
+            let mut j = i;
+            while j < b.len() {
+                match b[j] {
+                    b'"' => {
+                        j = parse_json_string(line, j, lineno)?.1;
+                        continue;
+                    }
+                    b'[' => depth += 1,
+                    b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok(j + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            Err(format!("line {lineno}: unterminated array"))
+        }
+        Some(b't') if line[i..].starts_with("true") => Ok(i + 4),
+        Some(b'f') if line[i..].starts_with("false") => Ok(i + 5),
+        Some(b'n') if line[i..].starts_with("null") => Ok(i + 4),
+        Some(c) if c.is_ascii_digit() || *c == b'-' => {
+            let mut j = i;
+            while j < b.len() && matches!(b[j], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E') {
+                j += 1;
+            }
+            Ok(j)
+        }
+        _ => Err(format!("line {lineno}: invalid JSON value")),
+    }
+}
+
+/// Parse a JSON string starting at byte `start` (must point at `"`).
+/// Returns the decoded text and the byte index just past the closing quote.
+fn parse_json_string(line: &str, start: usize, lineno: usize) -> Result<(String, usize), String> {
+    let b = line.as_bytes();
+    if b.get(start) != Some(&b'"') {
+        return Err(format!("line {lineno}: expected string"));
+    }
+    let mut out = String::new();
+    let mut i = start + 1;
+    while i < b.len() {
+        match b[i] {
+            b'"' => return Ok((out, i + 1)),
+            b'\\' => {
+                i += 1;
+                match b.get(i) {
+                    Some(b'"') => out.push('"'),
+                    Some(b'\\') => out.push('\\'),
+                    Some(b'/') => out.push('/'),
+                    Some(b'b') => out.push('\u{0008}'),
+                    Some(b'f') => out.push('\u{000C}'),
+                    Some(b'n') => out.push('\n'),
+                    Some(b'r') => out.push('\r'),
+                    Some(b't') => out.push('\t'),
+                    Some(b'u') => {
+                        let hex = line
+                            .get(i + 1..i + 5)
+                            .ok_or_else(|| format!("line {lineno}: bad \\u escape"))?;
+                        let mut cp = u32::from_str_radix(hex, 16)
+                            .map_err(|_| format!("line {lineno}: bad \\u escape"))?;
+                        i += 4;
+                        if (0xD800..0xDC00).contains(&cp) {
+                            // high surrogate: expect a following low surrogate
+                            if b.get(i + 1) == Some(&b'\\') && b.get(i + 2) == Some(&b'u') {
+                                let hex2 = line
+                                    .get(i + 3..i + 7)
+                                    .ok_or_else(|| format!("line {lineno}: bad surrogate pair"))?;
+                                let lo = u32::from_str_radix(hex2, 16)
+                                    .map_err(|_| format!("line {lineno}: bad surrogate pair"))?;
+                                if !(0xDC00..0xE000).contains(&lo) {
+                                    return Err(format!("line {lineno}: bad surrogate pair"));
+                                }
+                                cp = 0x1_0000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                                i += 6;
+                            } else {
+                                return Err(format!("line {lineno}: unpaired surrogate"));
+                            }
+                        } else if (0xDC00..0xE000).contains(&cp) {
+                            return Err(format!("line {lineno}: unpaired surrogate"));
+                        }
+                        out.push(
+                            char::from_u32(cp)
+                                .ok_or_else(|| format!("line {lineno}: bad \\u escape"))?,
+                        );
+                    }
+                    _ => return Err(format!("line {lineno}: invalid escape")),
+                }
+                i += 1;
+            }
+            c if c < 0x20 => {
+                return Err(format!("line {lineno}: control character in string"));
+            }
+            _ => {
+                // copy one UTF-8 char verbatim
+                let ch_len = utf8_len(b[i]);
+                let end = i + ch_len;
+                let chunk = line
+                    .get(i..end)
+                    .ok_or_else(|| format!("line {lineno}: invalid UTF-8"))?;
+                out.push_str(chunk);
+                i = end;
+            }
+        }
+    }
+    Err(format!("line {lineno}: unterminated string"))
+}
+
+fn utf8_len(first: u8) -> usize {
+    if first < 0x80 {
+        1
+    } else if first >= 0xF0 {
+        4
+    } else if first >= 0xE0 {
+        3
+    } else {
+        2
+    }
+}
+
 /// xorshift64* — deterministic PRNG for shuffling/splitting.
 pub struct Rng(u64);
 
@@ -79,6 +287,71 @@ pub struct ByteDataset {
 }
 
 impl ByteDataset {
+    /// Load JSONL from `path`: one document per line, each line either a JSON
+    /// string or an object with a `"text"` string field. Bounded by the same
+    /// limits as [`Self::load`]; malformed lines are errors, never panics.
+    pub fn load_jsonl(path: &Path) -> Result<Self, String> {
+        let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("{}: expected a regular file", path.display()));
+        }
+        if meta.len() > MAX_BYTES as u64 {
+            return Err(format!(
+                "{}: exceeds {MAX_BYTES}-byte load limit",
+                path.display()
+            ));
+        }
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if bytes.len() > MAX_BYTES {
+            return Err("input exceeds the load limit".into());
+        }
+        Self::from_jsonl_bytes(&bytes)
+    }
+
+    /// Build a dataset from JSONL bytes held in memory.
+    pub fn from_jsonl_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() > MAX_BYTES {
+            return Err(format!("input exceeds {MAX_BYTES}-byte limit"));
+        }
+        let mut raw_docs: Vec<Vec<u8>> = Vec::new();
+        for (i, raw_line) in bytes.split(|b| *b == b'\n').enumerate() {
+            let line = std::str::from_utf8(raw_line)
+                .map_err(|e| format!("line {}: invalid UTF-8 ({e})", i + 1))?;
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            raw_docs.push(extract_json_text(line, i + 1)?);
+        }
+        if raw_docs.len() > MAX_DOCUMENTS {
+            return Err(format!("exceeds {MAX_DOCUMENTS}-document limit"));
+        }
+        let mut documents: Vec<Vec<u8>> = Vec::new();
+        let mut dropped = 0usize;
+        for doc in raw_docs {
+            if doc.len() > MAX_DOCUMENT_BYTES {
+                return Err(format!("document exceeds {MAX_DOCUMENT_BYTES}-byte limit"));
+            }
+            if documents.contains(&doc) {
+                dropped += 1;
+                continue;
+            }
+            documents.push(doc);
+        }
+        if documents.is_empty() {
+            return Err("no documents in input".into());
+        }
+        let mut checksum = 0u32;
+        for doc in &documents {
+            checksum = checksum.wrapping_add(crc32(doc));
+        }
+        Ok(Self {
+            documents,
+            checksum,
+            duplicates_dropped: dropped,
+        })
+    }
+
     /// Load raw bytes from `path`. If `separator` is `Some(b)`, documents are
     /// split on that byte (empty documents are dropped); otherwise the whole
     /// file is one document. Exact duplicates are dropped keeping first
@@ -132,7 +405,7 @@ impl ByteDataset {
             if doc.len() > MAX_DOCUMENT_BYTES {
                 return Err(format!("document exceeds {MAX_DOCUMENT_BYTES}-byte limit"));
             }
-            if documents.iter().any(|d| d.as_slice() == doc) {
+            if documents.contains(&doc.to_vec()) {
                 dropped += 1;
                 continue;
             }
@@ -282,6 +555,33 @@ mod tests {
         let mut resumed = ds.cursor(pos).unwrap();
         assert_eq!(resumed.next_index(), 2);
         assert_eq!(resumed.next_index(), 0); // wraps
+    }
+
+    #[test]
+    fn jsonl_strings_and_text_objects() {
+        let input = b"\"hello\"\n{\"text\": \"world\", \"lang\": \"mn\"}\n\"hello\"\n\n";
+        let ds = ByteDataset::from_jsonl_bytes(input).unwrap();
+        assert_eq!(ds.documents, vec![b"hello".to_vec(), b"world".to_vec()]);
+        assert_eq!(ds.duplicates_dropped, 1);
+    }
+
+    #[test]
+    fn jsonl_escapes_and_unicode() {
+        let ds = ByteDataset::from_jsonl_bytes(b"{\"text\": \"a\\nb \\u0041\"}\n").unwrap();
+        assert_eq!(ds.documents, vec![b"a\nb A".to_vec()]);
+        let ds2 =
+            ByteDataset::from_jsonl_bytes("{\"text\": \"\\uD83D\\uDE00\"}\n".as_bytes()).unwrap();
+        assert_eq!(ds2.documents, vec!["\u{1F600}".as_bytes().to_vec()]);
+    }
+
+    #[test]
+    fn jsonl_malformed_lines_are_errors() {
+        assert!(ByteDataset::from_jsonl_bytes(b"{\"text\": 42}\n").is_err());
+        assert!(ByteDataset::from_jsonl_bytes(b"{\"other\": \"x\"}\n").is_err());
+        assert!(ByteDataset::from_jsonl_bytes(b"\"unterminated\n").is_err());
+        assert!(ByteDataset::from_jsonl_bytes(b"not json\n").is_err());
+        assert!(ByteDataset::from_jsonl_bytes(b"\"bad \\q\"\n").is_err());
+        assert!(ByteDataset::from_jsonl_bytes(b"").is_err());
     }
 
     #[test]

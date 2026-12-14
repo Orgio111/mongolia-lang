@@ -16,7 +16,7 @@ pub(crate) enum Backend {
 }
 
 type Failure = (u8, String);
-const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]";
+const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train dataset-info PATH [--jsonl]";
 
 fn usage(msg: impl Into<String>) -> Failure {
     (2, msg.into())
@@ -91,6 +91,31 @@ fn execute(args: &[String]) -> Result<String, Failure> {
     }
     if matches!(cmd.as_str(), "nexus-train" | "nexus-resume" | "nexus-eval") {
         return nexus_execute(cmd, rest);
+    }
+    if cmd == "dataset-info" {
+        let (path, flags): (&Path, &[String]) = match rest {
+            [p] => (Path::new(p), &[]),
+            [p, f] => (Path::new(p), std::slice::from_ref(f)),
+            _ => return Err(usage(HELP)),
+        };
+        let _ = flags;
+        let jsonl = rest.iter().any(|a| a == "--jsonl");
+        if rest.iter().any(|a| a.starts_with("--") && a != "--jsonl") {
+            return Err(usage(HELP));
+        }
+        let ds = if jsonl {
+            dataset::ByteDataset::load_jsonl(path)
+        } else {
+            dataset::ByteDataset::load(path, Some(b'\n'))
+        }
+        .map_err(failed)?;
+        return Ok(format!(
+            "documents={} bytes={} checksum={:#010x} duplicates_dropped={}",
+            ds.documents.len(),
+            ds.total_bytes(),
+            ds.checksum,
+            ds.duplicates_dropped
+        ));
     }
     let [input, output, flags @ ..] = rest else {
         return Err(usage(HELP));

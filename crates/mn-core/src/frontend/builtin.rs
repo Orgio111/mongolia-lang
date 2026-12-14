@@ -49,7 +49,13 @@ operations! {
 31 AdCell (2),
 32 Exp "std::math::exp" (1),
 33 Log "std::math::log" (1),
-34 Sqrt "std::math::sqrt" (1)
+34 Sqrt "std::math::sqrt" (1),
+35 HwAvx2 "std::hardware::avx2" (0),
+36 HwFma "std::hardware::fma" (0),
+37 HwAvxVnni "std::hardware::avx_vnni" (0),
+38 HwCores "std::hardware::cores" (0),
+39 HwGpuName "std::hardware::gpu_name" (0),
+40 HwNvcc "std::hardware::nvcc" (0)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -72,12 +78,17 @@ impl Builtin {
             | (Rows | Cols, [Tensor(..)]) => I64,
             (MapNew, []) | (Put, [MapI64, I64, I64]) => MapI64,
             (SetNew, []) | (Insert, [SetI64, I64]) => SetI64,
-            (Contains, [SetI64, I64]) | (IsOk, [ResultI64]) | (IsSome, [OptionI64]) => Bool,
+            (Contains, [SetI64, I64])
+            | (IsOk, [ResultI64])
+            | (IsSome, [OptionI64])
+            | (HwAvx2 | HwFma | HwAvxVnni | HwNvcc, []) => Bool,
             (CheckedDiv, [I64, I64]) | (OkInt | ErrInt, [I64]) => ResultI64,
             (ErrorCode, [ResultI64]) => OptionI64,
             (Transpose, [Tensor(r, c)]) => Tensor(*c, *r),
             (Exp | Log | Sqrt, [F64]) => F64,
             (Sum, [Tensor(..)]) | (AdCell, [Tensor(..), I64]) => F64,
+            (HwCores, []) => I64,
+            (HwGpuName, []) => String,
             (AdFill, [Tensor(r, c), F64]) => Tensor(*r, *c),
             _ => {
                 return Err(error(

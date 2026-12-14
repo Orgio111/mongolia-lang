@@ -447,15 +447,15 @@ pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value
         )),
     }
 }
-pub(super) fn bf16_from_f32(v: f32) -> u16 {
+pub(crate) fn bf16_from_f32(v: f32) -> u16 {
     // Round-to-nearest-even: add 0x7FFF + lsb before truncating to top 16 bits
     let bits = v.to_bits().wrapping_add(0x7FFF + ((v.to_bits() >> 16) & 1));
     (bits >> 16) as u16
 }
-pub(super) fn f32_from_bf16(v: u16) -> f32 {
+pub(crate) fn f32_from_bf16(v: u16) -> f32 {
     f32::from_bits((v as u32) << 16)
 }
-pub(super) fn f16_from_f32(v: f32) -> u16 {
+pub(crate) fn f16_from_f32(v: f32) -> u16 {
     // IEEE 754 half conversion with round-to-nearest-even
     let bits = v.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
@@ -504,7 +504,7 @@ pub(super) fn f16_from_f32(v: f32) -> u16 {
     }
     sign | (((exp as u16) << 10) | (rounded as u16))
 }
-pub(super) fn f32_from_f16(v: u16) -> f32 {
+pub(crate) fn f32_from_f16(v: u16) -> f32 {
     let sign = ((v >> 15) & 1) as u32;
     let exp = ((v >> 10) & 0x1f) as i32;
     let frac = (v & 0x3ff) as u32;

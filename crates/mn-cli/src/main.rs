@@ -176,7 +176,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -223,6 +223,72 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     .map_err(|e| (2, e.to_string()))?;
             }
             Ok(())
+        }
+        "ai" if args.len() >= 2 => {
+            let sub = args[1].to_str().unwrap_or("");
+            match sub {
+                "hardware" | "devices" => {
+                    if args.len() > 3
+                        || (args.len() == 3 && args[2] != "--json")
+                        || (sub == "devices" && args.len() == 3)
+                    {
+                        return Err((2, usage.to_owned()));
+                    }
+                    let profile = mn_core::hardware::detect(std::time::Duration::from_secs(5));
+                    if args.len() == 3 {
+                        let f = &profile.features;
+                        let gpu = profile.gpu.as_ref().map_or("null".to_owned(), |(n, cc, t, fr, d)| {
+                            format!("{{\"name\":\"{}\",\"compute_capability\":\"{}\",\"memory_total_mib\":{},\"memory_free_mib\":{},\"driver\":\"{}\"}}", n.replace('"', "'"), cc, t, fr, d)
+                        });
+                        writeln!(
+                            std::io::stdout(),
+                            "{{\"cpu_model\":\"{}\",\"logical_cores\":{},\"avx2\":{},\"fma\":{},\"avx_vnni\":{},\"nvcc_present\":{},\"gpu\":{}}}",
+                            profile.cpu_model.replace('"', "'"),
+                            profile.logical_cores,
+                            f.avx2,
+                            f.fma,
+                            f.avx_vnni,
+                            profile.nvcc_present,
+                            gpu
+                        )
+                        .map_err(|e| (2, e.to_string()))?;
+                    } else {
+                        write!(std::io::stdout(), "{}", mn_core::hardware::render(&profile))
+                            .map_err(|e| (2, e.to_string()))?;
+                    }
+                    Ok(())
+                }
+                "inspect" if args.len() == 3 => {
+                    use std::io::Read as _;
+                    let path = Path::new(&args[2]);
+                    let mut bytes = Vec::new();
+                    fs::File::open(path)
+                        .and_then(|f| f.take(256 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+                        .map_err(|e| (2, e.to_string()))?;
+                    if bytes.len() > 256 * 1024 * 1024 {
+                        return Err((2, "model exceeds 256 MiB inspect limit".into()));
+                    }
+                    let model = mn_core::model_format::read_model(&bytes, &[])
+                        .map_err(|e| (1, e.to_string()))?;
+                    let params = model.parameter_count().map_err(|e| (1, e.to_string()))?;
+                    writeln!(std::io::stdout(), "architecture={}", model.architecture)
+                        .map_err(|e| (2, e.to_string()))?;
+                    writeln!(std::io::stdout(), "parameters={params}")
+                        .map_err(|e| (2, e.to_string()))?;
+                    for t in &model.tensors {
+                        writeln!(
+                            std::io::stdout(),
+                            "tensor {} shape={:?} elements={}",
+                            t.name,
+                            t.shape,
+                            t.data.len()
+                        )
+                        .map_err(|e| (2, e.to_string()))?;
+                    }
+                    Ok(())
+                }
+                _ => Err((2, usage.to_owned())),
+            }
         }
         "init" if args.len() <= 2 => {
             let dir = args.get(1).map_or(Path::new("."), Path::new);

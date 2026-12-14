@@ -11,7 +11,7 @@ mod hir;
 pub mod machine;
 mod runtime;
 mod tensor;
-mod values;
+pub(crate) mod values;
 pub use checker::{check, validate};
 pub use runtime::{run, Arg};
 use tensor::area;

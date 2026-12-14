@@ -210,6 +210,21 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                 {
                     version = version.max(8);
                 }
+                Op::Builtin(id, _)
+                    if matches!(
+                        crate::frontend::Builtin::from_id(id),
+                        Some(
+                            crate::frontend::Builtin::HwAvx2
+                                | crate::frontend::Builtin::HwFma
+                                | crate::frontend::Builtin::HwAvxVnni
+                                | crate::frontend::Builtin::HwCores
+                                | crate::frontend::Builtin::HwGpuName
+                                | crate::frontend::Builtin::HwNvcc
+                        )
+                    ) =>
+                {
+                    version = version.max(9);
+                }
                 Op::ForEnter(..)
                 | Op::ForNext(..)
                 | Op::ClearIter
@@ -331,6 +346,7 @@ impl Executable {
             b"MNBC\x06\x00" => 6,
             b"MNBC\x07\x00" => 7,
             b"MNBC\x08\x00" => 8,
+            b"MNBC\x09\x00" => 9,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -414,6 +430,12 @@ impl Executable {
         }
         if version == 7 && required < 7 {
             return Err(invalid("MNBC 7 requires an extended numeric primitive"));
+        }
+        if version == 8 && required < 8 {
+            return Err(invalid("MNBC 8 requires a math primitive"));
+        }
+        if version == 9 && required < 9 {
+            return Err(invalid("MNBC 9 requires a hardware primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));
