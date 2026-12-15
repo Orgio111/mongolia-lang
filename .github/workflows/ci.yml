@@ -9,6 +9,11 @@ permissions:
   contents: read
 jobs:
   test:
+    env:
+      # Clean toolchain flags: host ~/.cargo/config.toml injects nightly
+      # -Zshare-generics + sccache, which break stable CI builds.
+      CARGO_ENCODED_RUSTFLAGS: ''
+      RUSTC_WRAPPER: ''
     strategy:
       fail-fast: false
       matrix:
@@ -22,9 +27,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      # setup-python 3.12 is unavailable on the CachyOS self-hosted runner
+      # (no cache, rolling release). Self-hosted leg uses system python3.
+      - if: runner.environment != 'self-hosted'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
+      - if: runner.environment == 'self-hosted'
+        # System python3 (3.14 on CachyOS); workflows call `python`, which
+        # exists at /usr/bin/python. No sudo: it prompts here and times out.
+        run: python3 --version && python --version
       - run: rustup show
       - run: cargo build --release --workspace --locked
       - run: python -X utf8 scripts/verify.py
@@ -49,6 +61,11 @@ jobs:
   fuzz-and-advisories:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Linux, X64]
+    env:
+      # ~/.cargo/config.toml on the self-hosted host injects nightly-only
+      # flags (-Zshare-generics) and sccache; CI must use a clean toolchain.
+      CARGO_ENCODED_RUSTFLAGS: ''
+      RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -71,21 +88,34 @@ jobs:
           git diff --exit-code -- fuzz/Cargo.lock
   mlir-conformance:
     runs-on: [self-hosted, Linux, X64]
+    env:
+      CARGO_ENCODED_RUSTFLAGS: ''
+      RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y mlir-19-tools llvm-19
+      # Preinstalled LLVM 19.1.7 on the self-hosted host (sudo apt-get needs
+      # a password there and must not be used in CI).
+      - name: Locate preinstalled LLVM 19 tools
+        run: |
+          for d in "$HOME/mn-toolchains/LLVM-19.1.7-Linux-X64/bin" "$HOME/tools/llvm19/bin" /usr/lib/llvm-19/bin; do
+            if [ -x "$d/mlir-opt" ] && [ -x "$d/mlir-cpu-runner" ]; then
+              echo "MN_LLVM19=$d" >> "$GITHUB_ENV"
+              "$d/mlir-opt" --version
+              break
+            fi
+          done
+          test -n "$MN_LLVM19"
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --locked --release -p mn-cli --features mlir
-      - run: python3 scripts/phase16_mlir.py target/release/mn /usr/lib/llvm-19/bin
-      - run: python3 scripts/phase17_native.py target/release/mn /usr/lib/llvm-19/bin --all-levels
+      - run: python3 scripts/phase16_mlir.py target/release/mn "$MN_LLVM19"
+      - run: python3 scripts/phase17_native.py target/release/mn "$MN_LLVM19" --all-levels
       - run: python3 scripts/phase18_kernel_check.py
       - name: Compare explicit MIR branch paths
         env:
-          MN_MLIR_TOOLS: /usr/lib/llvm-19/bin
           MN_MLIR_RUNNER_LIB: /tmp/libmn16_runner.so
         run: |
-          rustc --edition=2021 --crate-type=cdylib -O tools/mlir/runner.rs -o "$MN_MLIR_RUNNER_LIB"
-          cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored
+          MN_MLIR_TOOLS="$MN_LLVM19" rustc --edition=2021 --crate-type=cdylib -O tools/mlir/runner.rs -o "$MN_MLIR_RUNNER_LIB"
+          MN_MLIR_TOOLS="$MN_LLVM19" cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored
