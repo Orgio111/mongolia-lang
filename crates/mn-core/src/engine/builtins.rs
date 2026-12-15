@@ -228,13 +228,29 @@ pub(super) fn apply_on<'a>(
             V::Float(*value)
         }
         (Sum, [V::Dyn(t)]) => {
-            if let Some(device) = worker {
-                return Err(device.device_error(
-                    span,
-                    "dynamic-rank tensor sum has no device kernel; run on CPU",
-                ));
-            }
             fuel.tick(t.elements(), span)?;
+            if let Some(device) = worker {
+                // Rank-2 sums dispatch to the device sum kernel (opcode 6,
+                // dense operands). Rank 1/3/4 has no kernel and fails with
+                // the device's own code; WebGPU rejects opcode 6 itself.
+                if t.rank() != 2 {
+                    return Err(device.device_error(
+                        span,
+                        "dynamic-rank tensor sum above rank 2 has no device kernel; run on CPU",
+                    ));
+                }
+                let dense = t.to_dense(span)?;
+                let mut total = [0.0];
+                super::device::compute(
+                    device,
+                    [6, t.shape[0], t.shape[1], 1],
+                    &dense,
+                    &[],
+                    &mut total,
+                    span,
+                )?;
+                return Ok(V::Float(total[0]));
+            }
             V::Float(t.to_dense(span)?.iter().fold(0.0, |a, b| a + b))
         }
         (Sum, [V::Tensor { data, rows, cols }]) => {
@@ -251,13 +267,32 @@ pub(super) fn apply_on<'a>(
             if t.rank() != 2 {
                 return Err(error(span, "E_SHAPE", "transpose requires a rank-2 tensor"));
             }
+            fuel.tick(t.elements(), span)?;
+            if let Some(super::device::Worker::WebGpu(_)) = worker {
+                // The portable (WebGPU) worker owns the transpose opcode (7,
+                // one-shot MNG1). Densify first: worker needs contiguous f64.
+                let dense = t.to_dense(span)?;
+                let mut out = tensor::allocate(dense.len(), span)?;
+                super::device::compute(
+                    worker.expect("checked"),
+                    [7, t.shape[0], t.shape[1], 0],
+                    &dense,
+                    &[],
+                    &mut out,
+                    span,
+                )?;
+                return Ok(V::Dyn(tensor::TensorData::fresh(
+                    vec![t.shape[1], t.shape[0]],
+                    out,
+                    span,
+                )?));
+            }
             if let Some(device) = worker {
                 return Err(device.device_error(
                     span,
-                    "dynamic-rank tensor transpose has no device kernel; run on CPU",
+                    "dynamic-rank tensor transpose has no CUDA kernel; run on CPU",
                 ));
             }
-            fuel.tick(t.elements(), span)?;
             V::Dyn(t.transpose2())
         }
         (Transpose, [V::Tensor { rows, cols, data }]) => {

@@ -244,22 +244,28 @@ fn cuda_session_protocol_contract() {
     assert_eq!(failure(ADD_SUB, &worker).code, "E_CUDA");
     stop(&directory);
 
-    // Dynamic-rank tensors have no device kernel: an explicit CUDA run
-    // must fail with E_CUDA, never silently compute on CPU. In the VM
-    // the Dyn guard fires before any worker frame is sent, so the fake
-    // worker log must show no operation for these programs.
-    for (name, source) in [
-        ("dynadd", DYN_ADD),
-        ("dynsum", DYN_SUM),
-        ("dyntranspose", DYN_TRANSPOSE),
-    ] {
+    // Rank-2 dynamic tensors NOW dispatch to CUDA for elementwise and Sum.
+    // Only Transpose lacks a CUDA kernel and must fail with E_CUDA.
+    // DYN_ADD and DYN_SUM should succeed and show worker frames.
+    for (name, source) in [("dynadd", DYN_ADD), ("dynsum", DYN_SUM)] {
         let (directory, log, worker) = start(name, "multi");
-        assert_eq!(failure(source, &worker).code, "E_CUDA", "{name}");
+        let result = run(source, &worker).unwrap();
+        assert_eq!(result, reference(source), "{name}");
         let life = fs::read_to_string(&log).unwrap_or_default();
         assert!(
-            !life.lines().any(|line| line.starts_with("op")),
-            "{name} reached the worker instead of failing at the guard: {life}"
+            life.lines().any(|line| line.starts_with("op")),
+            "{name} should reach the worker: {life}"
         );
         stop(&directory);
     }
+
+    // DYN_TRANSPOSE has no CUDA kernel (WebGPU only) -> must fail with E_CUDA.
+    let (directory, log, worker) = start("dyntranspose", "multi");
+    assert_eq!(failure(DYN_TRANSPOSE, &worker).code, "E_CUDA");
+    let life = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !life.lines().any(|line| line.starts_with("op")),
+        "dyntranspose must not reach the worker: {life}"
+    );
+    stop(&directory);
 }

@@ -448,3 +448,195 @@ fn mlir_cfg_runner_differential() {
         assert_eq!(output, expected.as_bytes());
     }
 }
+
+#[test]
+fn vm_charge_tensor_output_only_not_input_sum() {
+    use crate::frontend::Builtin::{AdFill, Dyn, Reshape, Set, Transpose};
+    use Op::*;
+
+    // Float constants: 0=1.0, 1=2.0, 2=42.0(fill), 3=0(int index)
+    let pool = || {
+        vec![
+            Literal::Float(1.0_f64.to_bits()),
+            Literal::Float(2.0_f64.to_bits()),
+            Literal::Float(42.0_f64.to_bits()),
+            Literal::Int(0),
+        ]
+    };
+
+    // Test 1: Tensor(2,2) itself charges 32 bytes (4 cells * 8).
+    let base = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut base = base;
+    base.constants = pool();
+    let exe = Executable::new(base).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(stats.tensor_bytes, 32, "Tensor literal charges its cells");
+
+    // Test 2: Transpose(Tensor) materializes a new Tensor - charges output.
+    let transpose_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Builtin(Transpose as usize, 1),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut transpose_module = transpose_module;
+    transpose_module.constants = pool();
+    let exe = Executable::new(transpose_module).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(
+        stats.tensor_bytes, 64,
+        "Transpose(Tensor) charges output cells (32 literal + 32 output)"
+    );
+
+    // Test 3: Set(Dyn, Int, Float) charges output cells.
+    // Dyn(Tensor) charges 32, Set charges 32 more.
+    let set_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Builtin(Dyn as usize, 1),
+        Const(3),
+        Const(2),
+        Builtin(Set as usize, 3),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut set_module = set_module;
+    set_module.constants = pool();
+    let exe = Executable::new(set_module).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(
+        stats.tensor_bytes, 96,
+        "Set charges output (32 Tensor + 32 Dyn + 32 Set)"
+    );
+
+    // Test 4: Dyn(Tensor) charges output cells.
+    let dyn_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Builtin(Dyn as usize, 1),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut dyn_module = dyn_module;
+    dyn_module.constants = pool();
+    let exe = Executable::new(dyn_module).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(
+        stats.tensor_bytes, 64,
+        "Dyn charges output (32 Tensor + 32 Dyn)"
+    );
+
+    // Test 5: AdFill(Tensor, Float) charges output cells.
+    let adfill_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Const(2),
+        Builtin(AdFill as usize, 2),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut adfill_module = adfill_module;
+    adfill_module.constants = pool();
+    let exe = Executable::new(adfill_module).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(
+        stats.tensor_bytes, 64,
+        "AdFill charges output (32 Tensor + 32 AdFill)"
+    );
+
+    // Test 6: Reshape on non-contiguous Dyn charges; contiguous does not.
+    // Transpose(Dyn) is a view (0 charge beyond Dyn), then Reshape materializes.
+    let reshape_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Builtin(Dyn as usize, 1),
+        Builtin(Transpose as usize, 1),
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Builtin(Dyn as usize, 1),
+        Builtin(Reshape as usize, 2),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut reshape_module = reshape_module;
+    reshape_module.constants = pool();
+    let exe = Executable::new(reshape_module).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(
+        stats.tensor_bytes, 160,
+        "Reshape non-contiguous charges (32 Tensor + 32 Dyn + 32 Tensor + 32 Dyn + 32 Reshape)"
+    );
+
+    // Test 7: Binary Add(Tensor,Tensor) charges output only (inputs already charged).
+    let add_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Add,
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut add_module = add_module;
+    add_module.constants = pool();
+    let exe = Executable::new(add_module).unwrap();
+    let (_, stats) = exe.execute(Limits::default()).unwrap();
+    assert_eq!(
+        stats.tensor_bytes, 96,
+        "Add charges output (32+32 literals + 32 output)"
+    );
+
+    // Test 8: Limit enforcement - tensor_bytes budget exceeded.
+    let limited = Limits {
+        tensor_bytes: 31,
+        ..Limits::default()
+    };
+    let limit_module = image(vec![vec![
+        Const(0),
+        Const(1),
+        Const(0),
+        Const(1),
+        Tensor(2, 2),
+        Drop,
+        UnitReturn,
+    ]]);
+    let mut limit_module = limit_module;
+    limit_module.constants = pool();
+    let exe = Executable::new(limit_module).unwrap();
+    let err = exe.execute(limited).unwrap_err();
+    assert_eq!(err.error.code, "E_LIMIT");
+    assert!(err.error.detail.contains("tensor allocation budget"));
+}

@@ -60,6 +60,9 @@ fn dyn_from_literal_and_shape_builtins() {
         "[[1.0], [2.0], [3.0], [4.0]]\n",
     );
     // Reshape reads only the template tensor's shape; its values are ignored.
+    // Source literals are rank-2 only, so a rank-1 shape cannot be built
+    // from .mn source today; rank-1 TensorDyn is covered via host Arg
+    // in tests/runtime_args.rs. Keep source-level reshape at rank-2.
     parity(
         "import std::tensor as t;fn main(){let a=[[1.0,2.0],[3.0,4.0]];let d=t::dyn(a);let s=t::dyn([[99.0],[88.0],[77.0],[66.0]]);let r=t::reshape(d,s);print(r);print(t::rank(r));print(t::numel(r));}",
         "[[1.0], [2.0], [3.0], [4.0]]\n2\n4\n",

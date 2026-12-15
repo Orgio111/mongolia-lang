@@ -391,31 +391,28 @@ impl Executable {
                         let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
                         let op = crate::frontend::Builtin::from_id(id)
                             .ok_or_else(|| invalid("unknown builtin"))?;
-                        use crate::frontend::Builtin::{
-                            AdCell, AdFill, Dim, Dyn, Numel, Rank, Reshape, Set, Sum, TensorGet,
-                            Transpose, View,
-                        };
-                        if let (Transpose, [Value::Tensor { data, .. }])
-                        | (AdFill, [Value::Tensor { data, .. }, Value::Float(_)]) = (op, args)
-                        {
+                        use crate::frontend::Builtin::{AdFill, Dyn, Reshape, Set, Transpose};
+                        if let (Transpose, [Value::Tensor { data, .. }]) = (op, args) {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }
-                        if matches!(
-                            op,
-                            Rank | Numel | Dim | Reshape | View | TensorGet | Set | Dyn | Sum
-                        ) || matches!(
-                            (op, args),
-                            (Transpose | AdFill | AdCell, [Value::Dyn(_), ..])
-                        ) {
-                            let cells: usize = args
-                                .iter()
-                                .map(|v| match v {
-                                    Value::Dyn(t) => t.elements(),
-                                    Value::Tensor { data, .. } => data.len(),
-                                    _ => 0,
-                                })
-                                .sum();
-                            charge_tensor(&mut stats, cells, limits, span)?;
+                        // Charge the output the operation actually allocates,
+                        // not its inputs (inputs are already owned values).
+                        // Views/transposes share the base buffer and charge
+                        // 0; Set/AdFill/Dyn materialize a dense copy.
+                        let out_cells = |v: &Value<'_>| match v {
+                            Value::Dyn(t) => t.elements(),
+                            Value::Tensor { data, .. } => data.len(),
+                            _ => 0,
+                        };
+                        match (op, args) {
+                            (Set | AdFill, [v, ..]) => {
+                                charge_tensor(&mut stats, out_cells(v), limits, span)?
+                            }
+                            (Dyn, [v]) => charge_tensor(&mut stats, out_cells(v), limits, span)?,
+                            (Reshape, [Value::Dyn(t), ..]) if !t.is_contiguous() => {
+                                charge_tensor(&mut stats, t.elements(), limits, span)?
+                            }
+                            _ => {}
                         }
                         let value =
                             crate::engine::builtins::apply_on(op, args, &mut fuel, span, worker)?;

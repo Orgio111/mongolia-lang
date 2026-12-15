@@ -302,6 +302,8 @@ fn check_layout(
         *out = u32::try_from(value).map_err(io::Error::other)?;
     }
     let [op, rows, inner, cols] = header;
+    // Op 7 (transpose) is WebGPU-only; the CUDA session rejects it here so
+    // a Dyn dispatch attempt can never reach the worker as a silent no-op.
     if !(1..=6).contains(&op) || (op < 5 && cols != inner) || (op == 6 && cols != 1) {
         return Err(io::Error::other("invalid CUDA tensor operation"));
     }

@@ -851,14 +851,13 @@ pub(super) fn binary_on<'a>(
             }
         }
         (Value::Dyn(a), Value::Dyn(b)) => {
-            // Dynamic-rank tensors have no device kernel yet. An explicit
-            // device run must fail loudly, never silently compute on CPU.
-            if let Some(device) = worker {
-                return Err(device.device_error(
-                    span,
-                    "dynamic-rank tensor arithmetic has no device kernel; run on CPU",
-                ));
-            }
+            // Rank-2 dynamic tensors dispatch to the device exactly like
+            // static tensors (dense operands, same opcodes). Rank 1/3/4
+            // has no device kernel: an explicit device run fails loudly,
+            // never silently computes on CPU (WebGPU transpose-only worker
+            // rejects every arithmetic opcode with E_WEBGPU).
+            let device_ad =
+                |t: &tensor::TensorData| -> Result<Vec<f64>, Error> { t.to_dense(span) };
             if op == '@' {
                 if a.rank() != 2 || b.rank() != 2 {
                     return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
@@ -879,10 +878,14 @@ pub(super) fn binary_on<'a>(
                 let ad = a.to_dense(span)?;
                 let bd = b.to_dense(span)?;
                 let mut data = allocate(size, span)?;
-                for (left_row, output) in ad.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
-                    for (&left, right_row) in left_row.iter().zip(bd.chunks_exact(n)) {
-                        for (cell, &right) in output.iter_mut().zip(right_row) {
-                            *cell += left * right;
+                if let Some(path) = worker {
+                    super::device::compute(path, [5, m, k, n], &ad, &bd, &mut data, span)?;
+                } else {
+                    for (left_row, output) in ad.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
+                        for (&left, right_row) in left_row.iter().zip(bd.chunks_exact(n)) {
+                            for (cell, &right) in output.iter_mut().zip(right_row) {
+                                *cell += left * right;
+                            }
                         }
                     }
                 }
@@ -897,11 +900,35 @@ pub(super) fn binary_on<'a>(
                 }
                 let n = a.elements();
                 fuel.tick(n, span)?;
-                let ad = a.to_dense(span)?;
-                let bd = b.to_dense(span)?;
+                let ad = device_ad(&a)?;
+                let bd = device_ad(&b)?;
                 let mut data = allocate(n, span)?;
-                for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
-                    *out = float_op(op, *x, *y);
+                if let Some(path) = worker {
+                    if a.rank() != 2 {
+                        return Err(path.device_error(
+                            span,
+                            "dynamic-rank tensor arithmetic above rank 2 has no device kernel; run on CPU",
+                        ));
+                    }
+                    let opcode = match op {
+                        '+' => 1,
+                        '-' => 2,
+                        '*' => 3,
+                        '/' => 4,
+                        _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                    };
+                    super::device::compute(
+                        path,
+                        [opcode, a.shape[0], a.shape[1], a.shape[1]],
+                        &ad,
+                        &bd,
+                        &mut data,
+                        span,
+                    )?;
+                } else {
+                    for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
+                        *out = float_op(op, *x, *y);
+                    }
                 }
                 Ok(Value::Dyn(tensor::TensorData::fresh(
                     a.shape.clone(),
