@@ -118,7 +118,7 @@ macro_rules! opcodes{
     }
 }
 opcodes! {
-0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,
+0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,48=>AssignAt(slot),
 }
 fn put_op(out: &mut Vec<u8>, op: Op, version: u8) -> Result<(), Error> {
     if let Op::Data(operation, layout, arity) = op {
@@ -232,6 +232,9 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                 | Op::TryBindAt(..)
                 | Op::Unreachable => {
                     version = version.max(4);
+                }
+                Op::AssignAt(..) => {
+                    version = version.max(10);
                 }
                 Op::Data(id, layout, arity) => {
                     version = version.max(2);
@@ -347,6 +350,7 @@ impl Executable {
             b"MNBC\x07\x00" => 7,
             b"MNBC\x08\x00" => 8,
             b"MNBC\x09\x00" => 9,
+            b"MNBC\x0a\x00" => 10,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -436,6 +440,9 @@ impl Executable {
         }
         if version == 9 && required < 9 {
             return Err(invalid("MNBC 9 requires a hardware primitive"));
+        }
+        if version == 10 && required < 10 {
+            return Err(invalid("MNBC 10 requires a mutable assignment primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

@@ -37,6 +37,7 @@ enum Op {
     Take(usize),
     Bind,
     BindAt(usize),
+    AssignAt(usize),
     TryBind,
     TryBindAt(usize),
     Each(usize),
@@ -280,9 +281,9 @@ fn verify<T: Instruction>(
                 }
                 use Op::*;
                 let count = match i.op {
-                    Print | Drop | Bind | BindAt(_) | TryBind | TryBindAt(_) | Neg | I64 | F64
-                    | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16 | I32 | Return
-                    | Branch(..) | Not => 1,
+                    Print | Drop | Bind | BindAt(_) | AssignAt(_) | TryBind | TryBindAt(_)
+                    | Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16
+                    | I32 | Return | Branch(..) | Not => 1,
                     ClearIter | Unreachable => 0,
                     Eq | Lt | And | Add | Sub | Div | Mul | Matmul => 2,
                     Each(_) | Case(..) | ForEnter(..) => 1,
@@ -391,6 +392,18 @@ fn verify<T: Instruction>(
                         let index = slot - f.params.len();
                         if locals.len() <= index {
                             locals.resize(index + 1, None);
+                        }
+                        locals[index] = Some(args[0].clone());
+                        None
+                    }
+                    AssignAt(slot) if start == 0 && slot >= f.params.len() => {
+                        let index = slot - f.params.len();
+                        if locals.len() <= index {
+                            locals.resize(index + 1, None);
+                        }
+                        // Reassignment must preserve the declared slot type.
+                        if locals[index].as_ref().is_some_and(|t| *t != args[0]) {
+                            return Err(fail());
                         }
                         locals[index] = Some(args[0].clone());
                         None
@@ -592,6 +605,7 @@ fn verify_definite_locals<T: Instruction>(f: &Function<T>) -> Result<(), Error> 
                 Op::Local(slot)
                 | Op::Take(slot)
                 | Op::BindAt(slot)
+                | Op::AssignAt(slot)
                 | Op::TryBindAt(slot)
                 | Op::ForEnter(slot, ..)
                 | Op::ForNext(slot, ..) => {
@@ -654,7 +668,7 @@ fn verify_definite_locals<T: Instruction>(f: &Function<T>) -> Result<(), Error> 
                             .ok_or_else(|| invalid("local slot overflow"))?,
                     );
                 }
-                Op::BindAt(slot) | Op::TryBindAt(slot) => {
+                Op::BindAt(slot) | Op::AssignAt(slot) | Op::TryBindAt(slot) => {
                     if slot < f.params.len() {
                         return Err(invalid("binding cannot overwrite a parameter"));
                     }

@@ -72,6 +72,8 @@ pub enum ExprKind {
 pub enum Stmt {
     Each(Expr, String),
     Let(String, Option<Type>, Expr),
+    MutLet(String, Option<Type>, Expr),
+    Assign(String, Expr, Span),
     TryLet(String, Option<Type>, Expr),
     If {
         condition: Expr,
@@ -82,6 +84,11 @@ pub enum Stmt {
     For {
         binder: String,
         sequence: Expr,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    While {
+        condition: Expr,
         body: Vec<Stmt>,
         span: Span,
     },

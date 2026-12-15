@@ -53,6 +53,17 @@ impl<'ast> Scope<'ast> {
             .ok_or_else(|| error(span, "E_MOVE", "a moved binding cannot be read"))
     }
 
+    fn assign(&mut self, name: &str, value: Value<'ast>, span: &Span) -> Result<(), Error> {
+        let (_, slot) = self
+            .bindings
+            .iter_mut()
+            .rev()
+            .find(|(bound_name, _)| *bound_name == name)
+            .ok_or_else(|| error(span, "E_NAME", "binding unavailable"))?;
+        *slot = Some(value);
+        Ok(())
+    }
+
     fn take(&mut self, name: &str, span: &Span) -> Result<Value<'ast>, Error> {
         let (_, value) = self
             .bindings
@@ -230,7 +241,7 @@ impl<'ast> Machine<'_, 'ast> {
                             std::ops::ControlFlow::Break(value) => Flow::Return(value),
                         }
                     }
-                    Stmt::Let(name, annotation, expr) => {
+                    Stmt::Let(name, annotation, expr) | Stmt::MutLet(name, annotation, expr) => {
                         let value = self.eval(expr, env, depth + 1)?;
                         let value = match annotation {
                             Some(ty) if super::checker::is_numeric_type(ty) => {
@@ -239,6 +250,11 @@ impl<'ast> Machine<'_, 'ast> {
                             _ => value,
                         };
                         env.bind(name.as_str(), value, &expr.span)?;
+                        Flow::Normal
+                    }
+                    Stmt::Assign(name, expr, span) => {
+                        let value = self.eval(expr, env, depth + 1)?;
+                        env.assign(name.as_str(), value, span)?;
                         Flow::Normal
                     }
                     Stmt::Each(seq, handler) => {
@@ -290,6 +306,38 @@ impl<'ast> Machine<'_, 'ast> {
                             self.fuel.tick(1, &sequence.span)?;
                             let iteration_mark = env.mark();
                             env.bind(binder.as_str(), Value::Int(value), &sequence.span)?;
+                            let iteration_result = self.exec_block(body, env, depth + 1);
+                            env.restore(iteration_mark);
+                            match iteration_result? {
+                                Flow::Normal | Flow::Continue => {}
+                                Flow::Break => break,
+                                Flow::Return(value) => {
+                                    loop_flow = Flow::Return(value);
+                                    break;
+                                }
+                            }
+                        }
+                        loop_flow
+                    }
+                    Stmt::While {
+                        condition, body, ..
+                    } => {
+                        let mut loop_flow = Flow::Normal;
+                        loop {
+                            self.fuel.tick(1, &condition.span)?;
+                            let Value::Bool(condition_value) =
+                                self.eval(condition, env, depth + 1)?
+                            else {
+                                return Err(error(
+                                    &condition.span,
+                                    "E_TYPE",
+                                    "while condition must be bool",
+                                ));
+                            };
+                            if !condition_value {
+                                break;
+                            }
+                            let iteration_mark = env.mark();
                             let iteration_result = self.exec_block(body, env, depth + 1);
                             env.restore(iteration_mark);
                             match iteration_result? {

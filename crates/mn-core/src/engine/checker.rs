@@ -68,7 +68,10 @@ pub(super) fn lower_body(
     let mut env = HashMap::new();
     for (slot, (name, ty)) in function.params.iter().enumerate() {
         validate_type(ty, &function.span)?;
-        if env.insert(name.as_str(), (slot, ty.clone())).is_some() {
+        if env
+            .insert(name.as_str(), (slot, ty.clone(), false))
+            .is_some()
+        {
             return Err(error(
                 &function.span,
                 "E_DUPLICATE",
@@ -111,7 +114,7 @@ fn lower_block<'a>(
     result: Type,
     signatures: &Signatures<'_>,
     requests: &mut Requests,
-    parent: &HashMap<&'a str, (usize, Type)>,
+    parent: &HashMap<&'a str, (usize, Type, bool)>,
     next_slot: &mut usize,
     moved: &mut BTreeSet<usize>,
     loop_depth: usize,
@@ -131,7 +134,10 @@ fn lower_block<'a>(
         }
         let mut ops = Vec::new();
         let (end, falls) = match statement {
-            Stmt::TryLet(name, annotation, expr) | Stmt::Let(name, annotation, expr) => {
+            Stmt::TryLet(name, annotation, expr)
+            | Stmt::Let(name, annotation, expr)
+            | Stmt::MutLet(name, annotation, expr) => {
+                let mutable = matches!(statement, Stmt::MutLet(..));
                 let inferred = infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
                 let propagate = matches!(statement, Stmt::TryLet(..));
                 let mut ty = if propagate {
@@ -200,12 +206,33 @@ fn lower_block<'a>(
                 *next_slot = next_slot
                     .checked_add(1)
                     .ok_or_else(|| error(&expr.span, "E_LIMIT", "local slot limit exceeded"))?;
-                env.insert(name.as_str(), (slot, ty));
+                env.insert(name.as_str(), (slot, ty, mutable));
                 if propagate {
                     (End::TryBind(slot, annotation.clone()), true)
                 } else {
                     (End::Bind(slot, annotation.clone()), true)
                 }
+            }
+            Stmt::Assign(name, expr, statement_span) => {
+                let (slot, declared, mutable) =
+                    env.get(name.as_str()).cloned().ok_or_else(|| {
+                        error(
+                            statement_span,
+                            "E_NAME",
+                            format!("undefined identifier {name}"),
+                        )
+                    })?;
+                if !mutable {
+                    return Err(error(
+                        statement_span,
+                        "E_IMMUTABLE",
+                        format!("cannot assign to immutable binding {name}"),
+                    ));
+                }
+                let ty = infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
+                require_type(&ty, &declared, &expr.span)?;
+                push_narrow_cast(&mut ops, &declared, expr.span);
+                (End::AssignTo(slot), true)
             }
             Stmt::Each(seq, handler) => {
                 if expr_contains_move(seq) {
@@ -310,7 +337,7 @@ fn lower_block<'a>(
                     .checked_add(1)
                     .ok_or_else(|| error(for_span, "E_LIMIT", "local slot limit exceeded"))?;
                 let mut loop_env = env.clone();
-                loop_env.insert(binder.as_str(), (slot, Type::I64));
+                loop_env.insert(binder.as_str(), (slot, Type::I64, false));
                 let mut loop_moved = moved.clone();
                 let (block, _) = lower_block(
                     body,
@@ -326,6 +353,47 @@ fn lower_block<'a>(
                 (
                     End::For {
                         binder: slot,
+                        block: Box::new(block),
+                    },
+                    true,
+                )
+            }
+            Stmt::While {
+                condition,
+                body,
+                span: while_span,
+            } => {
+                let mut loop_moved = moved.clone();
+                if expr_contains_move(condition) || block_contains_move(body) {
+                    return Err(error(
+                        while_span,
+                        "E_MOVE",
+                        "move is not supported inside a branch or loop",
+                    ));
+                }
+                let condition_type = infer(
+                    condition,
+                    &env,
+                    signatures,
+                    requests,
+                    &mut loop_moved,
+                    &mut ops,
+                    0,
+                )?;
+                require_type(&condition_type, &Type::Bool, &condition.span)?;
+                let (block, _) = lower_block(
+                    body,
+                    result.clone(),
+                    signatures,
+                    requests,
+                    &env,
+                    next_slot,
+                    &mut loop_moved,
+                    loop_depth + 1,
+                    *while_span,
+                )?;
+                (
+                    End::While {
                         block: Box::new(block),
                     },
                     true,
@@ -747,7 +815,10 @@ fn expr_contains_move(expr: &Expr) -> bool {
 fn block_contains_move(block: &[Stmt]) -> bool {
     block.iter().any(|statement| match statement {
         Stmt::Each(sequence, _) => expr_contains_move(sequence),
-        Stmt::Let(_, _, expr) | Stmt::TryLet(_, _, expr) => expr_contains_move(expr),
+        Stmt::Let(_, _, expr) | Stmt::TryLet(_, _, expr) | Stmt::MutLet(_, _, expr) => {
+            expr_contains_move(expr)
+        }
+        Stmt::Assign(_, expr, _) => expr_contains_move(expr),
         Stmt::If {
             condition,
             then_body,
@@ -761,6 +832,9 @@ fn block_contains_move(block: &[Stmt]) -> bool {
         Stmt::For { sequence, body, .. } => {
             expr_contains_move(sequence) || block_contains_move(body)
         }
+        Stmt::While {
+            condition, body, ..
+        } => expr_contains_move(condition) || block_contains_move(body),
         Stmt::Return(Some(expr)) | Stmt::Print(expr) | Stmt::Expr(expr) => expr_contains_move(expr),
         Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(None) => false,
     })
@@ -768,7 +842,7 @@ fn block_contains_move(block: &[Stmt]) -> bool {
 
 fn infer(
     expr: &Expr,
-    env: &HashMap<&str, (usize, Type)>,
+    env: &HashMap<&str, (usize, Type, bool)>,
     signatures: &Signatures<'_>,
     requests: &mut Requests,
     moved: &mut BTreeSet<usize>,
@@ -788,7 +862,7 @@ fn infer(
         ExprKind::Bool(v) => (Op::Bool(*v), Type::Bool),
         ExprKind::Str(v) => (Op::Str(v.clone()), Type::String),
         ExprKind::Var(name) => {
-            let (slot, ty) = env.get(name.as_str()).ok_or_else(|| {
+            let (slot, ty, _) = env.get(name.as_str()).ok_or_else(|| {
                 error(&expr.span, "E_NAME", format!("undefined identifier {name}"))
             })?;
             if moved.contains(slot) {
@@ -804,7 +878,7 @@ fn infer(
             let ExprKind::Var(name) = &value.kind else {
                 return Err(error(&expr.span, "E_MOVE", "move requires a local binding"));
             };
-            let (slot, ty) = env.get(name.as_str()).ok_or_else(|| {
+            let (slot, ty, _) = env.get(name.as_str()).ok_or_else(|| {
                 error(
                     &value.span,
                     "E_NAME",

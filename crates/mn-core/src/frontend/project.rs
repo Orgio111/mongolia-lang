@@ -289,7 +289,9 @@ fn resolve_statements(
     let mut local = env.clone();
     for statement in statements {
         match statement {
-            Stmt::Let(name, annotation, e) | Stmt::TryLet(name, annotation, e) => {
+            Stmt::Let(name, annotation, e)
+            | Stmt::TryLet(name, annotation, e)
+            | Stmt::MutLet(name, annotation, e) => {
                 if let Some(ty) = annotation {
                     names.resolve(ty, module, e.span)?;
                 }
@@ -302,6 +304,9 @@ fn resolve_statements(
                         ty
                     },
                 );
+            }
+            Stmt::Assign(_, e, _) => {
+                resolve(e, module, scopes, &local, names, 0)?;
             }
             Stmt::Each(seq, handler) => {
                 let ty = resolve(seq, module, scopes, &local, names, 0)?;
@@ -364,6 +369,12 @@ fn resolve_statements(
                 let mut loop_env = local.clone();
                 loop_env.insert(binder.clone(), Type::I64);
                 resolve_statements(body, module, scopes, &loop_env, names, depth + 1)?;
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                resolve(condition, module, scopes, &local, names, 0)?;
+                resolve_statements(body, module, scopes, &local, names, depth + 1)?;
             }
             Stmt::Print(e) | Stmt::Return(Some(e)) | Stmt::Expr(e) => {
                 resolve(e, module, scopes, &local, names, 0)?;

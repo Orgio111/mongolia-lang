@@ -286,6 +286,18 @@ impl Parser {
                 span: Span { start, end },
             });
         }
+        if self.word("while") {
+            let start = self.tokens[self.pos - 1].span.start;
+            let condition = self.expr(0)?;
+            self.expect('{')?;
+            let body = self.block_after_open_brace()?;
+            let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+            return Ok(Stmt::While {
+                condition,
+                body,
+                span: Span { start, end },
+            });
+        }
         if self.word("if") {
             let start = self.tokens[self.pos - 1].span.start;
             let condition = self.expr(0)?;
@@ -314,6 +326,7 @@ impl Parser {
             return Ok(Stmt::Continue(span));
         }
         let stmt = if self.word("let") {
+            let mutable = self.word("mut");
             let name = self.ident()?;
             let ty = if self.symbol(':') {
                 Some(self.ty()?)
@@ -324,9 +337,17 @@ impl Parser {
             let x = self.expr(0)?;
             if self.symbol('?') {
                 Stmt::TryLet(name, ty, x)
+            } else if mutable {
+                Stmt::MutLet(name, ty, x)
             } else {
                 Stmt::Let(name, ty, x)
             }
+        } else if self.assign_ahead() {
+            let name = self.ident()?;
+            let span = self.tokens[self.pos - 1].span;
+            self.expect('=')?;
+            let x = self.expr(0)?;
+            Stmt::Assign(name, x, span)
         } else if self.word("return") {
             Stmt::Return(if self.current().kind == TokenKind::Symbol(';') {
                 None
@@ -343,6 +364,24 @@ impl Parser {
         };
         self.expect(';')?;
         Ok(stmt)
+    }
+    // True when the statement starts with a non-reserved word followed by '='.
+    fn assign_ahead(&self) -> bool {
+        let Some(Token {
+            kind: TokenKind::Word(name),
+            ..
+        }) = self.tokens.get(self.pos)
+        else {
+            return false;
+        };
+        !reserved(name)
+            && matches!(
+                self.tokens.get(self.pos + 1),
+                Some(Token {
+                    kind: TokenKind::Symbol('='),
+                    ..
+                })
+            )
     }
     fn callback_shape(&self, binder: &str) -> bool {
         let mut i = self.pos;

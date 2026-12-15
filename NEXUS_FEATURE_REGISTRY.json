@@ -1,7 +1,7 @@
 {
   "registry": "nexus",
-  "version": "0.2.0",
-  "head_at_audit": "6640dea09333f45f5c31d18a9f7a9e8f86a0dd94",
+  "version": "0.2.1",
+  "head_at_audit": "a21aa07",
   "captured_at": "2026-12-15",
   "classifications": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -43,9 +43,9 @@
     },
     {
       "id": "while-closures-collections",
-      "status": "BLOCKED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N04",
-      "evidence": "while/Mongolian loop keyword is reserved in the lexer only; no parser/checker/HIR/interpreter/VM support. Assignment, closures and generic collections are likewise absent (immutable variables, i64-only collections). Each needs parser+checker+HIR+backends+MNBC work. Recorded BLOCKED."
+      "evidence": "Bounded mutable slice implemented and verified: let mut (MN aliases хувьсагч өөрчлөгдөх), assignment to declared mut bindings only (E_IMMUTABLE otherwise, exact-type E_TYPE), and while loops (зуур) with break/continue, on the reference runtime, MNVM and MNBC10 (opcode 48 AssignAt). Interpreter/VM/MNBC parity tests in crates/mn-core/tests/c05.rs; MLIR rejects while backward edges with E_MLIR (machine/tests.rs). Remaining gaps: loop keyword, closures, generic collections (i64-only), parameter mutation, and MLIR/native lowering of while. Assignment inside branches/loops targets outer mut slots only; move stays banned in loops."
     },
     {
       "id": "nn-primitives",

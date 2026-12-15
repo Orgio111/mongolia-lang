@@ -295,10 +295,10 @@ impl Executable {
                             }
                         }
                     },
-                    Bind | BindAt(_) => {
+                    Bind | BindAt(_) | AssignAt(_) => {
                         let v = f.pop()?;
                         let slot = match i.op {
-                            BindAt(slot) => slot,
+                            BindAt(slot) | AssignAt(slot) => slot,
                             Bind => f.locals.len(),
                             _ => return Err(invalid("invalid binding opcode")),
                         };

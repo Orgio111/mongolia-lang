@@ -75,10 +75,53 @@ fn collection_derivation_does_not_mutate_the_original_value() {
 
 #[test]
 fn unsupported_ownership_and_mutation_syntax_stays_controlled() {
-    reject("fn main(){let mut value=1;print(value);}");
-    reject("fn main(){while true {break;}}");
     reject("fn main(){loop {break;}}");
     reject("fn main(){const value=1;print(value);}");
+    reject_code("fn main(){let value=1;value=2;}", "E_IMMUTABLE");
+    reject_code("fn main(){let mut value=1;value=\"x\";}", "E_TYPE");
+    reject_code("fn main(){break;}", "E_CONTROL");
+    reject_code("fn main(){while 1 {break;}}", "E_TYPE");
+}
+
+#[test]
+fn mutable_bindings_and_while_have_reference_vm_and_mnbc_parity() {
+    // Counter with increment, decrement-side branches, break/continue.
+    parity(
+        "fn main(){let mut i=0;let mut acc=0;while i < 5 {i=i+1;if i == 3 {continue;}acc=acc+i;if acc > 8 {break;}}print(i);print(acc);}",
+        "5\n12\n",
+    );
+    // Zero-trip while and assignment after the loop.
+    parity(
+        "fn main(){let mut n=0;while false {n=n+1;}n=42;print(n);}",
+        "42\n",
+    );
+    // Nested while: inner break leaves the outer loop running.
+    parity(
+        "fn main(){let mut i=0;let mut total=0;while i < 3 {let mut j=0;j=j+1;while true {if j == 2 {break;}total=total+1;j=j+1;}i=i+1;}print(total);print(i);}",
+        "3\n3\n",
+    );
+    // Immutable shadowing inside a branch does not touch the outer mut slot.
+    parity(
+        "fn main(){let mut x=1;if true {let x=2;print(x);}print(x);}",
+        "2\n1\n",
+    );
+    // Mongolian aliases are semantically identical.
+    parity(
+        "функц main(){хувьсагч өөрчлөгдөх i=0;зуур i < 3 {i=i+1;}хэвлэх(i);}",
+        "3\n",
+    );
+    // MNBC10 header for an assignment-bearing program.
+    let program = parse_source("fn main(){let mut i=0;while i < 2 {i=i+1;}print(i);}").unwrap();
+    let bytes = engine::validate(&program)
+        .unwrap()
+        .mir()
+        .unwrap()
+        .compile(false)
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert_eq!(&bytes[..6], b"MNBC\x0a\x00");
+    assert_eq!(Executable::decode(&bytes).unwrap().run().unwrap(), "2\n");
 }
 
 #[test]

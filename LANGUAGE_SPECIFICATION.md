@@ -34,7 +34,13 @@ continue;
 
 Aliases are equivalent: `if`/`хэрэв`, `else`/`үгүйбол`, `for`/`бүр`, `in`/`дотор`, `break`/`зогсох`, and `continue`/`үргэлжлэх`. Conditions require `bool`; `for` sources are supported integer arrays/vectors; each body has a lexical scope; and a loop may execute zero times. `break` and `continue` target the nearest loop. Scalar `==` is supported for equal-typed `i64`, `f64`, `bool`, and `string` operands. Direct recursion and path-sensitive return checking are supported under existing resource limits.
 
-`while`, `loop`, assignment, closures, ownership, and native/MLIR lowering for this control flow remain deferred. See `C02_SEMANTIC_AMENDMENT.md` and `C02_ACCEPTANCE_DECISION.md` for the bounded contract and evidence.
+`loop`, closures, ownership, and native/MLIR lowering for this control flow remain deferred. See `C02_SEMANTIC_AMENDMENT.md` and `C02_ACCEPTANCE_DECISION.md` for the bounded contract and evidence. N04 adds bounded mutable bindings, assignment, and `while` below.
+
+## N04 bounded mutable bindings, assignment, and while
+
+`let mut name [: Type] = expr;` (Mongolian `хувьсагч өөрчлөгдөх`) declares a binding that may be reassigned by `name = expr;`. Only `let mut` locals are assignable: immutable lets, parameters, and `for` binders report `E_IMMUTABLE`; the assigned value must match the declared type exactly (literals may narrow within range). Assignment writes the nearest visible binding and restores a binding after `move`. It is a statement, not an expression.
+
+`while condition { statements }` (Mongolian `зуур`) re-evaluates its `bool` condition before each iteration, may run zero times, and creates a fresh lexical scope per iteration (loop-carried state lives in outer `mut` bindings). `break`/`continue` target the nearest `for` or `while` loop. `move` stays rejected inside `while` bodies. Reference runtime, MNVM, and MNBC 10 (opcode 48 `AssignAt`) agree; MLIR/native lowering rejects `while`/`AssignAt`, and AD rejects them as control flow. Closures, generic collections, the `loop` keyword form, and parameter mutation remain unsupported. See `SPEC.md` (N04 section) for the full contract.
 
 ## C04 bounded independent scalar function generics
 

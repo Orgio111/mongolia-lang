@@ -362,6 +362,22 @@ fn mlir_cfg_targets_and_budget_are_checked() {
 
 #[cfg(feature = "mlir")]
 #[test]
+fn mlir_rejects_while_backward_edge() {
+    let program = crate::frontend::project::Sources::default()
+        .parse(
+            "fn main(){let mut i=0;while i < 2 {i=i+1;}print(i);}".to_owned(),
+            |_| Err("unexpected external module".into()),
+        )
+        .unwrap();
+    let mir = crate::engine::validate(&program).unwrap().mir().unwrap();
+    assert_eq!(
+        mir.mlir(|_| ("while.mn".into(), 1, 1)).unwrap_err().code,
+        "E_MLIR"
+    );
+}
+
+#[cfg(feature = "mlir")]
+#[test]
 fn mlir_emission_requires_consistent_mir() {
     let mut mir =
         Mir::from_ops(image(vec![vec![Op::Const(0), Op::Print, Op::UnitReturn]])).unwrap();

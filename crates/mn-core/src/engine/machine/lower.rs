@@ -50,6 +50,7 @@ struct CfgBuilder {
 struct LoopContext {
     exit_block: usize,
     continue_block: usize,
+    clear_iter_on_break: bool,
 }
 
 impl CfgBuilder {
@@ -84,10 +85,11 @@ impl CfgBuilder {
         self.pending_blocks.push(self.current_block);
     }
 
-    fn push_loop(&mut self, exit_block: usize, continue_block: usize) {
+    fn push_loop(&mut self, exit_block: usize, continue_block: usize, clear_iter_on_break: bool) {
         self.loop_stack.push(LoopContext {
             exit_block,
             continue_block,
+            clear_iter_on_break,
         });
     }
 
@@ -109,6 +111,7 @@ impl CfgBuilder {
         literal: &mut dyn FnMut(Literal) -> Op,
         hir: &hir::Module,
     ) -> Result<(), Error> {
+        let stmt_start_block = self.blocks[self.current_block].len();
         self.emit(Op::Statement, self.span);
         let n = stmt.ops.len();
         let mut opens = vec![Vec::new(); n];
@@ -194,6 +197,9 @@ impl CfgBuilder {
             hir::End::Bind(slot, ..) => {
                 self.emit(Op::BindAt(*slot), end_span);
             }
+            hir::End::AssignTo(slot) => {
+                self.emit(Op::AssignAt(*slot), end_span);
+            }
             hir::End::Discard => {
                 self.emit(Op::Drop, end_span);
             }
@@ -216,6 +222,9 @@ impl CfgBuilder {
             }
             hir::End::For { binder, block } => {
                 self.lower_for(*binder, block.as_ref(), end_span, literal, hir)?;
+            }
+            hir::End::While { block } => {
+                self.lower_while(block.as_ref(), stmt_start_block, end_span, literal, hir)?;
             }
             hir::End::Break => {
                 self.lower_break(end_span)?;
@@ -293,7 +302,7 @@ impl CfgBuilder {
         self.emit(Op::ForEnter(binder, body_block, exit_block), span);
 
         // Lower loop body with loop context
-        self.push_loop(exit_block, continue_block);
+        self.push_loop(exit_block, continue_block, true);
         self.switch_block(body_block);
         for stmt in &block.statements {
             self.lower_statement(stmt, literal, hir)?;
@@ -316,12 +325,50 @@ impl CfgBuilder {
         Ok(())
     }
 
+    fn lower_while(
+        &mut self,
+        block: &hir::Block,
+        stmt_start: usize,
+        span: Span,
+        literal: &mut dyn FnMut(Literal) -> Op,
+        hir: &hir::Module,
+    ) -> Result<(), Error> {
+        let cond_block = self.new_block();
+        let body_block = self.new_block();
+        let exit_block = self.new_block();
+        // The condition ops were already emitted into the current block to
+        // leave one bool on the stack. Move them into the dedicated loop-head
+        // block so every iteration re-evaluates them against current locals.
+        let entry_block = self.current_block;
+        let condition_ops: Vec<Inst> = self.blocks[entry_block].drain(stmt_start..).collect();
+        self.emit(Op::Jump(cond_block), span);
+        self.switch_block(cond_block);
+        self.blocks[cond_block].extend(condition_ops);
+        self.emit(Op::Branch(body_block, exit_block), span);
+        self.push_loop(exit_block, cond_block, false);
+        self.switch_block(body_block);
+        for stmt in &block.statements {
+            self.lower_statement(stmt, literal, hir)?;
+        }
+        if !self.blocks[self.current_block]
+            .last()
+            .is_some_and(|i| i.op.terminal())
+        {
+            self.emit(Op::Jump(cond_block), block.span);
+        }
+        self.pop_loop()?;
+        self.switch_block(exit_block);
+        Ok(())
+    }
+
     fn lower_break(&mut self, span: Span) -> Result<(), Error> {
-        let (exit_block, _continue_block) = {
+        let (exit_block, clear_iter) = {
             let ctx = self.current_loop()?;
-            (ctx.exit_block, ctx.continue_block)
+            (ctx.exit_block, ctx.clear_iter_on_break)
         };
-        self.emit(Op::ClearIter, span);
+        if clear_iter {
+            self.emit(Op::ClearIter, span);
+        }
         self.emit(Op::Jump(exit_block), span);
         self.seal_current_block();
         Ok(())

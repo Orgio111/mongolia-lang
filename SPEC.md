@@ -36,11 +36,11 @@ words do not imply implemented syntax.
 | i64 / f64 | бүхэл64 / бодит64 | Supported scalar types |
 | bool / string | логик / мөр | Supported scalar types |
 | Tensor | Тензор | Supported rank-2 f64 tensor type |
-| mut / const | өөрчлөгдөх / тогтмол | Reserved future syntax |
+| mut / const | өөрчлөгдөх / тогтмол | N04 bounded mutable binding (`let mut`); `const` reserved |
 | if / else | хэрэв / үгүйбол | C02 bounded conditional statements |
 | for / in | бүр / дотор | C02 bounded sequence loops; callback-shaped `Each` remains supported |
 | break / continue | зогсох / үргэлжлэх | C02 loop controls |
-| loop / while | давтах / зуур | Reserved future syntax |
+| loop / while | давтах / зуур | `while` supported (N04); `loop` reserved future syntax |
 | struct / enum / trait / impl | бүтэц / тоочилт / шинж / хэрэгжүүлэх | C03 bounded nominal declarations; trait/impl remain supported bounded forms |
 | import / pub | импорт / нийтийн | Reserved future syntax |
 | grad | уламжлал | Reserved future syntax |
@@ -59,7 +59,7 @@ name, explicitly typed parameters, an optional return type (omission means unit)
 body. Function order does not affect calls. `main` must exist, accept no parameters and return unit.
 There are no module imports, generics, closures, overloads or nested declarations.
 
-Statements are immutable let declarations, print, return, expression statements, and the bounded C02 control-flow statements defined below. A binding's initializer is checked before adding its name to the environment. Optional annotations must match the inferred type exactly. Duplicate declarations and parameters are errors. Function locals do not escape their invocation. Assignment, `while`, `loop`, closures, borrowing, lifetimes, references, mutation, and implicit last-expression return remain unsupported. The bounded explicit `move` form described below is the only source-level transfer operation. Non-unit functions require a valid explicit return on every path that can fall through. `return;` returns unit. Calls check every argument's exact type and argument count. Every function body is statically validated, including functions not reachable from main, before runtime output begins.
+Statements are immutable let declarations, bounded mutable let declarations and assignments (N04, defined below), print, return, expression statements, and the bounded C02 control-flow statements defined below. A binding's initializer is checked before adding its name to the environment. Optional annotations must match the inferred type exactly. Duplicate declarations and parameters are errors. Function locals do not escape their invocation. `loop`, closures, borrowing, lifetimes, references, and implicit last-expression return remain unsupported. The bounded explicit `move` form described below is the only source-level transfer operation. Non-unit functions require a valid explicit return on every path that can fall through. `return;` returns unit. Calls check every argument's exact type and argument count. Every function body is statically validated, including functions not reachable from main, before runtime output begins.
 
 | Binding strength (higher first) | Operators | Associativity |
 |---|---|---|
@@ -86,7 +86,7 @@ continue;
 
 English and Mongolian aliases are equivalent: `if`/`хэрэв`, `else`/`үгүйбол`, `for`/`бүр`, `in`/`дотор`, `break`/`зогсох`, and `continue`/`үргэлжлэх`. An `if` condition must be `bool`; exactly one branch executes, and an absent `else` is empty. Each branch and loop body creates a lexical scope. `for` evaluates an `Array<i64>` or integer vector before entering the body, binds one immutable `i64` item per iteration, and may execute zero times. `break` exits the nearest loop and `continue` starts its next iteration. Both require an enclosing `for`. Statements after a non-falling-through path are `E_UNREACHABLE`.
 
-A non-unit function must return its declared type on every path that can fall through. A loop does not prove a return because it may execute zero times. Direct recursive calls remain supported under the existing call-depth and work/fuel limits. Function values, closures, assignment, `while`, and `loop` remain unsupported.
+A non-unit function must return its declared type on every path that can fall through. A loop does not prove a return because it may execute zero times. Direct recursive calls remain supported under the existing call-depth and work/fuel limits. Function values, closures, and `loop` remain unsupported. N04 adds bounded mutable bindings, assignment, and `while` (see below).
 
 Equality `==` accepts two operands of the same scalar type among `i64`, `f64`, `bool`, and `string`, and returns `bool`. Tensor, collection, unit, mixed-type, and nominal equality are rejected. Floating equality follows Rust `f64` behavior, including `NaN != NaN` and `-0.0 == 0.0`.
 
@@ -96,7 +96,19 @@ C02 reference-runtime and MNVM/MNBC behavior is qualified for its bounded subset
 
 `move x` and its Mongolian alias `шилжүүлэх x` perform an explicit immutable transfer from a local binding or function parameter. In this phase the operand must be a variable, and its type must be `string` or a rank-2 `Tensor<f64,[M,N]>`. Ordinary reads continue to produce the existing charged value copies. A moved binding is unavailable for later reads or moves and produces `E_MOVE`; the binding may be shadowed by a new declaration. Move expressions are rejected inside `if`/`else` and `for` bodies in this bounded phase so path-sensitive branch and loop ownership is not implied. Function arguments and return expressions may carry a move, and reference-runtime, MNVM, and MNBC round trips have equivalent behavior.
 
-MNBC format version 6 encodes this operation as opcode 37 (`Take`). Earlier MNBC versions reject images containing the operation. This feature does not add mutation, references, views, borrowing, lifetimes, implicit moves, collection moves, unsafe code, or Rust-equivalent memory safety. General ownership/borrowing remains outside the supported language contract.
+MNBC format version 6 encodes this operation as opcode 37 (`Take`). Earlier MNBC versions reject images containing the operation. This feature does not add references, views, borrowing, lifetimes, implicit moves, collection moves, unsafe code, or Rust-equivalent memory safety. General ownership/borrowing remains outside the supported language contract.
+
+## N04 bounded mutable bindings, assignment, and while
+
+`let mut name [: Type] = expr;` (Mongolian `хувьсагч өөрчлөгдөх`) declares a reassigned local; an immutable `let`, a function parameter, and a `for` binder cannot be assigned (`E_IMMUTABLE`). Assignment `name = expr;` requires the binding to be declared `mut` in an enclosing scope, is checked against the declared type exactly (integer/float literals may narrow within the declared range, as in declarations), and writes the nearest visible binding of that name; shadowing with an immutable declaration still shadows assignment targets. Assigning after a `move` of the same binding restores it. Assignment is a statement, not an expression.
+
+```mn
+while condition { statements }
+```
+
+`while` (Mongolian `зуур`) re-evaluates its `bool` condition before each iteration against current locals, may execute zero times, and creates a fresh lexical scope per iteration: declarations inside the body do not persist across iterations, so loop-carried state must live in outer `mut` bindings. `break` exits the nearest enclosing loop (`for` or `while`) and `continue` starts its next iteration (re-evaluating the `while` condition); both require an enclosing loop (`E_CONTROL`). `move` expressions remain rejected inside `while` bodies as in all branches and loops (`E_MOVE`). A `while` statement always falls through, so it never proves a return.
+
+Reference runtime, MNVM, and MNBC behavior are equivalent for this subset; MNBC version 10 encodes assignment as opcode 48 (`AssignAt`) and earlier versions reject images containing it. MLIR/native lowering rejects `while` backward edges and `AssignAt` (`E_MLIR`); AD rejects `while`/`AssignAt` control flow. Closures, generic collections, the `loop` keyword form, and parameter mutation remain unsupported.
 
 ## Scalar semantics
 

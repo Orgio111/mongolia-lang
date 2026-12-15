@@ -27,6 +27,7 @@ pub(super) struct Statement {
 pub(super) enum End {
     Each(usize),
     Bind(usize, Option<Type>),
+    AssignTo(usize),
     TryBind(usize, Option<Type>),
     If {
         then_block: Box<Block>,
@@ -34,6 +35,9 @@ pub(super) enum End {
     },
     For {
         binder: usize,
+        block: Box<Block>,
+    },
+    While {
         block: Box<Block>,
     },
     Break,
@@ -215,6 +219,7 @@ fn verify_block(
                 add_slot(all_slots, active, *id, ty.clone(), block_span)?;
                 true
             }
+            (End::AssignTo(id), [ty]) if all_slots.get(*id) == Some(ty) => true,
             (
                 End::If {
                     then_block,
@@ -254,6 +259,21 @@ fn verify_block(
             (End::For { binder, block }, [Type::Array(_) | Type::VectorI64]) => {
                 let mut body_active = active.clone();
                 add_slot(all_slots, &mut body_active, *binder, Type::I64, block.span)?;
+                let _ = verify_block(
+                    module,
+                    &block.statements,
+                    block.span,
+                    function_span,
+                    result,
+                    all_slots,
+                    &mut body_active,
+                    loop_depth + 1,
+                )?;
+                active.resize_with(all_slots.len(), || None);
+                true
+            }
+            (End::While { block }, [Type::Bool]) => {
+                let mut body_active = active.clone();
                 let _ = verify_block(
                     module,
                     &block.statements,
