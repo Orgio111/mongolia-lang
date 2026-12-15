@@ -97,16 +97,20 @@ jobs:
           persist-credentials: false
       # Preinstalled LLVM 19.1.7 on the self-hosted host (sudo apt-get needs
       # a password there and must not be used in CI).
+      # GITHUB_ENV applies from the NEXT step, not the current one: track
+      # the found dir locally for the assertion, export for later steps.
       - name: Locate preinstalled LLVM 19 tools
         run: |
+          found=""
           for d in "$HOME/mn-toolchains/LLVM-19.1.7-Linux-X64/bin" "$HOME/tools/llvm19/bin" /usr/lib/llvm-19/bin; do
             if [ -x "$d/mlir-opt" ] && [ -x "$d/mlir-cpu-runner" ]; then
+              found="$d"
               echo "MN_LLVM19=$d" >> "$GITHUB_ENV"
               "$d/mlir-opt" --version
               break
             fi
           done
-          test -n "$MN_LLVM19"
+          test -n "$found"
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --locked --release -p mn-cli --features mlir

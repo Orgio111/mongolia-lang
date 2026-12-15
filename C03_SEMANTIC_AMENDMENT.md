@@ -8,7 +8,7 @@
 
 A record has one generic scalar parameter and one to sixteen named fields. Every field uses that same scalar parameter:
 
-```mn
+```text
 struct Point<T>{x:T,y:T}
 let p:Point<i64> = Point::new(3,4)
 print(p.x)
@@ -16,7 +16,7 @@ print(p.x)
 
 Mongolian aliases are equivalent:
 
-```mn
+```text
 бүтэц Цэг<Т>{нэг:Т,хоёр:Т}
 хувьсагч цэг:Цэг<бүхэл64>=Цэг::new(3,4)
 хэвлэх(цэг.нэг)

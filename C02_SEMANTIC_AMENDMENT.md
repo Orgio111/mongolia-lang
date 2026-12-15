@@ -19,7 +19,7 @@ English and canonical Mongolian aliases are equivalent:
 
 Supported forms:
 
-```mn
+```text
 if condition { statements } else { statements }
 for item in integer_sequence { statements }
 break;

@@ -4,7 +4,7 @@
 
 A function may declare one or two independent scalar type parameters. Each parameter is specialized independently over the closed domain:
 
-```mn
+```text
 fn choose<A,B>(first:A, second:B)->A {
     return first;
 }
@@ -28,13 +28,13 @@ A specialization stores its complete selected vector, in declaration order. Matc
 
 An inferred call selects a unique specialization whose ordered parameter types equal the ordered argument types:
 
-```mn
+```text
 choose(21, "x")
 ```
 
 An explicit call supplies the same number of scalar type arguments in declaration order:
 
-```mn
+```text
 choose<i64,string>(21, "x")
 ```
 

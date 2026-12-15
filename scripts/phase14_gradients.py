@@ -229,10 +229,11 @@ def invalid_programs(binary, directory):
         "pub fn value(x:f64)->f64{ return log(x); }", encoding="utf-8")
     reject(binary, directory, "effect", "import effect; fn main(){print(grad(effect::value)(2.0));}",
            ["E_AD"], imported="effect.mn")
-    functions = ["fn f0(x:f64)->f64{return x*x;}"]
+    # f16/f32/f64 are reserved type keywords; g{i} avoids the collision.
+    functions = ["fn g0(x:f64)->f64{return x*x;}"]
     for i in range(1, 19):
-        functions.append(f"fn f{i}(x:f64)->f64{{return f{i-1}(x)+f{i-1}(x);}}")
-    reject(binary, directory, "budget", "\n".join(functions) + "fn main(){print(grad(f18)(1.0));}",
+        functions.append(f"fn g{i}(x:f64)->f64{{return g{i-1}(x)+g{i-1}(x);}}")
+    reject(binary, directory, "budget", "\n".join(functions) + "fn main(){print(grad(g18)(1.0));}",
            ["E_LIMIT"])
 
 

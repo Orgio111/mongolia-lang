@@ -25,7 +25,7 @@ tryBinding = "let", name, [ ":", "i64" ], "=", expression, "?", ";" ;
 
 The accepted C02 subset adds ordinary control-flow statements alongside the existing callback-shaped `each` form:
 
-```mn
+```text
 if condition { statements } else { statements }
 for item in sequence { statements }
 break;

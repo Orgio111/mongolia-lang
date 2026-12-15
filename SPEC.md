@@ -77,7 +77,7 @@ Trailing commas are not supported. Braces delimit function bodies; semicolons te
 
 C02 adds the following bounded statements without changing the immutable v0.1 value model:
 
-```mn
+```text
 if condition { statements } else { statements }
 for item in sequence { statements }
 break;
@@ -102,7 +102,7 @@ MNBC format version 6 encodes this operation as opcode 37 (`Take`). Earlier MNBC
 
 `let mut name [: Type] = expr;` (Mongolian `хувьсагч өөрчлөгдөх`) declares a reassigned local; an immutable `let`, a function parameter, and a `for` binder cannot be assigned (`E_IMMUTABLE`). Assignment `name = expr;` requires the binding to be declared `mut` in an enclosing scope, is checked against the declared type exactly (integer/float literals may narrow within the declared range, as in declarations), and writes the nearest visible binding of that name; shadowing with an immutable declaration still shadows assignment targets. Assigning after a `move` of the same binding restores it. Assignment is a statement, not an expression.
 
-```mn
+```text
 while condition { statements }
 ```
 
