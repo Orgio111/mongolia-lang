@@ -4,8 +4,8 @@ use super::{error, Error, Span, MAX_ELEMENTS};
 pub(super) const MAX_RANK: usize = 4;
 
 fn elements_of(shape: &[usize], span: &Span) -> Result<usize, Error> {
-    if shape.len() > MAX_RANK {
-        return Err(error(span, "E_SHAPE", "tensor rank exceeds limit"));
+    if shape.is_empty() || shape.len() > MAX_RANK {
+        return Err(error(span, "E_SHAPE", "tensor rank must be within 1..=4"));
     }
     let mut n: usize = 1;
     for &d in shape {
@@ -98,28 +98,35 @@ impl TensorData {
 
     /// Write with clone-on-write: if the buffer is shared, copy it first so
     /// other bindings/views still see the old values (immutability preserved).
+    /// The copy goes through the checked allocator, never an infallible clone.
     pub(super) fn set(&mut self, flat: usize, value: f64, span: &Span) -> Result<(), Error> {
         if flat >= self.elements() {
             return Err(error(span, "E_SHAPE", "tensor index out of bounds"));
         }
         let idx = self.buffer_index(flat);
-        std::rc::Rc::make_mut(&mut self.buffer)[idx] = value;
+        if std::rc::Rc::get_mut(&mut self.buffer).is_none() {
+            let mut copy = allocate(self.buffer.len(), span)?;
+            copy.copy_from_slice(&self.buffer);
+            self.buffer = std::rc::Rc::new(copy);
+        }
+        std::rc::Rc::get_mut(&mut self.buffer).expect("unique after COW")[idx] = value;
         Ok(())
     }
 
-    /// Dense row-major copy of the logical elements.
-    pub(super) fn to_dense(&self) -> Vec<f64> {
+    /// Dense row-major copy of the logical elements, through the checked
+    /// allocator so a failed reservation is `E_ALLOCATION`, not an abort.
+    pub(super) fn to_dense(&self, span: &Span) -> Result<Vec<f64>, Error> {
         let n = self.elements();
-        let mut out = Vec::with_capacity(n);
+        let mut out = allocate(n, span)?;
         if self.is_contiguous() {
             let start = self.offset;
-            out.extend_from_slice(&self.buffer[start..start + n]);
+            out.copy_from_slice(&self.buffer[start..start + n]);
         } else {
-            for flat in 0..n {
-                out.push(self.buffer[self.buffer_index(flat)]);
+            for (flat, cell) in out.iter_mut().enumerate() {
+                *cell = self.buffer[self.buffer_index(flat)];
             }
         }
-        out
+        Ok(out)
     }
 
     pub(super) fn is_contiguous(&self) -> bool {
@@ -184,7 +191,7 @@ impl TensorData {
                 buffer: self.buffer.clone(),
             })
         } else {
-            TensorData::fresh(new_shape, self.to_dense(), span)
+            TensorData::fresh(new_shape, self.to_dense(span)?, span)
         }
     }
 }
@@ -259,12 +266,15 @@ mod tests {
             TensorData::fresh(vec![3, 2], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &span).unwrap();
         let view = base.view(1, 2, &span).unwrap();
         assert_eq!(view.shape, vec![2, 2]);
-        assert_eq!(view.to_dense(), vec![3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(view.to_dense(&span).unwrap(), vec![3.0, 4.0, 5.0, 6.0]);
         // writing the view must not mutate the base (clone-on-write)
         let mut view = view;
         view.set(0, 99.0, &span).unwrap();
-        assert_eq!(view.to_dense(), vec![99.0, 4.0, 5.0, 6.0]);
-        assert_eq!(base.to_dense(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(view.to_dense(&span).unwrap(), vec![99.0, 4.0, 5.0, 6.0]);
+        assert_eq!(
+            base.to_dense(&span).unwrap(),
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        );
         assert!(base.view(2, 2, &span).is_err());
         assert!(base.view(0, 0, &span).is_err());
     }
@@ -274,11 +284,17 @@ mod tests {
         let span = Span::default();
         let t = TensorData::fresh(vec![2, 3], (0..6).map(|i| i as f64).collect(), &span).unwrap();
         let r = t.reshape(vec![3, 2], &span).unwrap();
-        assert_eq!(r.to_dense(), vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(
+            r.to_dense(&span).unwrap(),
+            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+        );
         assert!(t.reshape(vec![4, 2], &span).is_err());
         let tr = t.transpose2();
         assert_eq!(tr.shape, vec![3, 2]);
-        assert_eq!(tr.to_dense(), vec![0.0, 3.0, 1.0, 4.0, 2.0, 5.0]);
+        assert_eq!(
+            tr.to_dense(&span).unwrap(),
+            vec![0.0, 3.0, 1.0, 4.0, 2.0, 5.0]
+        );
         assert!(TensorData::fresh(vec![0], vec![], &span).is_err());
         assert!(TensorData::fresh(vec![2, 2, 2, 2, 2], vec![0.0; 32], &span).is_err());
     }

@@ -28,3 +28,7 @@ A multi-field nominal layout, a named `Field(index)` operation, or any data oper
 ## MNBC 6 bounded immutable move
 
 Header bytes `06 00` select the C05 explicit move table. Opcode 37 is `Take(slot)`: it consumes the value in a checked local or parameter slot and places that value on the operand stack without a read-copy. The slot is marked moved and cannot be read or taken again. The verifier permits `Take` only for `string` and rank-2 tensor types and rejects use-after-move on every checked path. A version-6 image must contain a move operation; versions 1–5 reject opcode 37 or any image whose required format is 6. This is a bounded source transfer, not a general ownership, borrowing, lifetime, mutation, or sandbox contract.
+
+## MNBC 12 string byte access
+
+Header bytes `0C 00` select MNBC 12. Builtin operation ID 49 is `std::string::byte_at(string, i64) -> Option<i64>`; it requires version 12, and earlier versions reject an image containing it. Bytecode IDs 0-48 are unchanged. Out-of-range or negative indexes produce `None` at runtime. The decoder accepts versions 1 through 12 and rejects a version-12 header without this primitive as non-canonical.

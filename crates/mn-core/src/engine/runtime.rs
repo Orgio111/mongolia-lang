@@ -1,11 +1,11 @@
 use super::{
     area, error,
-    tensor::allocate,
+    tensor::{allocate, TensorData, MAX_RANK},
     validate,
     values::{self, Fuel, Value},
-    CheckedProgram, Signatures, MAX_DEPTH, MAX_STEPS,
+    CheckedProgram, Signatures, MAX_DEPTH, MAX_ELEMENTS, MAX_STEPS,
 };
-use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt};
+use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt, Type};
 use std::{borrow::Cow, collections::HashMap};
 
 /// Immutable lexical bindings used by the reference runtime.
@@ -99,8 +99,14 @@ pub fn run(program: &Program) -> Result<String, Error> {
 /// Runtime argument for [`CheckedProgram::call`].
 ///
 /// The scalar set mirrors the public numeric constructors; tensors are
-/// rank-2 f64 (the runtime's tensor representation). Non-finite f64 values
-/// are rejected at call time.
+/// rank-2 f64 ([`Arg::TensorF64`]) or runtime-shaped
+/// ([`Arg::TensorDyn`], rank `1..=4`). Matching a parameter is strict:
+/// [`Arg::F64`] only fits an `f64` parameter, [`Arg::I64`] only `i64`,
+/// [`Arg::Bool`] only `bool`; there is no implicit numeric conversion at
+/// this boundary (source-level casts remain the only conversion path).
+/// [`Arg::TensorF64`] only fits a static `Tensor<f64,[R,C]>` parameter
+/// with exactly those dimensions; [`Arg::TensorDyn`] only fits a
+/// `TensorDyn` parameter. Non-finite f64 values are rejected at call time.
 #[derive(Clone, Debug)]
 pub enum Arg {
     F64(f64),
@@ -133,58 +139,43 @@ impl CheckedProgram<'_> {
     /// Call any checked function with runtime arguments, returning buffered
     /// output (print text). Compile once via [`super::validate`], call many
     /// times: parameters come from `args`, never from source text.
+    ///
+    /// Boundary contract: the function must exist ([`self`] signatures win
+    /// over generated derivatives, exactly as in `Machine::call`), `args`
+    /// must match its parameters in count and kind. Scalars match strictly
+    /// — `Arg::F64` is only an `f64`, `Arg::I64` only an `i64`, `Arg::Bool`
+    /// only a `bool`; no implicit numeric conversion is applied (SPEC:
+    /// "Scalars do not implicitly convert"). `Arg::TensorF64` only fits a
+    /// `Tensor<f64,[R,C]>` parameter of exactly that static shape, and
+    /// `Arg::TensorDyn` only a `TensorDyn` parameter; tensors are never
+    /// reshaped or converted across kinds at this boundary. Tensor shape
+    /// and finiteness are validated before any cell is copied: dimensions
+    /// must be positive, rank at most 4, and the element product (checked
+    /// arithmetic) at most `MAX_ELEMENTS` and equal to the data length, so
+    /// a huge declared shape with tiny data fails without allocating.
+    /// Every violation is an ordinary `Err` and nothing is executed.
     pub fn call(&self, name: &str, args: &[Arg]) -> Result<String, Error> {
         let span = Span { start: 0, end: 0 };
+        let function = self
+            .signatures
+            .get(name)
+            .map(|&(_, f)| f)
+            .or_else(|| self.derivatives.get(name))
+            .ok_or_else(|| error(&span, "E_NAME", format!("function {name} is unavailable")))?;
+        if args.len() != function.params.len() {
+            return Err(error(
+                &span,
+                "E_ARGUMENTS",
+                format!(
+                    "{name} expects {} arguments, found {}",
+                    function.params.len(),
+                    args.len()
+                ),
+            ));
+        }
         let mut values = Vec::with_capacity(args.len());
-        for arg in args {
-            values.push(match arg {
-                Arg::F64(x) => {
-                    if !x.is_finite() {
-                        return Err(error(&span, "E_TYPE", "non-finite f64 argument"));
-                    }
-                    Value::Float(*x)
-                }
-                Arg::I64(x) => Value::Int(*x),
-                Arg::Bool(b) => Value::Bool(*b),
-                Arg::TensorF64 { rows, cols, data } => {
-                    let expected = rows
-                        .checked_mul(*cols)
-                        .ok_or_else(|| error(&span, "E_TYPE", "tensor argument size overflow"))?;
-                    if data.len() != expected || data.iter().any(|x| !x.is_finite()) {
-                        return Err(error(
-                            &span,
-                            "E_TYPE",
-                            "tensor argument must be finite with rows*cols cells",
-                        ));
-                    }
-                    Value::Tensor {
-                        rows: *rows,
-                        cols: *cols,
-                        data: data.clone(),
-                    }
-                }
-                Arg::TensorDyn { shape, data } => {
-                    if data.iter().any(|x| !x.is_finite()) {
-                        return Err(error(&span, "E_TYPE", "tensor argument must be finite"));
-                    }
-                    let expected = shape.iter().try_fold(1usize, |acc, d| acc.checked_mul(*d));
-                    match expected {
-                        Some(n) if n == data.len() => {}
-                        _ => {
-                            return Err(error(
-                                &span,
-                                "E_TYPE",
-                                "tensor argument data length must match shape product",
-                            ))
-                        }
-                    }
-                    Value::Dyn(super::tensor::TensorData::fresh(
-                        shape.clone(),
-                        data.clone(),
-                        &span,
-                    )?)
-                }
-            });
+        for ((param, ty), arg) in function.params.iter().zip(args.iter()) {
+            values.push(bound_arg(param, ty, arg, &span)?);
         }
         let mut machine = Machine {
             signatures: &self.signatures,
@@ -195,6 +186,124 @@ impl CheckedProgram<'_> {
         machine.call(name, values, 0, &span)?;
         Ok(machine.output)
     }
+}
+
+/// Check one runtime argument against its declared parameter type and, for
+/// tensors, validate the full shape before copying any cell. Kinds match
+/// strictly; no numeric conversion is applied at this boundary.
+fn bound_arg<'ast>(param: &str, ty: &Type, arg: &Arg, span: &Span) -> Result<Value<'ast>, Error> {
+    match (ty, arg) {
+        (Type::F64, Arg::F64(x)) => {
+            if !x.is_finite() {
+                return Err(error(span, "E_TYPE", "non-finite f64 argument"));
+            }
+            Ok(Value::Float(*x))
+        }
+        (Type::I64, Arg::I64(x)) => Ok(Value::Int(*x)),
+        (Type::Bool, Arg::Bool(b)) => Ok(Value::Bool(*b)),
+        (
+            Type::Tensor(rows, cols),
+            Arg::TensorF64 {
+                rows: r,
+                cols: c,
+                data,
+            },
+        ) => {
+            if r != rows || c != cols {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!("parameter {param} expects tensor [{rows}, {cols}], found [{r}, {c}]"),
+                ));
+            }
+            let cells = tensor_cells(&[*r, *c], span)?;
+            if data.len() != cells {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!(
+                        "parameter {param} tensor data must have {cells} cells, found {}",
+                        data.len()
+                    ),
+                ));
+            }
+            if data.iter().any(|x| !x.is_finite()) {
+                return Err(error(span, "E_TYPE", "tensor argument must be finite"));
+            }
+            let mut copy = allocate(cells, span)?;
+            copy.copy_from_slice(data);
+            Ok(Value::Tensor {
+                rows: *r,
+                cols: *c,
+                data: copy,
+            })
+        }
+        (Type::TensorDyn, Arg::TensorDyn { shape, data }) => {
+            let cells = tensor_cells(shape, span)?;
+            if data.len() != cells {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!(
+                        "parameter {param} tensor data must have {cells} cells for shape {shape:?}, found {}",
+                        data.len()
+                    ),
+                ));
+            }
+            if data.iter().any(|x| !x.is_finite()) {
+                return Err(error(span, "E_TYPE", "tensor argument must be finite"));
+            }
+            let mut copy = allocate(cells, span)?;
+            copy.copy_from_slice(data);
+            Ok(Value::Dyn(TensorData::fresh(shape.clone(), copy, span)?))
+        }
+        _ => Err(error(
+            span,
+            "E_TYPE",
+            format!("parameter {param} expects {ty:?}, found {}", arg_kind(arg)),
+        )),
+    }
+}
+
+fn arg_kind(arg: &Arg) -> &'static str {
+    match arg {
+        Arg::F64(_) => "f64",
+        Arg::I64(_) => "i64",
+        Arg::Bool(_) => "bool",
+        Arg::TensorF64 { .. } => "Tensor<f64,[_,_]> tensor",
+        Arg::TensorDyn { .. } => "TensorDyn tensor",
+    }
+}
+
+/// Checked element count for a runtime tensor shape: rank `1..=4`, every
+/// dimension positive, checked product at most `MAX_ELEMENTS`. This runs
+/// before any allocation or copy, so a huge declared shape with tiny data
+/// is rejected by arithmetic alone.
+fn tensor_cells(shape: &[usize], span: &Span) -> Result<usize, Error> {
+    if shape.is_empty() || shape.len() > MAX_RANK {
+        return Err(error(
+            span,
+            "E_SHAPE",
+            format!("tensor rank {} is outside 1..={MAX_RANK}", shape.len()),
+        ));
+    }
+    let mut cells = 1usize;
+    for &dim in shape {
+        if dim == 0 {
+            return Err(error(span, "E_SHAPE", "tensor dimensions must be positive"));
+        }
+        cells = cells
+            .checked_mul(dim)
+            .filter(|n| *n <= MAX_ELEMENTS)
+            .ok_or_else(|| {
+                error(
+                    span,
+                    "E_LIMIT",
+                    "tensor allocation exceeds element limit or overflows",
+                )
+            })?;
+    }
+    Ok(cells)
 }
 
 impl<'ast> Machine<'_, 'ast> {

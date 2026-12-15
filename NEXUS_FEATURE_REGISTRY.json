@@ -39,7 +39,7 @@
       "id": "buffer-ownership-views",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N03",
-      "evidence": "TensorData shared-buffer views landed with N02: view() shares Rc buffer read-only along axis 0; set() is clone-on-write via Rc::make_mut so a view write never mutates the base binding (immutability preserved); read() materializes dense copy (views do not persist sharing across reads); move extended to TensorDyn (checker/hir/VM/runtime). Bounded: views do not escape as aliases across reads, no general ownership/borrow syntax, no device tensor ownership, no alias validation beyond COW."
+      "evidence": "TensorData shared-buffer views landed with N02: view() shares Rc buffer read-only along axis 0; set() is clone-on-write through the checked allocator (Rc COW copy, E_ALLOCATION on failure) so a view write never mutates the base binding (immutability preserved); read() materializes dense copy (views do not persist sharing across reads); move extended to TensorDyn (checker/hir/VM/runtime). Bounded: views do not escape as aliases across reads, no general ownership/borrow syntax, no device tensor ownership, no alias validation beyond COW. Dynamic-rank arithmetic/sum/transpose have no device kernel: explicit device runs fail with E_CUDA/E_WEBGPU, never silent CPU fallback (values.rs/builtins.rs guards)."
     },
     {
       "id": "while-closures-collections",
@@ -81,7 +81,7 @@
       "id": "cuda-runtime",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N09",
-      "evidence": "one-op worker; KNOWN_LIMITATIONS.md:29"
+      "evidence": "Persistent MNG2 session per run_cuda (one worker child, context/module/stream/event reused across ops, device buffers per-op, deadline-bounded socketpair with kill/reap on timeout; tools/cuda/worker.cpp + crates/mn-core/tests/cuda_session.rs fake-worker protocol tests, ignored n09 real-GPU matmul parity). f64 elementwise/matmul/sum only; no BF16/Tensor-Core training, no device residency across ops. KNOWN_LIMITATIONS.md training-runtime entry."
     },
     {
       "id": "mixed-precision",

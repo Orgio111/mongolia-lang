@@ -94,7 +94,7 @@ C02 reference-runtime and MNVM/MNBC behavior is qualified for its bounded subset
 
 ## C05 bounded explicit immutable move
 
-`move x` and its Mongolian alias `шилжүүлэх x` perform an explicit immutable transfer from a local binding or function parameter. In this phase the operand must be a variable, and its type must be `string` or a rank-2 `Tensor<f64,[M,N]>`. Ordinary reads continue to produce the existing charged value copies. A moved binding is unavailable for later reads or moves and produces `E_MOVE`; the binding may be shadowed by a new declaration. Move expressions are rejected inside `if`/`else` and `for` bodies in this bounded phase so path-sensitive branch and loop ownership is not implied. Function arguments and return expressions may carry a move, and reference-runtime, MNVM, and MNBC round trips have equivalent behavior.
+`move x` and its Mongolian alias `шилжүүлэх x` perform an explicit immutable transfer from a local binding or function parameter. In this phase the operand must be a variable, and its type must be `string`, a rank-2 `Tensor<f64,[M,N]>`, or an N02/N03 `TensorDyn` value. Ordinary reads continue to produce the existing charged value copies. A moved binding is unavailable for later reads or moves and produces `E_MOVE`; the binding may be shadowed by a new declaration. Move expressions are rejected inside `if`/`else` and `for` bodies in this bounded phase so path-sensitive branch and loop ownership is not implied. Function arguments and return expressions may carry a move, and reference-runtime, MNVM, and MNBC round trips have equivalent behavior.
 
 MNBC format version 6 encodes this operation as opcode 37 (`Take`). Earlier MNBC versions reject images containing the operation. This feature does not add references, views, borrowing, lifetimes, implicit moves, collection moves, unsafe code, or Rust-equivalent memory safety. General ownership/borrowing remains outside the supported language contract.
 
@@ -130,11 +130,24 @@ Tensor shape is inferred statically; an annotation must exactly match element ty
 For `A: Tensor<f64,[M,K]>` and `B: Tensor<f64,[K,N]>`, `A @ B` has
 `Tensor<f64,[M,N]>`. Otherwise checking fails, reporting both shapes and incompatible inner
 sizes at the expression span. Runtime must not start when any static error exists. Matmul is
-row-major reference accumulation using f64. There are no views, devices, broadcasting, dynamic
-or symbolic dimensions in v0.1. Tensor handles are implementation details, not a borrowing model.
+row-major reference accumulation using f64. There is no broadcasting or symbolic dimension
+in v0.1. Tensor handles are implementation details, not a borrowing model.
 Tensor `+`, binary `-`, `*` and `/` operate elementwise on two equal-shape tensors.
 Unary `-` accepts only i64 and f64. Applying it to a tensor produces E_TYPE during checking. Scalar/tensor mixing is invalid. Floating division follows f64 semantics.
-Values are deep-copied on environment lookup; there are no exposed shared views.
+Static rank-2 values are copied on environment lookup. N02/N03 additionally defines a bounded
+runtime-shaped tensor type spelled `Tensor<f64,[]>` (canonical `TensorDyn`, rank 1..=4,
+whose shape is known only at runtime): `std::tensor::dyn` converts a rank-2 tensor,
+`std::tensor::rank`/`numel`/`dim`/`rows`/`cols` read its shape, `std::tensor::get` reads one
+row-major element, and `std::tensor::set` returns a new tensor with one element replaced
+(clone-on-write, so the source binding is unchanged). `std::tensor::view` returns a read-only
+sub-view along axis 0 sharing the base buffer; reads materialize a dense copy, so sharing does
+not persist across reads. `std::tensor::reshape(t, template)` reshapes `t` to the *shape of the
+template tensor* `template` — only the template's shape is read, its element values are ignored;
+the element count must be preserved (`E_SHAPE` otherwise). `std::tensor::transpose` on a
+`TensorDyn` requires rank 2. Runtime shape violations are `E_SHAPE` on both the reference
+runtime and MNVM/MNBC 11; the type system does not pin `TensorDyn` shapes. `TensorDyn`
+arithmetic (`+ - * / @`), `sum`, and `transpose` have no device kernel yet: an explicit
+device run fails with `E_CUDA` or `E_WEBGPU` and never silently falls back to CPU.
 Allocation element/byte calculations must be checked before allocating. The runtime limits a
 tensor to 1,000,000 elements, evaluation to 1,000,000 steps and enforces the shared depth counter described below. Output is buffered
 up to 1,000,000 bytes and emitted only after successful completion. These bounds are implementation

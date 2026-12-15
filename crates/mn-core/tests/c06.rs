@@ -121,6 +121,26 @@ fn standard_library_rejects_invalid_types_shapes_and_unimplemented_modules() {
 }
 
 #[test]
+fn string_byte_at_exposes_utf8_bytes_without_panicking_on_bad_indexes() {
+    parity(
+        "import std::string as s;import std::error as e;fn main(){print(s::byte_at(\"а\",0));print(s::byte_at(\"а\",1));print(s::byte_at(\"а\",2));print(s::byte_at(\"а\",-1));print(e::unwrap_or(s::byte_at(\"а\",1),-1));}",
+        "Some(208)\nSome(176)\nNone\nNone\n176\n",
+    );
+    parity(
+        "импорт std::string гэж сан;функц main(){хэвлэх(сан::byte_at(\"а\",0));}",
+        "Some(208)\n",
+    );
+    reject(
+        "import std::string as s;fn main(){print(s::byte_at(\"а\",\"0\"));}",
+        "E_TYPE",
+    );
+    reject(
+        "import std::string as s;fn main(){print(s::byte_at(1,0));}",
+        "E_TYPE",
+    );
+}
+
+#[test]
 fn checked_div_reports_signed_overflow_as_result_data() {
     parity(
         "import std::error as e;fn main(){print(e::checked_div(-9223372036854775807-1,-1));}",

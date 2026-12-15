@@ -59,6 +59,11 @@ fn dyn_from_literal_and_shape_builtins() {
         "import std::tensor as t;fn main(){let a=[[1.0,2.0],[3.0,4.0]];let d=t::dyn(a);let s=t::dyn([[0.0],[0.0],[0.0],[0.0]]);let r=t::reshape(d,s);print(r);}",
         "[[1.0], [2.0], [3.0], [4.0]]\n",
     );
+    // Reshape reads only the template tensor's shape; its values are ignored.
+    parity(
+        "import std::tensor as t;fn main(){let a=[[1.0,2.0],[3.0,4.0]];let d=t::dyn(a);let s=t::dyn([[99.0],[88.0],[77.0],[66.0]]);let r=t::reshape(d,s);print(r);print(t::rank(r));print(t::numel(r));}",
+        "[[1.0], [2.0], [3.0], [4.0]]\n2\n4\n",
+    );
 }
 
 #[test]

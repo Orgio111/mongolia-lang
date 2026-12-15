@@ -63,7 +63,8 @@ operations! {
 45 TensorGet "std::tensor::get" (2),
 46 Set "std::tensor::set" (3),
 47 Numel "std::tensor::numel" (1),
-48 Dyn "std::tensor::dyn" (1)
+48 Dyn "std::tensor::dyn" (1),
+49 ByteAt "std::string::byte_at" (2)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -76,6 +77,7 @@ impl Builtin {
             (Vector, [Array(_)]) | (Push, [VectorI64, I64]) | (Range, [I64]) => VectorI64,
             (Get, [VectorI64 | Array(_), I64])
             | (Lookup, [MapI64, I64])
+            | (ByteAt, [String, I64])
             | (SomeInt, [I64])
             | (NoneInt, []) => OptionI64,
             (Length, [Array(_) | VectorI64 | MapI64 | SetI64])

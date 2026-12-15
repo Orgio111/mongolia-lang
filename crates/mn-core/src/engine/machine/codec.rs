@@ -202,6 +202,14 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                 Op::Builtin(id, _)
                     if matches!(
                         crate::frontend::Builtin::from_id(id),
+                        Some(crate::frontend::Builtin::ByteAt)
+                    ) =>
+                {
+                    version = version.max(12);
+                }
+                Op::Builtin(id, _)
+                    if matches!(
+                        crate::frontend::Builtin::from_id(id),
                         Some(
                             crate::frontend::Builtin::Rank
                                 | crate::frontend::Builtin::Dim
@@ -378,6 +386,7 @@ impl Executable {
             b"MNBC\x09\x00" => 9,
             b"MNBC\x0a\x00" => 10,
             b"MNBC\x0b\x00" => 11,
+            b"MNBC\x0c\x00" => 12,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -473,6 +482,9 @@ impl Executable {
         }
         if version == 11 && required < 11 {
             return Err(invalid("MNBC 11 requires a dynamic tensor primitive"));
+        }
+        if version == 12 && required < 12 {
+            return Err(invalid("MNBC 12 requires a string byte access primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

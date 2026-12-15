@@ -123,6 +123,12 @@ pub(super) fn apply_on<'a>(
         (Recover, [V::Outcome(x), V::Int(b)]) => V::Int(x.unwrap_or(*b)),
         (IsOk, [V::Outcome(x)]) => V::Bool(x.is_ok()),
         (Bytes, [V::Str(s)]) => V::Int(s.len() as i64),
+        (ByteAt, [V::Str(s), V::Int(i)]) => V::Maybe(
+            usize::try_from(*i)
+                .ok()
+                .and_then(|i| s.as_bytes().get(i))
+                .map(|b| i64::from(*b)),
+        ),
         (Chars, [V::Str(s)]) => {
             fuel.tick(s.len(), span)?;
             V::Int(s.chars().count() as i64)
@@ -161,6 +167,8 @@ pub(super) fn apply_on<'a>(
                 span,
             )?)
         }
+        // The second operand is a shape template: only its shape is read,
+        // its element values are ignored (documented in SPEC.md).
         (Reshape, [V::Dyn(t), V::Dyn(shape)]) => {
             fuel.tick(t.elements(), span)?;
             V::Dyn(t.reshape(shape.shape.clone(), span)?)
@@ -220,15 +228,14 @@ pub(super) fn apply_on<'a>(
             V::Float(*value)
         }
         (Sum, [V::Dyn(t)]) => {
-            if worker.is_some() {
-                return Err(error(
+            if let Some(device) = worker {
+                return Err(device.device_error(
                     span,
-                    "E_CUDA",
                     "dynamic-rank tensor sum has no device kernel; run on CPU",
                 ));
             }
             fuel.tick(t.elements(), span)?;
-            V::Float(t.to_dense().iter().fold(0.0, |a, b| a + b))
+            V::Float(t.to_dense(span)?.iter().fold(0.0, |a, b| a + b))
         }
         (Sum, [V::Tensor { data, rows, cols }]) => {
             fuel.tick(data.len(), span)?;
@@ -244,10 +251,9 @@ pub(super) fn apply_on<'a>(
             if t.rank() != 2 {
                 return Err(error(span, "E_SHAPE", "transpose requires a rank-2 tensor"));
             }
-            if let Some(crate::engine::device::Worker::Cuda(_)) = worker {
-                return Err(error(
+            if let Some(device) = worker {
+                return Err(device.device_error(
                     span,
-                    "E_CUDA",
                     "dynamic-rank tensor transpose has no device kernel; run on CPU",
                 ));
             }

@@ -208,7 +208,7 @@ pub(super) fn read<'a>(
             // Reading a dyn tensor materializes a dense copy (charged by
             // elements); views are not shared across reads.
             fuel.tick(t.elements(), span)?;
-            let dense = t.to_dense();
+            let dense = t.to_dense(span)?;
             Ok(Value::Dyn(tensor::TensorData::fresh(
                 t.shape.clone(),
                 dense,
@@ -851,6 +851,14 @@ pub(super) fn binary_on<'a>(
             }
         }
         (Value::Dyn(a), Value::Dyn(b)) => {
+            // Dynamic-rank tensors have no device kernel yet. An explicit
+            // device run must fail loudly, never silently compute on CPU.
+            if let Some(device) = worker {
+                return Err(device.device_error(
+                    span,
+                    "dynamic-rank tensor arithmetic has no device kernel; run on CPU",
+                ));
+            }
             if op == '@' {
                 if a.rank() != 2 || b.rank() != 2 {
                     return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
@@ -868,8 +876,8 @@ pub(super) fn binary_on<'a>(
                     .checked_mul(k)
                     .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
                 fuel.tick(cost, span)?;
-                let ad = a.to_dense();
-                let bd = b.to_dense();
+                let ad = a.to_dense(span)?;
+                let bd = b.to_dense(span)?;
                 let mut data = allocate(size, span)?;
                 for (left_row, output) in ad.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
                     for (&left, right_row) in left_row.iter().zip(bd.chunks_exact(n)) {
@@ -889,8 +897,8 @@ pub(super) fn binary_on<'a>(
                 }
                 let n = a.elements();
                 fuel.tick(n, span)?;
-                let ad = a.to_dense();
-                let bd = b.to_dense();
+                let ad = a.to_dense(span)?;
+                let bd = b.to_dense(span)?;
                 let mut data = allocate(n, span)?;
                 for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
                     *out = float_op(op, *x, *y);

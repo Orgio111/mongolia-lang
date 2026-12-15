@@ -13,6 +13,10 @@ python3 tools/cuda/compile_ptx.py target/release/mn19.ptx
 target/release/mn run examples/matmul.mn --backend cuda
 ```
 
+`nvidia-smi` was available on the last local qualification host (`NVIDIA GeForce RTX 4050 Laptop GPU`, driver
+`620.85.02`, compute capability `8.9`). The CUDA Driver API was initialized successfully there before any GPU test.
+The repository does not vendor CUDA or PTX and makes no BF16 or Tensor Core claim.
+
 `NVRTC_LIBRARY` and `CUDA_ARCH` are optional. Without them, the helper uses the system
 `libnvrtc` and defaults to `compute_75` for compatibility. The generated PTX must match
 the GPU/driver qualification being run. The repository does not vendor CUDA or PTX.
@@ -22,17 +26,52 @@ The ordinary interpreter and VM use their existing CPU paths. Selecting CUDA off
 subtraction, multiplication, division, matrix multiplication and sum. Scalars, control flow and other
 builtins still execute in MNVM. The verifier and instruction, tensor and arithmetic budgets precede dispatch.
 
-Each offload synchronously starts a worker. Stdin carries MNG1, four little-endian u32 values
-(opcode, rows, inner, cols), followed by contiguous little-endian f64 left and right operands.
-Sum omits the right operand. A successful worker writes only the exact result bytes to stdout and exits zero.
-The worker validates dimensions, work, complete input and EOF, then creates a context, uploads inputs,
-launches, synchronizes, downloads, and releases resources. Worker process exit tears down its context on failure.
-Errors surface at the VM instruction span. Install the CLI, worker, PTX and driver in trusted locations.
-Process isolation supplies cleanup, not a sandbox or execution deadline.
+## MNG2 session wire format
+
+`run_cuda` now opens one MNG2 worker session immediately and reuses that child for every tensor
+operation in that run. A run with no tensor operation still starts the session and fails if CUDA cannot be
+initialized. There is no CPU fallback: any worker, transport, framing or GPU failure surfaces as `E_CUDA`.
+
+Client to worker, after `MNG2`:
+
+1. Handshake: `u32` payload length `16`, then four zero `u32` values. The worker responds
+   `u32(1)`, status `0`, and no payload.
+2. Operation: `u32` payload length `16 + (left + right) * 8`, then a 16-byte header
+   containing the little-endian `u32` opcode, rows, inner and cols, then contiguous little-endian f64
+   left and right operands. Sum omits the right operand.
+3. Close: `u32(0)`. The worker destroys its stream, event, module and context, responds
+   `u32(1)`, status `0`, and exits only after that response is flushed.
+
+Worker to client responses are `u32` payload length, one status byte, then payload:
+
+- Status `0` means a successful result; the payload is exactly `count * 8` f64 bytes. A mismatch is rejected
+  before any result cell is returned.
+- Status `1` means worker failure; the payload is at most 4096 bytes of UTF-8 text.
+
+MNG1 remains the historical one-request pipe format for the portable WebGPU worker and one-shot helpers.
+The MNG1 path carries `MNG1`, the same 16-byte header and operand bytes, and writes only exact result bytes
+before exiting zero. `Worker::Cuda(&Session)` now carries the persistent session; the existing builtin guards
+still reject unsupported dynamic-rank tensor CUDA dispatch before worker startup.
+
+## Bounds, deadlines and cleanup
+
+Tensor extents use the same 1,000,000-element limit as the VM, matrix work is limited to 1,000,000 multiply
+operations, request frames are capped at 16 MiB + 16 bytes, responses at 8 MiB + 1 byte, and worker error text
+at 4096 bytes. `MN_CUDA_BUDGET_BYTES` remains the f64 payload budget (default 24,000,000 bytes).
+
+`MN_CUDA_WORKER_TIMEOUT_MS` bounds one handshake, operation or close transaction, including pipe writes and
+response reads. It defaults to `30000` and must parse as an integer from `1` through `300000`. On timeout the
+worker is killed and reaped; a session that fails is not reused. Resource cleanup happens on success and on
+error: one worker owns one context, module, stream and event per `run_cuda`, while device buffers are released
+after every operation. SIGKILL and unrecoverable driver waits tear down the context with the process, but do
+not supply an execution deadline or real-time guarantee.
 
 The test driver under tools/cuda simulates dispatch on the CPU. Run tools/cuda/check_host.sh after cargo build.
-Do not install the test driver. Physical qualification requires same-workload VM comparisons on a named GPU,
-including non-square matmul, partial blocks, strict reduction, exceptional floating values, OOM, device loss
-and cleanup. Record driver, toolkit, GPU identity, warmups, repetitions, kernel and transfer times, end-to-end
-latency and peak VRAM before publishing performance figures. This development backend creates one context per
-operation. Device residency, f32, stream overlap and context reuse remain open.
+Do not install the test driver. `crates/mn-core/tests/cuda_session.rs` exercises multi-operation sessions,
+worker rejection, truncated/oversized responses, hung workers and broken children with a CPU-only fake worker.
+The ignored `cuda_matmul_matches_cpu_reference` test requires an installed `MN_CUDA_WORKER` and matching PTX.
+
+Physical qualification requires same-workload VM comparisons on a named GPU, including non-square matmul,
+partial blocks, strict reduction, exceptional floating values, OOM, device loss and cleanup. Record driver,
+toolkit, GPU identity, warmups, repetitions, kernel and transfer times, end-to-end latency and peak VRAM before
+publishing performance figures. Device residency, f32, stream overlap and cross-run context reuse remain open.

@@ -118,13 +118,16 @@ impl Executable {
         )
     }
     pub fn run_cuda(&self, worker: &std::path::Path) -> Result<String, Error> {
-        self.execute_on2(
+        let session = crate::engine::device::Session::new(worker, &Span::default())?;
+        let result = self.execute_on2(
             Limits::default(),
             |_, _, _, _, _| {},
-            Some(crate::engine::device::Worker::Cuda(worker)),
-        )
-        .map(|(text, _)| text)
-        .map_err(|trap| trap.error)
+            Some(crate::engine::device::Worker::Cuda(&session)),
+        );
+        let cleanup = session.finish(&Span::default());
+        let (text, _) = result.map_err(|trap| trap.error)?;
+        cleanup?;
+        Ok(text)
     }
     pub fn run_webgpu(&self, worker: &std::path::Path) -> Result<String, Error> {
         self.execute_on2(
