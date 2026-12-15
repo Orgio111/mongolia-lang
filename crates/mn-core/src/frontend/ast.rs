@@ -36,6 +36,10 @@ pub enum Type {
     OptionI64,
     ResultI64,
     Tensor(usize, usize),
+    /// N02/N03: runtime-shaped tensor. Type system does not pin rank or
+    /// dimensions; shape is checked at runtime (E_SHAPE). Rank <= 4,
+    /// elements <= MAX_ELEMENTS, enforced by the runtime allocator.
+    TensorDyn,
 }
 pub type Program = Vec<Function>;
 #[derive(Clone, Debug)]

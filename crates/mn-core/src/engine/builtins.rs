@@ -129,6 +129,77 @@ pub(super) fn apply_on<'a>(
         }
         (Rows, [V::Tensor { rows, .. }]) => V::Int(*rows as i64),
         (Cols, [V::Tensor { cols, .. }]) => V::Int(*cols as i64),
+        (Rows, [V::Dyn(t)]) => {
+            if t.rank() != 2 {
+                return Err(error(span, "E_SHAPE", "rows requires a rank-2 tensor"));
+            }
+            V::Int(t.shape[0] as i64)
+        }
+        (Cols, [V::Dyn(t)]) => {
+            if t.rank() != 2 {
+                return Err(error(span, "E_SHAPE", "cols requires a rank-2 tensor"));
+            }
+            V::Int(t.shape[1] as i64)
+        }
+        (Rank, [V::Dyn(t)]) => V::Int(t.rank() as i64),
+        (Numel, [V::Dyn(t)]) => {
+            fuel.tick(t.elements(), span)?;
+            V::Int(t.elements() as i64)
+        }
+        (Dim, [V::Dyn(t), V::Int(axis)]) => {
+            let a = usize::try_from(*axis)
+                .ok()
+                .filter(|a| *a < t.rank())
+                .ok_or_else(|| error(span, "E_SHAPE", "tensor axis out of bounds"))?;
+            V::Int(t.shape[a] as i64)
+        }
+        (Dyn, [V::Tensor { rows, cols, data }]) => {
+            fuel.tick(data.len(), span)?;
+            V::Dyn(tensor::TensorData::fresh(
+                vec![*rows, *cols],
+                data.clone(),
+                span,
+            )?)
+        }
+        (Reshape, [V::Dyn(t), V::Dyn(shape)]) => {
+            fuel.tick(t.elements(), span)?;
+            V::Dyn(t.reshape(shape.shape.clone(), span)?)
+        }
+        (View, [V::Dyn(t), V::Int(start), V::Int(count)]) => {
+            let start = usize::try_from(*start)
+                .map_err(|_| error(span, "E_SHAPE", "tensor view start out of bounds"))?;
+            let count = usize::try_from(*count)
+                .map_err(|_| error(span, "E_SHAPE", "tensor view count out of bounds"))?;
+            V::Dyn(t.view(start, count, span)?)
+        }
+        (TensorGet, [V::Dyn(t), V::Int(index)]) => {
+            fuel.tick(1, span)?;
+            let i = usize::try_from(*index)
+                .map_err(|_| error(span, "E_SHAPE", "tensor index out of bounds"))?;
+            V::Float(t.get(i, span)?)
+        }
+        (Set, [V::Dyn(t), V::Int(index), V::Float(value)]) => {
+            fuel.tick(t.elements(), span)?;
+            let i = usize::try_from(*index)
+                .map_err(|_| error(span, "E_SHAPE", "tensor index out of bounds"))?;
+            let mut out = t.clone();
+            out.set(i, *value, span)?;
+            V::Dyn(out)
+        }
+        (AdFill, [V::Dyn(t), V::Float(value)]) => {
+            fuel.tick(t.elements(), span)?;
+            let mut data = tensor::allocate(t.elements(), span)?;
+            data.fill(*value);
+            V::Dyn(tensor::TensorData::fresh(t.shape.clone(), data, span)?)
+        }
+        (AdCell, [V::Dyn(t), V::Int(index)]) => {
+            fuel.tick(1, span)?;
+            let i = usize::try_from(*index)
+                .ok()
+                .filter(|&i| i < t.elements())
+                .ok_or_else(|| error(span, "E_AD_INDEX", "row-major tensor index out of bounds"))?;
+            V::Float(t.get(i, span)?)
+        }
         (AdFill, [V::Tensor { rows, cols, .. }, V::Float(value)]) => {
             let count = tensor::area(*rows, *cols, span)?;
             fuel.tick(count, span)?;
@@ -148,6 +219,17 @@ pub(super) fn apply_on<'a>(
                 .ok_or_else(|| error(span, "E_AD_INDEX", "row-major tensor index out of bounds"))?;
             V::Float(*value)
         }
+        (Sum, [V::Dyn(t)]) => {
+            if worker.is_some() {
+                return Err(error(
+                    span,
+                    "E_CUDA",
+                    "dynamic-rank tensor sum has no device kernel; run on CPU",
+                ));
+            }
+            fuel.tick(t.elements(), span)?;
+            V::Float(t.to_dense().iter().fold(0.0, |a, b| a + b))
+        }
         (Sum, [V::Tensor { data, rows, cols }]) => {
             fuel.tick(data.len(), span)?;
             if let Some(path) = worker {
@@ -157,6 +239,20 @@ pub(super) fn apply_on<'a>(
             } else {
                 V::Float(data.iter().fold(0.0, |a, b| a + b))
             }
+        }
+        (Transpose, [V::Dyn(t)]) => {
+            if t.rank() != 2 {
+                return Err(error(span, "E_SHAPE", "transpose requires a rank-2 tensor"));
+            }
+            if let Some(crate::engine::device::Worker::Cuda(_)) = worker {
+                return Err(error(
+                    span,
+                    "E_CUDA",
+                    "dynamic-rank tensor transpose has no device kernel; run on CPU",
+                ));
+            }
+            fuel.tick(t.elements(), span)?;
+            V::Dyn(t.transpose2())
         }
         (Transpose, [V::Tensor { rows, cols, data }]) => {
             fuel.tick(data.len(), span)?;

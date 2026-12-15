@@ -135,7 +135,17 @@ impl Parser {
                         return Err(self.fail("v0.1 tensors require f64 elements"));
                     }
                     self.expect(',')?;
+                    if self.symbol(']') {
+                        // TensorDyn: runtime-shaped tensor (rank <= 4).
+                        self.expect('>')?;
+                        return Ok(Type::TensorDyn);
+                    }
                     self.expect('[')?;
+                    if self.symbol(']') {
+                        // Tensor<f64,[]> spelling of TensorDyn.
+                        self.expect('>')?;
+                        return Ok(Type::TensorDyn);
+                    }
                     let m = self.dimension()?;
                     self.expect(',')?;
                     let n = self.dimension()?;

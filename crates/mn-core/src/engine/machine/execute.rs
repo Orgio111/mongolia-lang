@@ -224,6 +224,9 @@ impl Executable {
                         if let Value::Tensor { data, .. } = v {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }
+                        if let Value::Dyn(t) = v {
+                            charge_tensor(&mut stats, t.elements(), limits, span)?;
+                        }
                         f.stack.push(values::read(v, &mut fuel, span)?);
                     }
                     Take(k) => {
@@ -238,7 +241,7 @@ impl Executable {
                             .locals
                             .get_mut(k)
                             .ok_or_else(|| invalid("invalid local slot"))?;
-                        if !matches!(value, Value::Str(_) | Value::Tensor { .. }) {
+                        if !matches!(value, Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_)) {
                             return Err(error(
                                 span,
                                 "E_MOVE",
@@ -346,6 +349,16 @@ impl Executable {
                                 span,
                             )?;
                         }
+                        if let (Value::Dyn(a), Value::Dyn(b)) = (&a, &b) {
+                            // Runtime matmul shape errors surface in binary_on;
+                            // charge the elementwise/output bound that fits.
+                            let bound = if i.op == Matmul && a.rank() == 2 && b.rank() == 2 {
+                                area(a.shape[0], b.shape[1], span)?
+                            } else {
+                                a.elements()
+                            };
+                            charge_tensor(&mut stats, bound, limits, span)?;
+                        }
                         f.stack.push(values::binary_on(
                             i.op.symbol().ok_or_else(|| invalid("invalid arithmetic"))?,
                             a,
@@ -375,11 +388,31 @@ impl Executable {
                         let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
                         let op = crate::frontend::Builtin::from_id(id)
                             .ok_or_else(|| invalid("unknown builtin"))?;
-                        use crate::frontend::Builtin::{AdFill, Transpose};
+                        use crate::frontend::Builtin::{
+                            AdCell, AdFill, Dim, Dyn, Numel, Rank, Reshape, Set, Sum, TensorGet,
+                            Transpose, View,
+                        };
                         if let (Transpose, [Value::Tensor { data, .. }])
                         | (AdFill, [Value::Tensor { data, .. }, Value::Float(_)]) = (op, args)
                         {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
+                        }
+                        if matches!(
+                            op,
+                            Rank | Numel | Dim | Reshape | View | TensorGet | Set | Dyn | Sum
+                        ) || matches!(
+                            (op, args),
+                            (Transpose | AdFill | AdCell, [Value::Dyn(_), ..])
+                        ) {
+                            let cells: usize = args
+                                .iter()
+                                .map(|v| match v {
+                                    Value::Dyn(t) => t.elements(),
+                                    Value::Tensor { data, .. } => data.len(),
+                                    _ => 0,
+                                })
+                                .sum();
+                            charge_tensor(&mut stats, cells, limits, span)?;
                         }
                         let value =
                             crate::engine::builtins::apply_on(op, args, &mut fuel, span, worker)?;

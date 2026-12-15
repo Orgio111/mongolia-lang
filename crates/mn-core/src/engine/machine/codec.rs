@@ -33,6 +33,7 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         Type::F16 => 20,
         Type::F32 => 21,
         Type::BF16 => 22,
+        Type::TensorDyn => 23,
         Type::Named(..) => return Err(invalid("unresolved nominal type")),
     });
     if let Type::Data(layout) = t {
@@ -107,6 +108,7 @@ impl<'a> Reader<'a> {
             20 => Type::F16,
             21 => Type::F32,
             22 => Type::BF16,
+            23 => Type::TensorDyn,
             _ => return Err(invalid("unknown type")),
         })
     }
@@ -150,6 +152,13 @@ fn get_op(r: &mut Reader<'_>, version: u8) -> Result<Op, Error> {
 pub(super) fn format_version(m: &Module<Inst>) -> u8 {
     let mut version = 1;
     for f in &m.functions {
+        if f.params
+            .iter()
+            .chain([&f.result])
+            .any(|t| matches!(t, Type::TensorDyn))
+        {
+            version = version.max(11);
+        }
         if f.params.iter().chain([&f.result]).any(|t| {
             matches!(
                 t,
@@ -190,6 +199,23 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
         }
         for inst in f.blocks.iter().flatten() {
             match inst.op {
+                Op::Builtin(id, _)
+                    if matches!(
+                        crate::frontend::Builtin::from_id(id),
+                        Some(
+                            crate::frontend::Builtin::Rank
+                                | crate::frontend::Builtin::Dim
+                                | crate::frontend::Builtin::Reshape
+                                | crate::frontend::Builtin::View
+                                | crate::frontend::Builtin::TensorGet
+                                | crate::frontend::Builtin::Set
+                                | crate::frontend::Builtin::Numel
+                                | crate::frontend::Builtin::Dyn
+                        )
+                    ) =>
+                {
+                    version = version.max(11);
+                }
                 Op::Builtin(id, _)
                     if matches!(
                         crate::frontend::Builtin::from_id(id),
@@ -351,6 +377,7 @@ impl Executable {
             b"MNBC\x08\x00" => 8,
             b"MNBC\x09\x00" => 9,
             b"MNBC\x0a\x00" => 10,
+            b"MNBC\x0b\x00" => 11,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -443,6 +470,9 @@ impl Executable {
         }
         if version == 10 && required < 10 {
             return Err(invalid("MNBC 10 requires a mutable assignment primitive"));
+        }
+        if version == 11 && required < 11 {
+            return Err(invalid("MNBC 11 requires a dynamic tensor primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

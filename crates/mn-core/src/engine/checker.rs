@@ -709,6 +709,9 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
                 tensor::product_area((*m, *k), (*j, *n), span)?;
                 Ok(Type::Tensor(*m, *n))
             }
+            // N02: runtime-shaped operands; rank/inner dims checked at
+            // runtime (E_SHAPE in values::binary_on).
+            (Type::TensorDyn, Type::TensorDyn) => Ok(Type::TensorDyn),
             _ => Err(error(span, "E_TYPE", "@ requires two rank-2 tensors")),
         };
     }
@@ -783,6 +786,7 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
             | Type::F64
             | Type::BF16
             | Type::Tensor(_, _)
+            | Type::TensorDyn
     ) {
         Ok(a.clone())
     } else {
@@ -892,7 +896,7 @@ fn infer(
                     "a moved binding cannot be read or moved again",
                 ));
             }
-            if !matches!(ty, Type::String | Type::Tensor(_, _)) {
+            if !matches!(ty, Type::String | Type::Tensor(_, _) | Type::TensorDyn) {
                 return Err(error(
                     &expr.span,
                     "E_MOVE",

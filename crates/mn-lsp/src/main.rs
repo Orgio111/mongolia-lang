@@ -226,6 +226,7 @@ fn type_label(t: &frontend::Type) -> String {
         frontend::Type::OptionI64 => "Option<i64>".into(),
         frontend::Type::ResultI64 => "Result<i64>".into(),
         frontend::Type::Tensor(r, c) => format!("Tensor<f64,[{r},{c}]>"),
+        frontend::Type::TensorDyn => "Tensor<f64,[]>".into(),
     }
 }
 #[allow(clippy::type_complexity)]

@@ -55,7 +55,15 @@ operations! {
 37 HwAvxVnni "std::hardware::avx_vnni" (0),
 38 HwCores "std::hardware::cores" (0),
 39 HwGpuName "std::hardware::gpu_name" (0),
-40 HwNvcc "std::hardware::nvcc" (0)
+40 HwNvcc "std::hardware::nvcc" (0),
+41 Rank "std::tensor::rank" (1),
+42 Dim "std::tensor::dim" (2),
+43 Reshape "std::tensor::reshape" (2),
+44 View "std::tensor::view" (3),
+45 TensorGet "std::tensor::get" (2),
+46 Set "std::tensor::set" (3),
+47 Numel "std::tensor::numel" (1),
+48 Dyn "std::tensor::dyn" (1)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -75,7 +83,14 @@ impl Builtin {
             | (Recover, [ResultI64, I64])
             | (Unwrap, [OptionI64, I64])
             | (Bytes | Chars, [String])
-            | (Rows | Cols, [Tensor(..)]) => I64,
+            | (Rows | Cols, [Tensor(..) | TensorDyn]) => I64,
+            (Rank | Numel, [TensorDyn]) => I64,
+            (Dim, [TensorDyn, I64]) => I64,
+            (Reshape, [TensorDyn, TensorDyn]) => TensorDyn,
+            (View, [TensorDyn, I64, I64]) => TensorDyn,
+            (TensorGet, [TensorDyn, I64]) => F64,
+            (Set, [TensorDyn, I64, F64]) => TensorDyn,
+            (Dyn, [Tensor(..)]) => TensorDyn,
             (MapNew, []) | (Put, [MapI64, I64, I64]) => MapI64,
             (SetNew, []) | (Insert, [SetI64, I64]) => SetI64,
             (Contains, [SetI64, I64])
@@ -85,11 +100,13 @@ impl Builtin {
             (CheckedDiv, [I64, I64]) | (OkInt | ErrInt, [I64]) => ResultI64,
             (ErrorCode, [ResultI64]) => OptionI64,
             (Transpose, [Tensor(r, c)]) => Tensor(*c, *r),
+            (Transpose, [TensorDyn]) => TensorDyn,
             (Exp | Log | Sqrt, [F64]) => F64,
-            (Sum, [Tensor(..)]) | (AdCell, [Tensor(..), I64]) => F64,
+            (Sum, [Tensor(..) | TensorDyn]) | (AdCell, [Tensor(..) | TensorDyn, I64]) => F64,
             (HwCores, []) => I64,
             (HwGpuName, []) => String,
             (AdFill, [Tensor(r, c), F64]) => Tensor(*r, *c),
+            (AdFill, [TensorDyn, F64]) => TensorDyn,
             _ => {
                 return Err(error(
                     span,

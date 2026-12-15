@@ -111,6 +111,11 @@ pub enum Arg {
         cols: usize,
         data: Vec<f64>,
     },
+    /// N02 runtime-shaped tensor (shape validated against data length).
+    TensorDyn {
+        shape: Vec<usize>,
+        data: Vec<f64>,
+    },
 }
 
 impl CheckedProgram<'_> {
@@ -157,6 +162,27 @@ impl CheckedProgram<'_> {
                         cols: *cols,
                         data: data.clone(),
                     }
+                }
+                Arg::TensorDyn { shape, data } => {
+                    if data.iter().any(|x| !x.is_finite()) {
+                        return Err(error(&span, "E_TYPE", "tensor argument must be finite"));
+                    }
+                    let expected = shape.iter().try_fold(1usize, |acc, d| acc.checked_mul(*d));
+                    match expected {
+                        Some(n) if n == data.len() => {}
+                        _ => {
+                            return Err(error(
+                                &span,
+                                "E_TYPE",
+                                "tensor argument data length must match shape product",
+                            ))
+                        }
+                    }
+                    Value::Dyn(super::tensor::TensorData::fresh(
+                        shape.clone(),
+                        data.clone(),
+                        &span,
+                    )?)
                 }
             });
         }
@@ -401,7 +427,7 @@ impl<'ast> Machine<'_, 'ast> {
                     return Err(error(&expr.span, "E_MOVE", "move requires a local binding"));
                 };
                 let moved = env.take(name, &expr.span)?;
-                if !matches!(moved, Value::Str(_) | Value::Tensor { .. }) {
+                if !matches!(moved, Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_)) {
                     return Err(error(
                         &expr.span,
                         "E_MOVE",

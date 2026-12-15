@@ -1,7 +1,7 @@
 {
   "registry": "nexus",
   "version": "0.3.0",
-  "head_at_audit": "9b6af7accbd3278394a99ef9ef9de20fc93236c0",
+  "head_at_audit": "04fe71d74c3cd3eb1e73fbef017fdd084a5ade79",
   "captured_at": "2026-12-15",
   "classifications": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -25,9 +25,9 @@
     },
     {
       "id": "ndim-dynamic-tensor",
-      "status": "BLOCKED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N02",
-      "evidence": "Type system is static rank-2 only (frontend/parser.rs dimension() bounds 1..=1000000, Type::Tensor(r,c) with compile-time constants). N-dimensional/dynamic/symbolic shapes require a type-system redesign (shape expressions in types), which is out of scope for this pass; rank-2 static tensors remain the executable tensor type. Recorded BLOCKED rather than partial."
+      "evidence": "Runtime-shaped TensorDyn (Tensor<f64,[]> spelling) implemented: rank<=4, elements<=MAX_ELEMENTS enforced by TensorData allocator; std::tensor::dyn/rank/dim/numel/reshape/view/get/set builtins (ids 41-48, MNBC11); interpreter/VM/MNBC parity in crates/mn-core/tests/n02.rs (8 tests). Static rank-2 Tensor(r,c) unchanged. Shapes are NOT pinned by the type system (runtime-checked E_SHAPE); symbolic/static dims, broadcasting, AD and MLIR lowering for TensorDyn remain absent."
     },
     {
       "id": "numeric-types",
@@ -37,9 +37,9 @@
     },
     {
       "id": "buffer-ownership-views",
-      "status": "BLOCKED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N03",
-      "evidence": "Only bounded explicit move for local/parameter strings and rank-2 tensors exists (C05-R2). General owned buffers, safe views, alias validation and device tensor ownership do not exist; implementing them is a memory-model redesign. Recorded BLOCKED."
+      "evidence": "TensorData shared-buffer views landed with N02: view() shares Rc buffer read-only along axis 0; set() is clone-on-write via Rc::make_mut so a view write never mutates the base binding (immutability preserved); read() materializes dense copy (views do not persist sharing across reads); move extended to TensorDyn (checker/hir/VM/runtime). Bounded: views do not escape as aliases across reads, no general ownership/borrow syntax, no device tensor ownership, no alias validation beyond COW."
     },
     {
       "id": "while-closures-collections",

@@ -29,6 +29,8 @@ pub(super) enum Value<'ast> {
         cols: usize,
         data: Vec<f64>,
     },
+    /// N02/N03 runtime-shaped tensor (rank 1..=4) with shared-buffer views.
+    Dyn(tensor::TensorData),
 }
 /// Append only the bytes that fit the documented output budget. The machine and
 /// its partial output are dropped if a print or any later instruction fails.
@@ -133,6 +135,44 @@ impl Value<'_> {
                 }
                 append("]")?;
             }
+            Self::Dyn(t) => {
+                // Nested brackets by rank; rank 1 prints flat [..].
+                fn fmt_t(
+                    out: &mut String,
+                    t: &tensor::TensorData,
+                    span: &Span,
+                ) -> Result<(), Error> {
+                    let shape = &t.shape;
+                    fn flat(
+                        t: &tensor::TensorData,
+                        off: usize,
+                        axis: usize,
+                    ) -> Result<String, Error> {
+                        let dim = t.shape[axis];
+                        let stride = t.strides[axis];
+                        let mut inner = String::new();
+                        for i in 0..dim {
+                            if i > 0 {
+                                inner.push_str(", ");
+                            }
+                            if axis + 1 == t.shape.len() {
+                                let v = t.buffer[off + i * stride];
+                                inner.push_str(&format!("{v:?}"));
+                            } else {
+                                inner.push_str(&flat(t, off + i * stride, axis + 1)?);
+                            }
+                        }
+                        Ok(format!("[{inner}]"))
+                    }
+                    let text = if shape.is_empty() {
+                        format!("{:?}", t.buffer[t.offset])
+                    } else {
+                        flat(t, t.offset, 0)?
+                    };
+                    append_output(out, &text, span)
+                }
+                fmt_t(out, t, span)?;
+            }
         }
         Ok(())
     }
@@ -163,6 +203,17 @@ pub(super) fn read<'a>(
                 cols: *cols,
                 data: copy,
             })
+        }
+        Value::Dyn(t) => {
+            // Reading a dyn tensor materializes a dense copy (charged by
+            // elements); views are not shared across reads.
+            fuel.tick(t.elements(), span)?;
+            let dense = t.to_dense();
+            Ok(Value::Dyn(tensor::TensorData::fresh(
+                t.shape.clone(),
+                dense,
+                span,
+            )?))
         }
         Value::Str(text) => {
             fuel.tick(text.len(), span)?;
@@ -797,6 +848,58 @@ pub(super) fn binary_on<'a>(
                     cols: k,
                     data,
                 })
+            }
+        }
+        (Value::Dyn(a), Value::Dyn(b)) => {
+            if op == '@' {
+                if a.rank() != 2 || b.rank() != 2 {
+                    return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
+                }
+                let (m, k, j, n) = (a.shape[0], a.shape[1], b.shape[0], b.shape[1]);
+                if k != j {
+                    return Err(error(
+                        span,
+                        "E_SHAPE",
+                        format!("[{m}, {k}] @ [{j}, {n}]: inner dimensions {k} and {j} are incompatible"),
+                    ));
+                }
+                let size = tensor::area(m, n, span)?;
+                let cost = size
+                    .checked_mul(k)
+                    .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
+                fuel.tick(cost, span)?;
+                let ad = a.to_dense();
+                let bd = b.to_dense();
+                let mut data = allocate(size, span)?;
+                for (left_row, output) in ad.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
+                    for (&left, right_row) in left_row.iter().zip(bd.chunks_exact(n)) {
+                        for (cell, &right) in output.iter_mut().zip(right_row) {
+                            *cell += left * right;
+                        }
+                    }
+                }
+                Ok(Value::Dyn(tensor::TensorData::fresh(
+                    vec![m, n],
+                    data,
+                    span,
+                )?))
+            } else {
+                if a.shape != b.shape {
+                    return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
+                }
+                let n = a.elements();
+                fuel.tick(n, span)?;
+                let ad = a.to_dense();
+                let bd = b.to_dense();
+                let mut data = allocate(n, span)?;
+                for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
+                    *out = float_op(op, *x, *y);
+                }
+                Ok(Value::Dyn(tensor::TensorData::fresh(
+                    a.shape.clone(),
+                    data,
+                    span,
+                )?))
             }
         }
         _ => Err(error(span, "E_TYPE", "invalid arithmetic operands")),

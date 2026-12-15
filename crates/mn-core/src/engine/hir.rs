@@ -313,7 +313,7 @@ impl Node {
             Op::Read(slot) => slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?,
             Op::Take(slot) => {
                 let ty = slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?;
-                if !matches!(ty, Type::String | Type::Tensor(_, _)) {
+                if !matches!(ty, Type::String | Type::Tensor(_, _) | Type::TensorDyn) {
                     return Err(bad());
                 }
                 ty

@@ -320,7 +320,7 @@ fn verify<T: Instruction>(
                                 .and_then(Clone::clone)
                                 .ok_or_else(fail)?
                         };
-                        if !matches!(ty, Type::String | Type::Tensor(_, _)) {
+                        if !matches!(ty, Type::String | Type::Tensor(_, _) | Type::TensorDyn) {
                             return Err(fail());
                         }
                         Some(ty)
