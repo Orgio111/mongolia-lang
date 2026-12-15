@@ -335,6 +335,220 @@ pub fn quantize_int4_packed(
     Ok((pack_int4(&codes)?, scales))
 }
 
+/// Symmetric group-wise INT8 quantization: one scale per `group` consecutive
+/// elements within each row (last group of a row may be short). Scales are
+/// `max_abs / 127`; all-zero groups get scale 1.0. Layout of the returned
+/// scales is row-major over `ceil(cols/group)` groups per row.
+#[allow(clippy::too_many_arguments)]
+pub fn quantize_i8_groups(
+    m: &[f32],
+    rows: usize,
+    cols: usize,
+    group: usize,
+) -> Result<(Vec<i8>, Vec<f32>, usize), SimdError> {
+    if group == 0 {
+        return Err(SimdError::ShapeMismatch(
+            "group size must be nonzero".into(),
+        ));
+    }
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))?;
+    if m.len() != expected {
+        return Err(SimdError::LengthMismatch {
+            a: m.len(),
+            b: expected,
+        });
+    }
+    let groups_per_row = cols.div_ceil(group);
+    let mut q = vec![0i8; expected];
+    let mut scales = Vec::new();
+    for r in 0..rows {
+        let row = &m[r * cols..(r + 1) * cols];
+        scales.resize(r * groups_per_row, 0.0);
+        for g in 0..groups_per_row {
+            let start = g * group;
+            let end = (start + group).min(cols);
+            let max_abs = row[start..end].iter().fold(0.0f32, |a, &v| a.max(v.abs()));
+            let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 1.0 };
+            scales.push(scale);
+            for c in start..end {
+                let v = (row[c] / scale).round().clamp(-127.0, 127.0) as i32;
+                q[r * cols + c] = v as i8;
+            }
+        }
+    }
+    Ok((q, scales, groups_per_row))
+}
+
+/// Dequantize a group-wise INT8 matrix produced by [`quantize_i8_groups`].
+#[allow(clippy::too_many_arguments)]
+pub fn dequantize_i8_groups(
+    q: &[i8],
+    scales: &[f32],
+    groups_per_row: usize,
+    rows: usize,
+    cols: usize,
+    group: usize,
+) -> Result<Vec<f32>, SimdError> {
+    if group == 0 {
+        return Err(SimdError::ShapeMismatch(
+            "group size must be nonzero".into(),
+        ));
+    }
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))?;
+    if q.len() != expected || scales.len() != rows * groups_per_row {
+        return Err(SimdError::LengthMismatch {
+            a: q.len(),
+            b: expected,
+        });
+    }
+    let mut out = vec![0.0f32; expected];
+    for r in 0..rows {
+        for c in 0..cols {
+            out[r * cols + c] = q[r * cols + c] as f32 * scales[r * groups_per_row + c / group];
+        }
+    }
+    Ok(out)
+}
+
+/// INT8 group-wise matrix-vector with per-group scales and an INT8 activation
+/// vector: out[r] = sum over groups of scale[r,g] * dot_i8(segment, xq segment).
+#[allow(clippy::too_many_arguments)]
+pub fn matvec_i8_groups(
+    q: &[i8],
+    scales: &[f32],
+    groups_per_row: usize,
+    rows: usize,
+    cols: usize,
+    group: usize,
+    xq: &[i8],
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    if group == 0 {
+        return Err(SimdError::ShapeMismatch(
+            "group size must be nonzero".into(),
+        ));
+    }
+    if xq.len() != cols {
+        return Err(SimdError::LengthMismatch {
+            a: xq.len(),
+            b: cols,
+        });
+    }
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))?;
+    if q.len() != expected || scales.len() != rows * groups_per_row {
+        return Err(SimdError::LengthMismatch {
+            a: q.len(),
+            b: expected,
+        });
+    }
+    let mut y = vec![0.0f32; rows];
+    for r in 0..rows {
+        let mut acc = 0.0f32;
+        for g in 0..groups_per_row {
+            let start = g * group;
+            let end = (start + group).min(cols);
+            let seg = &q[r * cols + start..r * cols + end];
+            acc += dot_i8(seg, &xq[start..end], f)? as f32 * scales[r * groups_per_row + g];
+        }
+        y[r] = acc;
+    }
+    Ok(y)
+}
+
+/// Pack ternary codes in {-1, 0, +1} as 2 bits each (unsigned code+1) into
+/// bytes, low bits first within each byte. Actual stored bits per parameter
+/// is `8 * packed.len() / codes.len()` (2.0 here) before scale overhead.
+pub fn pack_ternary(codes: &[i8]) -> Result<Vec<u8>, SimdError> {
+    let mut out = Vec::with_capacity(codes.len().div_ceil(4));
+    let mut byte = 0u8;
+    let mut shift = 0u32;
+    for &c in codes {
+        if !(-1..=1).contains(&c) {
+            return Err(SimdError::ShapeMismatch("ternary code out of range".into()));
+        }
+        byte |= ((c as i32 + 1) as u8) << shift;
+        shift += 2;
+        if shift == 8 {
+            out.push(byte);
+            byte = 0;
+            shift = 0;
+        }
+    }
+    if shift > 0 {
+        out.push(byte);
+    }
+    Ok(out)
+}
+
+/// Unpack `n` ternary codes from [`pack_ternary`] bytes.
+pub fn unpack_ternary(packed: &[u8], n: usize) -> Result<Vec<i8>, SimdError> {
+    if packed.len() < n.div_ceil(4) {
+        return Err(SimdError::LengthMismatch {
+            a: n,
+            b: packed.len() * 4,
+        });
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let byte = packed[i / 4];
+        let code = (byte >> ((i % 4) * 2)) & 0b11;
+        if code > 2 {
+            return Err(SimdError::ShapeMismatch("ternary code 3 is invalid".into()));
+        }
+        out.push(code as i8 - 1);
+    }
+    Ok(out)
+}
+
+/// Symmetric per-row ternary quantization: scale = mean(|row|) (BitNet-style
+/// absolute-mean scaling), codes = clamp(round(w / scale), -1, 1). All-zero
+/// rows get scale 1.0 and zero codes. Returns packed bytes plus row scales.
+pub fn quantize_ternary_packed(
+    m: &[f32],
+    rows: usize,
+    cols: usize,
+) -> Result<(Vec<u8>, Vec<f32>), SimdError> {
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))?;
+    if m.len() != expected {
+        return Err(SimdError::LengthMismatch {
+            a: m.len(),
+            b: expected,
+        });
+    }
+    let mut scales = vec![1.0f32; rows];
+    let mut codes = vec![0i8; expected];
+    for r in 0..rows {
+        let row = &m[r * cols..(r + 1) * cols];
+        let mean_abs = if cols == 0 {
+            0.0
+        } else {
+            row.iter().map(|v| v.abs()).sum::<f32>() / cols as f32
+        };
+        let scale = if mean_abs > 0.0 { mean_abs } else { 1.0 };
+        scales[r] = scale;
+        for c in 0..cols {
+            let v = (row[c] / scale).round().clamp(-1.0, 1.0) as i32;
+            codes[r * cols + c] = v as i8;
+        }
+    }
+    Ok((pack_ternary(&codes)?, scales))
+}
+
+/// Ternary dot product with per-row scale applied by the caller: returns the
+/// integer dot of unpacked codes with an f32 activation slice.
+pub fn dot_ternary(packed: &[u8], x: &[f32]) -> Result<f32, SimdError> {
+    let codes = unpack_ternary(packed, x.len())?;
+    Ok(codes.iter().zip(x).map(|(&c, &v)| c as f32 * v).sum())
+}
+
 // ---------------------------------------------------------------------------
 // Scalar reference kernels (portable, always available)
 // ---------------------------------------------------------------------------
@@ -992,5 +1206,72 @@ mod tests {
         let a = vec![2.0f32; 40];
         let b = vec![3.0f32; 40];
         assert_eq!(dot(&a, &b, &f).unwrap(), dot_scalar(&a, &b).unwrap() + 0.0);
+    }
+
+    #[test]
+    fn group_quant_roundtrip_and_matvec() {
+        let f = feats();
+        let m: Vec<f32> = (0..32).map(|i| (i as f32) * 0.1 - 1.5).collect();
+        let (q, scales, gpr) = quantize_i8_groups(&m, 2, 16, 4).unwrap();
+        assert_eq!(gpr, 4);
+        let dq = dequantize_i8_groups(&q, &scales, gpr, 2, 16, 4).unwrap();
+        for i in 0..32 {
+            assert!((dq[i] - m[i]).abs() <= scales[i / 4] * 0.51 + 1e-6, "{i}");
+        }
+        // matvec with quantized activation matches dequantized-weight matvec
+        // up to activation quantization error (bounded by activation scale).
+        let x: Vec<f32> = (0..16).map(|i| (i as f32) * 0.05 - 0.3).collect();
+        let (xq, xs) = quantize_i8_per_row(&x, 1, 16).unwrap();
+        let y = matvec_i8_groups(&q, &scales, gpr, 2, 16, 4, &xq, &f).unwrap();
+        for r in 0..2 {
+            // y is in quantized-activation units (weight scales applied,
+            // activation scale not), matching matvec_i8. Compare against
+            // the dequantized-weight dot with the quantized activation.
+            let yref_q: f32 = dq[r * 16..(r + 1) * 16]
+                .iter()
+                .zip(&xq[0..16])
+                .map(|(a, &b)| a * b as f32)
+                .sum();
+            let tol =
+                scales[r * gpr..(r + 1) * gpr].iter().copied().sum::<f32>() * 32.0 * xs[0] + 0.05;
+            assert!(
+                (y[r] - yref_q).abs() <= tol,
+                "row {r}: {} vs {yref_q}",
+                y[r]
+            );
+        }
+        assert!(quantize_i8_groups(&m, 2, 16, 0).is_err());
+        assert!(dequantize_i8_groups(&q, &scales, gpr, 2, 15, 4).is_err());
+        assert!(matvec_i8_groups(&q, &scales, gpr, 2, 16, 4, &[0i8; 15], &f).is_err());
+    }
+
+    #[test]
+    fn ternary_pack_roundtrip_and_dot() {
+        let codes: Vec<i8> = (0..13).map(|i| (i % 3) as i8 - 1).collect();
+        let packed = pack_ternary(&codes).unwrap();
+        assert_eq!(packed.len(), 4); // ceil(13/4)
+        assert_eq!(unpack_ternary(&packed, 13).unwrap(), codes);
+        assert!(pack_ternary(&[2]).is_err());
+        assert!(unpack_ternary(&[0b11], 1).is_err()); // code 3 invalid
+        assert!(unpack_ternary(&[], 1).is_err());
+        let x: Vec<f32> = (0..13).map(|i| i as f32 * 0.25).collect();
+        let expect: f32 = codes.iter().zip(&x).map(|(&c, &v)| c as f32 * v).sum();
+        assert_eq!(dot_ternary(&packed, &x).unwrap(), expect);
+        // quantize: codes in {-1,0,1}. 3-level means clamped values can
+        // be off by (|w|/scale - 1) scales plus the half-step rounding
+        // error; the bound accounts for both.
+        let m: Vec<f32> = vec![0.9, -0.8, 0.05, 0.0, 1.7, -1.2, 0.3, -0.29];
+        let (p, scales) = quantize_ternary_packed(&m, 1, 8).unwrap();
+        let c = unpack_ternary(&p, 8).unwrap();
+        assert!(c.iter().all(|&v| (-1..=1).contains(&v)));
+        for i in 0..8 {
+            let ratio = (m[i] / scales[0]).abs();
+            let bound = scales[0] * ((ratio - 1.0).max(0.0) + 0.51) + 1e-6;
+            assert!(
+                (c[i] as f32 * scales[0] - m[i]).abs() <= bound,
+                "{i} bound={bound}"
+            );
+        }
+        assert!(quantize_ternary_packed(&m, 1, 7).is_err());
     }
 }

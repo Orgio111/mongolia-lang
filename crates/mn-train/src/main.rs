@@ -4,6 +4,7 @@ mod io;
 mod model;
 mod nexus;
 mod optim;
+mod posttrain;
 
 use io::Dataset;
 use optim::{Algorithm, State};
@@ -16,7 +17,7 @@ pub(crate) enum Backend {
 }
 
 type Failure = (u8, String);
-const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train dataset-info PATH [--jsonl]";
+const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT";
 
 fn usage(msg: impl Into<String>) -> Failure {
     (2, msg.into())
@@ -91,6 +92,12 @@ fn execute(args: &[String]) -> Result<String, Failure> {
     }
     if matches!(cmd.as_str(), "nexus-train" | "nexus-resume" | "nexus-eval") {
         return nexus_execute(cmd, rest);
+    }
+    if matches!(cmd.as_str(), "quantize" | "eval-quant" | "sft" | "qat") {
+        return posttrain_execute(cmd, rest);
+    }
+    if cmd == "nexus-generate" || cmd == "export" {
+        return generate_execute(cmd, rest);
     }
     if cmd == "dataset-info" {
         let (path, flags): (&Path, &[String]) = match rest {
@@ -254,6 +261,220 @@ fn nexus_execute_inner(cmd: &str, rest: &[String], scratch: &Path) -> Result<Str
     let bytes = state.to_mnmf().map_err(failed)?;
     std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
     Ok(format!("step={} loss={loss}", state.step))
+}
+
+fn read_state(path: &Path) -> Result<nexus::NexusState, Failure> {
+    let bytes = std::fs::read(path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
+    nexus::NexusState::from_mnmf(&bytes).map_err(failed)
+}
+
+fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
+    const ROWS: usize = 11;
+    const COLS: usize = 1;
+    let (input, output, flags): (&Path, Option<&Path>, &[String]) = match cmd {
+        "quantize" => {
+            let [i, o, f @ ..] = rest else {
+                return Err(usage(HELP));
+            };
+            (Path::new(i), Some(Path::new(o)), f)
+        }
+        "sft" | "qat" => {
+            let [i, o, _d, f @ ..] = rest else {
+                return Err(usage(HELP));
+            };
+            (Path::new(i), Some(Path::new(o)), f)
+        }
+        _ => {
+            let [i, _d, f @ ..] = rest else {
+                return Err(usage(HELP));
+            };
+            (Path::new(i), None, f)
+        }
+    };
+    let allowed: &[&str] = match cmd {
+        "quantize" | "eval-quant" => &["--scheme", "--group", "--backend"],
+        "qat" => &["--scheme", "--group", "--steps", "--rate", "--backend"],
+        _ => &["--steps", "--rate", "--seed", "--backend"],
+    };
+    let opts = Options::parse(flags, allowed)?;
+    let backend = opts.backend()?;
+    let scheme = opts.0.get("--scheme").copied().unwrap_or("int8");
+    let scheme = posttrain::QuantScheme::parse(scheme)
+        .ok_or_else(|| usage("scheme must be int8|int4|int8g|ternary"))?;
+    let group = opts.number::<usize>("--group", 4)?;
+    if group == 0 {
+        return Err(usage("group must be positive"));
+    }
+    let mut state = read_state(input)?;
+    let data_path = match cmd {
+        "eval-quant" => {
+            let [_, d, ..] = rest else {
+                return Err(usage(HELP));
+            };
+            Path::new(d)
+        }
+        "sft" | "qat" => {
+            let [_, _, d, ..] = rest else {
+                return Err(usage(HELP));
+            };
+            Path::new(d)
+        }
+        _ => input,
+    };
+    if cmd == "quantize" {
+        let q = posttrain::quantize_weights(&state.weights, ROWS, COLS, scheme, group)
+            .map_err(failed)?;
+        // Portable MNMF: dequantized f64 weights (readable anywhere) plus a
+        // `quant/bits_per_param` scalar recording the true packed cost.
+        let mut out = state.clone();
+        out.weights = q.dequantized;
+        let mut model =
+            mn_core::model_format::read_model(&read_state_bytes(input)?, &[nexus::ARCH])
+                .map_err(|e| failed(e.to_string()))?;
+        model.tensors.retain(|t| t.name != "weights");
+        model.tensors.push(mn_core::model_format::TensorRecord {
+            name: "weights".into(),
+            shape: vec![ROWS as u64, COLS as u64],
+            data: out.weights.clone(),
+        });
+        model.tensors.push(mn_core::model_format::TensorRecord {
+            name: "quant/bits_per_param".into(),
+            shape: vec![],
+            data: vec![q.bits_per_param],
+        });
+        model.tensors.push(mn_core::model_format::TensorRecord {
+            name: "quant/payload_bytes".into(),
+            shape: vec![],
+            data: vec![q.payload_bytes as f64],
+        });
+        let bytes =
+            mn_core::model_format::write_model(&model).map_err(|e| failed(e.to_string()))?;
+        let output = output.expect("output path");
+        std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+        return Ok(format!(
+            "scheme={} bits_per_param={:.3} payload_bytes={}",
+            scheme.name(),
+            q.bits_per_param,
+            q.payload_bytes
+        ));
+    }
+    let dataset = dataset::ByteDataset::load(data_path, Some(b'\n')).map_err(failed)?;
+    let corpus: Vec<u8> = dataset.documents.concat();
+    if cmd == "eval-quant" {
+        let model = nexus::NexusModel::new(&corpus, 8, backend, false).map_err(failed)?;
+        let fp_loss = posttrain::loss_of(&state.weights, &model).map_err(failed)?;
+        let q = posttrain::quantize_weights(&state.weights, ROWS, COLS, scheme, group)
+            .map_err(failed)?;
+        let q_loss = posttrain::loss_of(&q.dequantized, &model).map_err(failed)?;
+        return Ok(format!(
+            "scheme={} bits_per_param={:.3} fp_loss={fp_loss:.6} quant_loss={q_loss:.6} delta={:.6}",
+            scheme.name(),
+            q.bits_per_param,
+            q_loss - fp_loss
+        ));
+    }
+    // sft: documents are "prompt\t{response}" lines is too fragile; the
+    // dataset engine splits on '\n', so each document is a response and
+    // the prompt mask is realized by supervising response bytes only
+    // (see posttrain::train_sft). Code-shaped responses split on the last
+    // '|' are compiler-verified before training; prompt is context only.
+    let output = output.expect("output path");
+    let cfg = nexus::Config {
+        steps: opts.number::<usize>("--steps", 20)?,
+        rate: opts.number::<f64>("--rate", 0.01)?,
+        patch: 8,
+        horizon: 8,
+    };
+    if cmd == "qat" {
+        let loss = posttrain::train_qat(
+            &mut state,
+            &dataset.documents,
+            &cfg,
+            backend,
+            scheme,
+            group,
+            ROWS,
+            COLS,
+        )
+        .map_err(failed)?;
+        let bytes = state.to_mnmf().map_err(failed)?;
+        std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+        return Ok(format!(
+            "scheme={} step={} quantized_loss={loss}",
+            scheme.name(),
+            state.step
+        ));
+    }
+    let examples: Vec<posttrain::SftExample> = dataset
+        .documents
+        .iter()
+        .map(|doc| {
+            // Split on the last '|': left = prompt (context, masked),
+            // right = response (supervised; compiler-verified if code).
+            let text = String::from_utf8_lossy(doc).into_owned();
+            match text.rsplit_once('|') {
+                Some((prompt, response)) => posttrain::SftExample {
+                    prompt: prompt.as_bytes().to_vec(),
+                    response: response.as_bytes().to_vec(),
+                    verify_code: true,
+                },
+                None => posttrain::SftExample {
+                    prompt: b"? ".to_vec(),
+                    response: doc.clone(),
+                    verify_code: false,
+                },
+            }
+        })
+        .collect();
+    let loss = posttrain::train_sft(&mut state, &examples, &cfg, backend).map_err(failed)?;
+    let bytes = state.to_mnmf().map_err(failed)?;
+    std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+    Ok(format!("step={} loss={loss}", state.step))
+}
+
+fn generate_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
+    if cmd == "export" {
+        // Portable MNMF export: re-validate and rewrite canonically. The
+        // output is the same v1 format (no hardware-specific payload), so
+        // it loads identically on any machine; packed SIMD/CUDA caches are
+        // separate and never written here.
+        let [i, o] = rest else {
+            return Err(usage(HELP));
+        };
+        let bytes = read_state_bytes(Path::new(i))?;
+        let model = mn_core::model_format::read_model(&bytes, &[nexus::ARCH])
+            .map_err(|e| failed(e.to_string()))?;
+        let out = mn_core::model_format::write_model(&model).map_err(|e| failed(e.to_string()))?;
+        std::fs::write(o, &out).map_err(|e| failed(format!("{o}: {e}")))?;
+        return Ok(format!(
+            "exported bytes={} parameters={}",
+            out.len(),
+            model.parameter_count().map_err(|e| failed(e.to_string()))?
+        ));
+    }
+    let [model_path, prefix, flags @ ..] = rest else {
+        return Err(usage(HELP));
+    };
+    let opts = Options::parse(flags, &["--bytes", "--patch", "--backend"])?;
+    let backend = opts.backend()?;
+    let state = read_state(Path::new(model_path))?;
+    let patch = opts.number::<i64>("--patch", 8)?;
+    if !(1..=32).contains(&patch) {
+        return Err(usage("patch must be in 1..32"));
+    }
+    let generated = nexus::generate_incremental(
+        &state,
+        prefix.as_bytes(),
+        opts.number::<usize>("--bytes", 16)?,
+        patch,
+        backend,
+    )
+    .map_err(failed)?;
+    Ok(String::from_utf8_lossy(&generated).into_owned())
+}
+
+fn read_state_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
+    std::fs::read(path).map_err(|e| failed(format!("{}: {e}", path.display())))
 }
 
 fn main() -> ExitCode {

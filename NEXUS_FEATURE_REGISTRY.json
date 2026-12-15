@@ -1,7 +1,7 @@
 {
   "registry": "nexus",
-  "version": "0.2.1",
-  "head_at_audit": "a21aa07",
+  "version": "0.3.0",
+  "head_at_audit": "9b6af7accbd3278394a99ef9ef9de20fc93236c0",
   "captured_at": "2026-12-15",
   "classifications": [
     "IMPLEMENTED_AND_VERIFIED",
@@ -75,7 +75,7 @@
       "id": "cpu-simd",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N08",
-      "evidence": "crates/mn-core/src/simd.rs: scalar reference plus runtime-dispatched AVX2, AVX2+FMA FP32 dot/matvec and INT8 dot (AVX2 widening; AVX-VNNI arm uses the same widening kernel because stdarch exposes only the AVX-512 EVEX VPDPBUSD which SIGILLs without AVX-512). INT8 path uses +128 offset with exact i64 correction; tails/empty/non-multiple lengths handled; 8 unit tests incl. exact INT8 parity vs scalar on this host, length/shape errors. Bounded: no INT4 execution kernel (pack/unpack + dequant only), no fused dequant+GEMM, no P/E scheduling, crate unsafe_code policy is warn with allow confined to simd module."
+      "evidence": "plus N22 group-wise INT8 and ternary kernels (mn-core simd.rs) with roundtrip/tolerance tests. AVX-VNNI arm still falls back to AVX2 widening (stdarch EVEX VPDPBUSD SIGILLs on this host). No INT4/GEMM fusion."
     },
     {
       "id": "cuda-runtime",
@@ -87,7 +87,7 @@
       "id": "mixed-precision",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N10",
-      "evidence": "CPU contract in crates/mn-core/src/simd.rs: dot_bf16/dot_fp16/matvec_bf16/matvec_fp16 store u16 narrow bits and accumulate in f32 (N01 conversions in engine/values.rs now pub(crate)); tolerance tests vs f32 reference (bf16 rel ~2^-7 bound, fp16 tighter) plus exact small-integer cases. Bounded: CUDA BF16/FP16 Tensor Core execution is BLOCKED on the one-op f64 worker (no persistent context, no mixed-precision training loop); no loss scaling implemented because no FP16 GPU trainer exists."
+      "evidence": "BF16/FP16 CPU dot/matvec contract unchanged; N23 QAT quantizes forward in f32/f64. CUDA BF16/Tensor-Core training still BLOCKED (no persistent context; one-op f64 worker only)."
     },
     {
       "id": "dataset-engine",
@@ -99,7 +99,7 @@
       "id": "mnmf",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N12",
-      "evidence": "crates/mn-core/src/model_format.rs MNMF v1: magic/LE/tensor directory/CRC-32, overlap+range+truncation checks, 5 unit tests. Rank<=2 f64 only; nexus checkpoints save/load optimizer+cursor state (crates/mn-train/src/nexus.rs); mn ai inspect MODEL CLI prints architecture/parameters/tensors (256 MiB bound). Bounded: no mmap/lazy load, no INT8/INT4 tensor dtypes in the format."
+      "evidence": "N27 bounded fuzz verified: every single-byte corruption/truncation of a valid image rejected, 256 deterministic mutations never panic (model_format tests). Quantized MNMF dtypes still absent: quantize writes dequantized f64 weights + quant/* scalars (portable)."
     },
     {
       "id": "nexus-model",
@@ -135,19 +135,19 @@
       "id": "nexus-nano-training",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N20",
-      "evidence": "crates/mn-train/src/nexus.rs 11-param scalar reference trained from Mongolia-source forward (std::ai fold+context) with central finite-difference gradients (AD rejects recursion), AdamW, MNMF checkpoint/resume, scratch cleanup on all paths; 4 unit tests incl. loss decrease, INTERP/VM parity, corrupt-MNMF rejection. CLI: nexus-train/nexus-resume/nexus-eval. No Transformer Nano, no CUDA/BF16 training, corpus baked as literals (<=1 MiB)."
+      "evidence": "N20 unchanged (11-param scalar reference). N21 adds response-masked SFT with compiler-verified code responses (mn-train sft); N23/N25 add straight-through QAT incl. ternary forward (posttrain::train_qat). DPO/GRPO/distillation/LoRA NOT implemented. No trained ~11M Nano exists; see NEXUS_MODEL_CARD.md."
     },
     {
       "id": "quantization",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N22",
-      "evidence": "crates/mn-core/src/simd.rs: symmetric per-row INT8 quantize/dequantize + matvec_i8 on the dispatched INT8 kernel; INT4 pack/unpack (offset-8 nibbles, odd tail) + per-row INT4 quantize with scales; 2 unit tests (roundtrip bounds, matvec tolerance vs f32, error cases). Bounded: no calibration datasets, no GPTQ/AWQ/QAT, no fused dequant+GEMM kernel, MNMF has no quantized dtypes - quantization is a runtime library surface, not yet a stored-model path."
+      "evidence": "N22 verified slice: INT8 per-row, INT4 packed, INT8 group-wise (groups of N per row), and ternary weight-only quantization in mn-core simd.rs; mn-train quantize/eval-quant report measured fp vs quantized loss delta and true stored bits/param including scales. No calibration search, AWQ/GPTQ, or INT4 execution kernel yet."
     },
     {
       "id": "mn-ai-cli",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N07+",
-      "evidence": "mn ai hardware [--json] / mn ai devices / mn ai inspect MODEL in crates/mn-cli (delegate to hardware::detect and model_format::read_model); mn-train nexus-train/nexus-resume/nexus-eval/dataset-info cover training. Bounded: no mn ai train/generate/quantize/benchmark/profile commands - those need functionality that does not exist yet and are not stubbed."
+      "evidence": "mn ai hardware/devices/inspect (prior) plus mn-train quantize/eval-quant/sft/nexus-generate/export. mn ai generate/chat/train NOT implemented as mn ai subcommands; use mn-train."
     },
     {
       "id": "jit",

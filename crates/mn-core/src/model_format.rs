@@ -532,4 +532,79 @@ mod tests {
         };
         assert!(write_model(&dup).is_err());
     }
+
+    /// N27 bounded fuzz: every single-byte corruption, truncation, and
+    /// extension of a valid image must be rejected (CRC covers content;
+    /// structural checks cover forged CRCs only insofar as fields are
+    /// re-validated — see `bounded_random_mutations_are_rejected`).
+    #[test]
+    fn bounded_byte_corruption_is_rejected() {
+        // Tiny model: exhaustive corruption over the full 405 KB
+        // `sample()` image would re-run the bit-by-bit CRC 400k times.
+        let tiny = Model {
+            architecture: ARCH_NEXUS.to_string(),
+            tensors: vec![
+                TensorRecord {
+                    name: "w".into(),
+                    shape: vec![2, 2],
+                    data: vec![1.0, -2.0, 3.5, 0.0],
+                },
+                TensorRecord {
+                    name: "b".into(),
+                    shape: vec![1],
+                    data: vec![-1.25],
+                },
+                TensorRecord {
+                    name: "s".into(),
+                    shape: vec![],
+                    data: vec![42.0],
+                },
+            ],
+        };
+        let bytes = write_model(&tiny).unwrap();
+        for i in 0..bytes.len() {
+            let mut bad = bytes.clone();
+            bad[i] ^= 0xFF;
+            assert!(
+                read_model(&bad, &[ARCH_NEXUS]).is_err(),
+                "single-byte corruption at {i} must be rejected"
+            );
+        }
+        for len in 0..bytes.len() {
+            assert!(
+                read_model(&bytes[..len], &[ARCH_NEXUS]).is_err(),
+                "truncation {len}"
+            );
+        }
+        let mut extended = bytes.clone();
+        extended.push(0);
+        assert!(read_model(&extended, &[ARCH_NEXUS]).is_err());
+    }
+
+    /// N27 deterministic pseudo-random mutations (bounded count, seed-fixed)
+    /// must never panic and must reject unless CRC + structure both hold.
+    #[test]
+    fn bounded_random_mutations_never_panic() {
+        let bytes = write_model(&sample()).unwrap();
+        // 256 bounded mutations over the big image: each is one CRC pass.
+        let mut s: u64 = 0x1234_5678_9abc_def0;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for _ in 0..256 {
+            let mut bad = bytes.clone();
+            let n = 1 + (next() % 8) as usize;
+            for _ in 0..n {
+                let i = (next() as usize) % bad.len();
+                bad[i] = (next() & 0xFF) as u8;
+            }
+            let _ = read_model(&bad, &[ARCH_NEXUS]); // must not panic
+        }
+        // empty / tiny inputs
+        assert!(read_model(&[], &[ARCH_NEXUS]).is_err());
+        assert!(read_model(b"MNMF", &[ARCH_NEXUS]).is_err());
+    }
 }
