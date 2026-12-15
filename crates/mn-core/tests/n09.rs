@@ -73,6 +73,110 @@ fn bf16_accumulation_in_f32_preserves_gradient_direction() {
     );
 }
 
+fn bf16(v: f32) -> u16 {
+    let bits = v.to_bits().wrapping_add(0x7FFF + ((v.to_bits() >> 16) & 1));
+    (bits >> 16) as u16
+}
+fn f32_bf16(v: u16) -> f32 {
+    f32::from_bits((v as u32) << 16)
+}
+fn f16(v: f32) -> u16 {
+    // Delegate via print-free scalar path: use f32->f16 through source cast is
+    // overkill; mirror values::f16_from_f32 by round-tripping known values in
+    // tests below using bf16-independent helper.
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let mut exp = ((bits >> 23) & 0xff) as i32;
+    let mut frac = bits & 0x7fffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if frac != 0 { 0x200 } else { 0 };
+    }
+    exp -= 112;
+    if exp >= 31 {
+        return sign | 0x7c00;
+    }
+    if exp <= 0 {
+        if exp < -10 {
+            return sign;
+        }
+        frac |= 0x800000;
+        let shift = (14 - exp) as u32;
+        let half_frac = frac >> shift;
+        let rem = frac & ((1u32 << shift) - 1);
+        let halfway = 1u32 << (shift - 1);
+        let rounded = half_frac
+            + if rem > halfway || (rem == halfway && (half_frac & 1) == 1) {
+                1
+            } else {
+                0
+            };
+        return sign | (rounded as u16);
+    }
+    let half_frac = frac >> 13;
+    let rem = frac & 0x1fff;
+    let rounded = half_frac
+        + if rem > 0x1000 || (rem == 0x1000 && (half_frac & 1) == 1) {
+            1
+        } else {
+            0
+        };
+    if rounded == 0x400 {
+        if exp == 30 {
+            return sign | 0x7c00;
+        }
+        return sign | (((exp + 1) as u16) << 10);
+    }
+    sign | (((exp as u16) << 10) | (rounded as u16))
+}
+fn f32_f16(v: u16) -> f32 {
+    let sign = ((v >> 15) & 1) as u32;
+    let exp = ((v >> 10) & 0x1f) as i32;
+    let frac = (v & 0x3ff) as u32;
+    let bits = if exp == 0 {
+        if frac == 0 {
+            sign << 31
+        } else {
+            let mut e = -14i32;
+            let mut f = frac;
+            while f & 0x400 == 0 {
+                f <<= 1;
+                e -= 1;
+            }
+            f &= 0x3ff;
+            (sign << 31) | (((e + 127) as u32) << 23) | (f << 13)
+        }
+    } else if exp == 31 {
+        (sign << 31) | (0xff << 23) | (frac << 13)
+    } else {
+        (sign << 31) | (((exp - 15 + 127) as u32) << 23) | (frac << 13)
+    };
+    f32::from_bits(bits)
+}
+fn parse_out(s: &str) -> Vec<Vec<f32>> {
+    s.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split("], [")
+        .map(|row| {
+            row.trim_matches(|c| c == '[' || c == ']')
+                .split(", ")
+                .map(|x| x.trim().parse::<f32>().unwrap())
+                .collect()
+        })
+        .collect()
+}
+fn close(a: &[Vec<f32>], b: &[Vec<f32>], tol: f32) {
+    assert_eq!(a.len(), b.len());
+    for (ra, rb) in a.iter().zip(b) {
+        assert_eq!(ra.len(), rb.len());
+        for (x, y) in ra.iter().zip(rb) {
+            assert!(
+                (x - y).abs() <= tol * (1.0 + y.abs()),
+                "gpu {x} cpu {y} tol {tol}"
+            );
+        }
+    }
+}
 #[test]
 #[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
 fn cuda_matmul_matches_cpu_reference() {
@@ -88,6 +192,80 @@ fn cuda_matmul_matches_cpu_reference() {
     let gpu = exe.run_cuda(&worker).unwrap();
     assert_eq!(gpu, cpu);
     assert_eq!(gpu, "[[19.0, 22.0], [43.0, 50.0]]\n");
+}
+#[test]
+#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+fn cuda_bf16_matmul_and_add_match_cpu() {
+    let worker = std::env::var_os("MN_CUDA_WORKER")
+        .map(std::path::PathBuf::from)
+        .expect("MN_CUDA_WORKER not set");
+    let src = "fn m(a:Tensor<bf16,[2,3]>,b:Tensor<bf16,[3,2]>){print(a@b);print(a+a);}fn main(){}";
+    let prog = parse_source(src).unwrap();
+    let checked = engine::validate(&prog).unwrap();
+    let a: Vec<u16> = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]
+        .iter()
+        .map(|v| bf16(*v))
+        .collect();
+    let b: Vec<u16> = [7.0f32, 8.0, 9.0, 10.0, 11.0, 12.0]
+        .iter()
+        .map(|v| bf16(*v))
+        .collect();
+    let args = [
+        Arg::TensorBF16 {
+            rows: 2,
+            cols: 3,
+            data: a.clone(),
+        },
+        Arg::TensorBF16 {
+            rows: 3,
+            cols: 2,
+            data: b,
+        },
+    ];
+    let cpu = checked.call("m", &args).unwrap();
+    let gpu = checked.call_cuda("m", &args, &worker).unwrap();
+    let (c1, c2) = cpu.split_once('\n').unwrap();
+    let (g1, g2) = gpu.split_once('\n').unwrap();
+    close(&parse_out(g1), &parse_out(c1), 0.01);
+    // a+a shape [2,3] vs a [2,3]: print shows full tensor
+    close(&parse_out(g2.trim()), &parse_out(c2.trim()), 0.01);
+}
+#[test]
+#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+fn cuda_fp16_matmul_and_add_match_cpu() {
+    let worker = std::env::var_os("MN_CUDA_WORKER")
+        .map(std::path::PathBuf::from)
+        .expect("MN_CUDA_WORKER not set");
+    let src = "fn m(a:Tensor<f16,[2,3]>,b:Tensor<f16,[3,2]>){print(a@b);print(a+a);}fn main(){}";
+    let prog = parse_source(src).unwrap();
+    let checked = engine::validate(&prog).unwrap();
+    let a: Vec<u16> = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]
+        .iter()
+        .map(|v| f16(*v))
+        .collect();
+    let b: Vec<u16> = [7.0f32, 8.0, 9.0, 10.0, 11.0, 12.0]
+        .iter()
+        .map(|v| f16(*v))
+        .collect();
+    let args = [
+        Arg::TensorFP16 {
+            rows: 2,
+            cols: 3,
+            data: a,
+        },
+        Arg::TensorFP16 {
+            rows: 3,
+            cols: 2,
+            data: b,
+        },
+    ];
+    let cpu = checked.call("m", &args).unwrap();
+    let gpu = checked.call_cuda("m", &args, &worker).unwrap();
+    let (c1, c2) = cpu.split_once('\n').unwrap();
+    let (g1, g2) = gpu.split_once('\n').unwrap();
+    close(&parse_out(g1), &parse_out(c1), 0.002);
+    close(&parse_out(g2.trim()), &parse_out(c2.trim()), 0.002);
+    let _ = (f32_bf16, f32_f16);
 }
 
 #[test]

@@ -1,0 +1,100 @@
+module std::ai::nano;
+import std::ai::byte as byt;
+import std::ai::reflex as r;
+import std::collections as c;
+import std::error as e;
+import std::math as math;
+import std::nn as nn;
+import std::tensor as t;
+
+// NEXUS Nano scalar reference (N20).
+//
+// Fixed causal pipeline over raw bytes (0..=255, controls 256..=263):
+//   x_t   = EMB[byte_t]                  (learned table, EMB=8 columns)
+//   h_t   = GRU(x_t, h_{t-1})            (9 scalars, see reflex.mn)
+//   ctx_t = decayed mean over patches    (fixed patch=8, decay 0.9)
+//   fused = h_t + ctx_t
+//   logit_k = HEAD[k] * fused + HB[k]    (264-way head)
+// Loss: stable log-domain cross-entropy of next byte.
+// Trainer (mn-train nano.rs) mirrors these equations analytically
+// with BF16 weight storage, FP32 master weights/gradients (N10).
+// Note: context_at here sums patches 0..=t (t = patch index); callers
+// scoring byte i must pass only completed patches (t = patch(i)-1)
+// or fold latents incrementally to stay causal (see nano.rs).
+pub fn emb_dim() -> i64 { return 8; }
+pub fn hid_dim() -> i64 { return 16; }
+pub fn patch_size() -> i64 { return 8; }
+pub fn decay() -> f64 { return 0.9; }
+pub fn vocab() -> i64 { return byt::alphabet_size(); }
+
+pub fn gru(x: f64, h: f64, wz: f64, wr: f64, wn: f64, uz: f64, ur: f64, un: f64, bz: f64, br: f64, bn: f64) -> f64 {
+    let z = nn::sigmoid(wz * x + uz * h + bz);
+    let r = nn::sigmoid(wr * x + ur * h + br);
+    let n = nn::tanh(wn * x + un * (r * h) + bn);
+    return (1.0 - z) * n + z * h;
+}
+
+// Mean embedding of one patch (bytes given as ids via byte_at).
+fn byte_at(bytes: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(bytes, i), byt::pad());
+}
+
+pub fn patch_latent(bytes: Vec<i64>, p: i64, patch: i64) -> f64 {
+    return latent_from(bytes, p, patch, p * patch, 0.0, 0);
+}
+
+fn latent_from(bytes: Vec<i64>, p: i64, patch: i64, i: i64, acc: f64, cnt: i64) -> f64 {
+    let end = i64_min(c::len(bytes), (p + 1) * patch);
+    if end < i + 1 {
+        if cnt == 0 {
+            return 0.0;
+        }
+        return acc / f64(cnt);
+    }
+    let b = byte_at(bytes, i);
+    return latent_from(bytes, p, patch, i + 1, acc + r::embed(b), cnt + 1);
+}
+
+pub fn context_at(bytes: Vec<i64>, t: i64, patch: i64) -> f64 {
+    return context_from(bytes, t, patch, 0, 1.0, 0.0);
+}
+
+fn context_from(bytes: Vec<i64>, t: i64, patch: i64, s: i64, w: f64, acc: f64) -> f64 {
+    if s > t {
+        return acc;
+    }
+    let lat = patch_latent(bytes, s, patch);
+    return context_from(bytes, t, patch, s + 1, w * decay(), acc + w * lat);
+}
+
+pub fn fused(h: f64, ctx: f64) -> f64 {
+    return h + ctx;
+}
+
+pub fn head_score(w: f64, b: f64, fused: f64) -> f64 {
+    return w * fused + b;
+}
+
+pub fn stable_logsumexp3(a: f64, b: f64, cc: f64) -> f64 {
+    let m = max3(a, b, cc);
+    let s = math::exp(a - m) + math::exp(b - m) + math::exp(cc - m);
+    return m + math::log(s);
+}
+
+fn max3(a: f64, b: f64, cc: f64) -> f64 {
+    let m = a;
+    let m2 = if b > m { b } else { m };
+    if cc > m2 { return cc; }
+    return m2;
+}
+
+pub fn next_byte_loss(logit_target: f64, lse: f64) -> f64 {
+    return lse - logit_target;
+}
+
+fn i64_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

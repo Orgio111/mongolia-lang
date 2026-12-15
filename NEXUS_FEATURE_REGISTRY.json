@@ -81,13 +81,13 @@
       "id": "cuda-runtime",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N09",
-      "evidence": "Persistent MNG2 session per run_cuda (one worker child, context/module/stream/event reused across ops, device buffers per-op, deadline-bounded socketpair with kill/reap on timeout; tools/cuda/worker.cpp + crates/mn-core/tests/cuda_session.rs fake-worker protocol tests, ignored n09 real-GPU matmul parity). f64 elementwise/matmul/sum only; no BF16/Tensor-Core training, no device residency across ops. KNOWN_LIMITATIONS.md training-runtime entry."
+      "evidence": "Persistent MNG2 session per run_cuda/call_cuda (context/module/stream/event reused; device buffers per-op). BF16/FP16/f64 elementwise+matmul CUDA parity verified on RTX 4050 sm_89 (ignored n09 tests, rebuilt worker, Dec 2026). No device residency across ops, no Tensor-Core training claim (storage-precision kernels)."
     },
     {
       "id": "mixed-precision",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N10",
-      "evidence": "BF16/FP16 CPU dot/matvec contract unchanged; N23 QAT quantizes forward in f32/f64. CUDA BF16/Tensor-Core training still BLOCKED (no persistent context; one-op f64 worker only)."
+      "evidence": "CPU BF16/FP16 dot/matvec with f32 accumulation (simd.rs tolerance tests); CUDA BF16/FP16 storage-precision elementwise/matmul parity on sm_89 (n09 ignored tests). No cuBLAS Tensor-Core training path; nano trainer uses BF16-rounded weights with FP32 master/optimizer on CPU (STE rounding)."
     },
     {
       "id": "dataset-engine",
@@ -135,13 +135,13 @@
       "id": "nexus-nano-training",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N20",
-      "evidence": "N20 unchanged (11-param scalar reference). N21 adds response-masked SFT with compiler-verified code responses (mn-train sft); N23/N25 add straight-through QAT incl. ternary forward (posttrain::train_qat). DPO/GRPO/distillation/LoRA NOT implemented. No trained ~11M Nano exists; see NEXUS_MODEL_CARD.md."
+      "evidence": "Vector Nano trainer (mn-train nano-*): learned embeddings, vector GRU, completed-patch causal context, 264-way CE, analytic BPTT gradchecked on all indices, BF16-rounded forward + FP32 AdamW, MNMF resume. ~11M config counts correctly but architecture is GRU+scalar-context (not 6-layer Transformer); no trained 11M weights exist. 11-param Mongolia-source reference remains the .mn-executed path."
     },
     {
       "id": "quantization",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N22",
-      "evidence": "N22 verified slice: INT8 per-row, INT4 packed, INT8 group-wise (groups of N per row), and ternary weight-only quantization in mn-core simd.rs; mn-train quantize/eval-quant report measured fp vs quantized loss delta and true stored bits/param including scales. No calibration search, AWQ/GPTQ, or INT4 execution kernel yet."
+      "evidence": "INT8 per-row, INT4 packed, INT8 group-wise, ternary in mn-core simd.rs; quantize/eval-quant report measured loss delta, true packed bits/param and actual file_bytes (MNMF v1 stores f64 dequantized). QAT uses STE with nonfinite-abort. No calibration/GPTQ/AWQ, no packed MNMF dtypes, no INT4 execution kernel."
     },
     {
       "id": "mn-ai-cli",

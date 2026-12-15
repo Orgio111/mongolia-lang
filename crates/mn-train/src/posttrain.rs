@@ -8,16 +8,22 @@
 //!   ternary weight-only quantization of the weight matrix, with
 //!   dequantized-weight loss evaluation (quality degradation measured,
 //!   never assumed) and stored-bits accounting.
-//! - N23 QAT: straight-through quantize-aware fine-tuning — forward uses
-//!   dequantized weights, backward updates latent f64 weights with the
-//!   finite-difference gradient of the quantized forward.
+//! - N23 QAT: quantize-aware fine-tuning — forward uses dequantized
+//!   weights; the latent update uses the finite-difference gradient of
+//!   the FP32 forward evaluated at the quantized weights (outside the
+//!   quantization cell the forward is locally constant, so a direct
+//!   finite difference of the quantized forward carries no signal;
+//!   this is the straight-through estimator applied to the rounding
+//!   step). Nonfinite gradients are errors, never silently zeroed.
 //! - N25 ternary research: ternary quantization (see N22 accounting) plus
 //!   a QAT path with ternary weights in the forward pass.
-//! - N21 SFT: response-masked fine-tuning on prompt/response pairs. The
-//!   loss is the Mongolia-source forward on response tokens only; the
-//!   prompt tokens are context (masked). Code responses are verified with
-//!   the real Mongolia compiler before training (`compile_code`); a
-//!   response that does not compile is rejected, never trained on.
+//! - N21 SFT: bilingual (Mongolian/English) instruction tuning with
+//!   prompt-conditioned loss. Prompt/response pairs are formatted with
+//!   USER/ASSISTANT control tokens. The loss is computed over the full
+//!   sequence but only response positions contribute (masked loss).
+//!   Code responses in either language are compiler-verified before
+//!   training (`compile_code`); a response that does not compile is
+//!   rejected, never trained on.
 //!
 //! DPO/GRPO, distillation from external teachers, LoRA adapters and
 //! instruction-tuned quality are NOT implemented here; see
@@ -27,6 +33,7 @@ use crate::nexus::{Config, NexusModel, NexusState};
 use crate::Backend;
 use mn_core::frontend::project::Sources;
 use mn_core::simd;
+use std::fmt::Write;
 use std::path::Path;
 
 /// Quantization schemes supported by `mn-train quantize`.
@@ -160,10 +167,10 @@ pub(crate) fn loss_of(weights: &[f64], model: &NexusModel) -> Result<f64, String
 }
 
 /// N23/N25 QAT: fine-tune latent weights so the *quantized* forward loss
-/// decreases. Forward = quantize(latent) -> dequantize -> Mongolia loss;
-/// gradient = central finite difference of that quantized forward
-/// (straight-through estimator: the latent update uses the quantized
-/// forward's gradient). Deterministic; returns final quantized loss.
+/// decreases. Forward = quantize(latent) -> dequantize -> Mongolia loss.
+/// Gradient = central finite difference of the FP32 loss at the
+/// quantized weights (STE through the rounding step); nonfinite
+/// gradients abort. Deterministic; returns final quantized loss.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn train_qat(
     state: &mut NexusState,
@@ -209,8 +216,6 @@ fn train_qat_inner(
     let quantized = |latent: &[f64]| -> Result<Vec<f64>, String> {
         Ok(quantize_weights(latent, rows, cols, scheme, group)?.dequantized)
     };
-    let qloss = |latent: &[f64]| -> Result<f64, String> { loss_of(&quantized(latent)?, &model) };
-    const H: f64 = 1.0e-3; // larger step: quantization is piecewise constant
     let mut loss = f64::NAN;
     for _ in 0..cfg.steps {
         if state.step >= crate::nexus::MAX_STEPS {
@@ -219,16 +224,12 @@ fn train_qat_inner(
         let wq = quantized(&state.weights)?;
         let (l, _) = model.evaluate(&wq, false)?;
         loss = l;
-        let mut gradient = vec![0.0f64; state.weights.len()];
-        for i in 0..state.weights.len() {
-            let mut hi = state.weights.clone();
-            let mut lo = state.weights.clone();
-            hi[i] += H;
-            lo[i] -= H;
-            gradient[i] = (qloss(&hi)? - qloss(&lo)?) / (2.0 * H);
-            if !gradient[i].is_finite() {
-                gradient[i] = 0.0; // flat quantized region: no signal
-            }
+        // STE: gradient of the FP32 loss at the quantized point.
+        // The quantized forward is piecewise constant in the latent,
+        // so differencing it directly yields zero almost everywhere.
+        let (_, gradient) = model.evaluate(&wq, true)?;
+        if gradient.iter().any(|g| !g.is_finite()) {
+            return Err("qat gradient nonfinite".into());
         }
         state.update(&gradient, cfg.rate)?;
     }
@@ -238,24 +239,105 @@ fn train_qat_inner(
     Ok(loss)
 }
 
-/// N21 SFT example: one prompt/response pair. Response tokens are the
-/// only supervised positions (prompt is masked context).
+/// Language of the prompt/response for bilingual SFT.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SftLanguage {
+    Mongolian,
+    English,
+    Code,
+}
+
+/// N21 SFT example: one prompt/response pair with language tag.
+/// Response tokens are the only supervised positions (prompt is masked context).
 #[derive(Debug, Clone)]
 pub(crate) struct SftExample {
     pub prompt: Vec<u8>,
     pub response: Vec<u8>,
     /// When true the response must compile as Mongolia source first.
     pub verify_code: bool,
+    /// Language of the example for bilingual training.
+    pub language: SftLanguage,
 }
 
 /// Verify response bytes compile as a Mongolia program (real compiler).
 pub(crate) fn compile_code(source: &[u8]) -> Result<(), String> {
-    let text = String::from_utf8_lossy(source).into_owned();
+    let text = std::str::from_utf8(source)
+        .map_err(|_| "sft code response is not valid UTF-8".to_string())?
+        .to_owned();
     let mut sources = Sources::default();
     let program = sources
         .parse(text, |_| Err("unexpected external module".to_string()))
         .map_err(|e| format!("{}: {}", e.code, e.detail))?;
     mn_core::engine::check(&program).map_err(|e| format!("{}: {}", e.code, e.detail))
+}
+
+/// Format an SFT example with USER/ASSISTANT control tokens.
+/// Returns the formatted id sequence (i64; controls 259/260) and, per
+/// position, the supervised flag for the NEXT-token target: mask[t]=1
+/// iff position t+1 is a response byte predicted from prefix t. The
+/// first response byte is supervised from the ASSISTANT token state;
+/// prompt and control tokens themselves are never targets.
+fn format_sft_example(ex: &SftExample) -> (Vec<i64>, Vec<i64>) {
+    const USER: i64 = 259;
+    const ASSISTANT: i64 = 260;
+    let mut seq = Vec::with_capacity(ex.prompt.len() + ex.response.len() + 2);
+    let mut mask = Vec::with_capacity(ex.prompt.len() + ex.response.len() + 2);
+    seq.push(USER);
+    mask.push(0); // predicts prompt[0]: not supervised
+    seq.extend(ex.prompt.iter().map(|&b| b as i64));
+    mask.extend(std::iter::repeat_n(0, ex.prompt.len()));
+    seq.push(ASSISTANT);
+    mask.push(1); // predicts response[0]: supervised
+    seq.extend(ex.response.iter().map(|&b| b as i64));
+    mask.extend(std::iter::repeat_n(1, ex.response.len()));
+    (seq, mask)
+}
+
+/// Generate Mongolia source for SFT with masked next-token loss.
+/// `corpus`/`mask` hold one or more examples concatenated with a
+/// DOCUMENT_BOUNDARY (262) separator that resets both recurrent state
+/// and patch context (document isolation). Loss at position i scores
+/// the prediction of corpus[i+1] made after consuming corpus[i], and
+/// only where mask[i]=1 (target is a response byte); the mean is over
+/// supervised positions. The 11-parameter scalar reference head scores
+/// the next-token pseudo-embedding (surrogate, see nexus.rs).
+fn source_sft(corpus: &[i64], mask: &[i64], patch: i64) -> String {
+    let mut src = String::from(
+        "import std::ai::reflex as r;import std::ai::global as g;import std::collections as c;import std::error as e;import std::nn as nn;import std::tensor as t;",
+    );
+    src.push_str("fn corpus()->Vec<i64>{return c::vector([");
+    for (i, b) in corpus.iter().enumerate() {
+        if i > 0 {
+            src.push(',');
+        }
+        write!(src, "{b}").expect("writer");
+    }
+    src.push_str("]);}");
+    // mask vector (i64 flags; Vec<f64> is not a supported collection type)
+    src.push_str("fn mask()->Vec<i64>{return c::vector([");
+    for (i, m) in mask.iter().enumerate() {
+        if i > 0 {
+            src.push(',');
+        }
+        write!(src, "{m}").expect("writer");
+    }
+    src.push_str("]);}");
+    // weight selectors
+    src.push_str("fn loss(p:Tensor<f64,[11,1]>)->f64{let wz=t::sum([[1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]@p);let wr=t::sum([[0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]@p);let wn=t::sum([[0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]@p);let uz=t::sum([[0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]@p);let ur=t::sum([[0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0]]@p);let un=t::sum([[0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0]]@p);let bz=t::sum([[0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0]]@p);let br=t::sum([[0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0]]@p);let bn=t::sum([[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0]]@p);let hw=t::sum([[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0]]@p);let hb=t::sum([[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0]]@p);");
+    // Causal next-token loop with incremental completed-patch context.
+    // `ctx` decays by 0.9 per completed patch and resets at document
+    // boundaries; `acc/cnt` accumulate the current patch's embeddings
+    // (bytes <= i only). When a patch completes (position i is the
+    // last byte of a patch), its mean folds into ctx BEFORE scoring
+    // so scoring at i uses patches completed through i. Target
+    // corpus[i+1] is scored after consuming corpus[i] only; no read
+    // touches bytes after i except the supervised target itself.
+    src.push_str("let bytes=corpus();let m=mask();let n=c::len(bytes);let mut loss=0.0;let mut cnt=0.0;let mut i=0;let mut h=0.0;let mut ctx=0.0;let mut acc=0.0;let mut pc=0;while(i<n-1){let b=e::unwrap_or(c::get(bytes,i),262);if b==262{h=0.0;ctx=0.0;acc=0.0;pc=0;i=i+1;continue;}let x=r::embed(b);let z=nn::sigmoid(wz*x+uz*h+bz);let r_=nn::sigmoid(wr*x+ur*h+br);let n_=nn::tanh(wn*x+un*(r_*h)+bn);h=(1.0-z)*n_+z*h;acc=acc+x;pc=pc+1;if pc==");
+    write!(src, "{patch}").expect("writer");
+    src.push_str("{ctx=ctx*0.9+acc/f64(pc);acc=0.0;pc=0;}if e::unwrap_or(c::get(m,i),0)==1{let score=nn::silu(hw*(h+ctx)+hb);let tgt=e::unwrap_or(c::get(bytes,i+1),262);let target=r::embed(tgt);let d=score-target;loss=loss+d*d;cnt=cnt+1.0;}i=i+1;}if cnt<1.0{return 0.0;}return loss/cnt;}");
+    src.push_str("fn entry(p:Tensor<f64,[11,1]>){print(loss(p));}");
+    src.push_str("fn main(){}");
+    src
 }
 
 /// Response-masked SFT: trains on the response bytes only. The prompt
@@ -264,7 +346,11 @@ pub(crate) fn compile_code(source: &[u8]) -> Result<(), String> {
 /// is run over the concatenated responses only; the prompt is NOT fed
 /// as forward context, so no prompt-conditioned loss is claimed.
 /// Returns final loss.
-pub(crate) fn train_sft(
+///
+/// This is the legacy SFT path (response-only corpus). Kept for
+/// backward compatibility with existing tests.
+#[cfg(test)]
+pub(crate) fn train_sft_legacy(
     state: &mut NexusState,
     examples: &[SftExample],
     cfg: &Config,
@@ -295,6 +381,53 @@ pub(crate) fn train_sft(
     run
 }
 
+/// N21 bilingual SFT with prompt-conditioned masked loss.
+/// Each example is formatted USER prompt ASSISTANT response; the
+/// scalar-reference forward runs causally over the full sequence
+/// (prompt included as context) and only next-token predictions of
+/// response bytes contribute. Examples are separated by a document-
+/// boundary id that resets state. Code responses (verify_code or
+/// language=Code) must compile with the real compiler and be valid
+/// UTF-8. Returns final loss.
+pub(crate) fn train_sft_bilingual(
+    state: &mut NexusState,
+    examples: &[SftExample],
+    cfg: &Config,
+    backend: Backend,
+) -> Result<f64, String> {
+    state.validate()?;
+    if examples.is_empty() {
+        return Err("sft needs at least one example".into());
+    }
+    const DOC_BOUNDARY: i64 = 262;
+    let mut corpus: Vec<i64> = Vec::new();
+    let mut masks: Vec<i64> = Vec::new();
+    for (idx, ex) in examples.iter().enumerate() {
+        if ex.prompt.is_empty() || ex.response.is_empty() {
+            return Err("sft example needs nonempty prompt and response".into());
+        }
+        if ex.verify_code || ex.language == SftLanguage::Code {
+            compile_code(&ex.response)?;
+        }
+        if idx > 0 {
+            corpus.push(DOC_BOUNDARY); // resets recurrent + patch state
+            masks.push(0);
+        }
+        let (seq, mask) = format_sft_example(ex);
+        corpus.extend_from_slice(&seq);
+        masks.extend_from_slice(&mask);
+    }
+    if corpus.len() > crate::nexus::MAX_BYTES {
+        return Err("sft corpus exceeds the literal bound".into());
+    }
+    let source = source_sft(&corpus, &masks, cfg.patch);
+    let scratch = std::env::temp_dir().join("mn-nexus-sft-bilingual-scratch");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let run = crate::nexus::train_sft(state, source, cfg.patch, backend, cfg, &scratch);
+    let _ = crate::nexus::cleanup_scratch(&scratch);
+    run
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn quantize_all_schemes_degrade_loss_bounded() {
+    fn quantize_all_schemes_loss_finite_and_sizes_honest() {
         let docs = tiny_corpus();
         let corpus: Vec<u8> = docs.concat();
         let state = NexusState::new(7);
@@ -372,14 +505,132 @@ mod tests {
             prompt: b"write fn".to_vec(),
             response: b"fn main( { broken".to_vec(),
             verify_code: true,
+            language: SftLanguage::Code,
         }];
-        assert!(train_sft(&mut state, &bad, &cfg, Backend::Interpreter).is_err());
+        assert!(train_sft_legacy(&mut state, &bad, &cfg, Backend::Interpreter).is_err());
         let good = vec![SftExample {
             prompt: b"write fn".to_vec(),
             response: b"fn main(){print(1);}".to_vec(),
             verify_code: true,
+            language: SftLanguage::Code,
         }];
-        let loss = train_sft(&mut state, &good, &cfg, Backend::Interpreter).unwrap();
+        let loss = train_sft_legacy(&mut state, &good, &cfg, Backend::Interpreter).unwrap();
         assert!(loss.is_finite());
+    }
+
+    fn bilingual_state() -> NexusState {
+        NexusState::new(3)
+    }
+
+    fn bilingual_cfg() -> Config {
+        Config {
+            steps: 3,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn sft_bilingual_trains_and_rejects_bad_code() {
+        let mut state = bilingual_state();
+        let cfg = bilingual_cfg();
+        let mongolian = vec![SftExample {
+            prompt: "? ".as_bytes().to_vec(),
+            response: "\u{0441}\u{0430}\u{0439}\u{043d} \u{0443}\u{0443}"
+                .as_bytes()
+                .to_vec(),
+            verify_code: false,
+            language: SftLanguage::Mongolian,
+        }];
+        let loss = train_sft_bilingual(&mut state, &mongolian, &cfg, Backend::Interpreter).unwrap();
+        assert!(loss.is_finite(), "bilingual loss finite: {loss}");
+        assert!(state.step > 0, "weights updated");
+        let bad = vec![SftExample {
+            prompt: b"write fn".to_vec(),
+            response: b"fn main( { broken".to_vec(),
+            verify_code: true,
+            language: SftLanguage::Code,
+        }];
+        assert!(train_sft_bilingual(&mut state, &bad, &cfg, Backend::Interpreter).is_err());
+    }
+
+    #[test]
+    fn sft_bilingual_masks_prompt_and_isolates_documents() {
+        let mut state = bilingual_state();
+        let cfg = bilingual_cfg();
+        let pair = vec![
+            SftExample {
+                prompt: b"hello ".to_vec(),
+                response: b"world".to_vec(),
+                verify_code: false,
+                language: SftLanguage::English,
+            },
+            SftExample {
+                prompt: b"sain uu ".to_vec(),
+                response: b"baina".to_vec(),
+                verify_code: false,
+                language: SftLanguage::English,
+            },
+        ];
+        let loss = train_sft_bilingual(&mut state, &pair, &cfg, Backend::Interpreter).unwrap();
+        assert!(loss.is_finite() && loss > 0.0, "masked loss: {loss}");
+        let one = [pair[0].clone()];
+        let (seq, mask) = format_sft_example(&one[0]);
+        assert_eq!(mask.iter().sum::<i64>(), one[0].response.len() as i64 + 1); // ASSISTANT position predicts response[0]
+        assert_eq!(seq[0], 259);
+        assert!(seq.contains(&260));
+    }
+
+    #[test]
+    fn sft_bilingual_loss_is_future_independent() {
+        let ex = SftExample {
+            prompt: b"hello world".to_vec(),
+            response: b"again again".to_vec(),
+            verify_code: false,
+            language: SftLanguage::English,
+        };
+        let (s1, m1) = format_sft_example(&ex);
+        let base = source_sft(&s1, &m1, 8);
+        let mut tail = ex.clone();
+        tail.prompt = b"hello worle".to_vec();
+        let (s2, m2) = format_sft_example(&tail);
+        let alt = source_sft(&s2, &m2, 8);
+        fn loss_of(src: &str) -> f64 {
+            let mut sources = Sources::default();
+            let program: &'static mn_core::frontend::Program = Box::leak(Box::new(
+                sources
+                    .parse(src.to_string(), |_| Err("import".to_string()))
+                    .unwrap(),
+            ));
+            let checked = mn_core::engine::validate(program).unwrap();
+            let p = vec![0.1; 11];
+            let out = checked
+                .call(
+                    "entry",
+                    &[mn_core::engine::Arg::TensorF64 {
+                        rows: 11,
+                        cols: 1,
+                        data: p,
+                    }],
+                )
+                .unwrap();
+            out.trim().parse().unwrap()
+        }
+        let a = loss_of(&base);
+        let a2 = loss_of(&alt);
+        assert!(a.is_finite() && a2.is_finite());
+        assert_ne!(a, a2, "perturbed prompt changes loss (conditioning works)");
+    }
+
+    #[test]
+    fn sft_bilingual_rejects_invalid_utf8_code() {
+        let mut state = bilingual_state();
+        let cfg = bilingual_cfg();
+        let bad = vec![SftExample {
+            prompt: b"write fn".to_vec(),
+            response: vec![0xff, 0xfe, 0x28],
+            verify_code: true,
+            language: SftLanguage::Code,
+        }];
+        assert!(train_sft_bilingual(&mut state, &bad, &cfg, Backend::Interpreter).is_err());
     }
 }

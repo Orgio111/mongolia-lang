@@ -33,7 +33,12 @@ if not architecture.startswith(("compute_", "sm_")):
     raise SystemExit("CUDA_ARCH must start with compute_ or sm_")
 check(lib.nvrtcCreateProgram(c.byref(program), source, b"strict_f64.cu", 0, None, None))
 try:
-    flags = (c.c_char_p * 2)(f"--gpu-architecture={architecture}".encode(), b"--fmad=false")
+    cuda_include = os.environ.get("CUDA_INCLUDE", "/opt/cuda/include")
+    flags = (c.c_char_p * 3)(
+        f"--gpu-architecture={architecture}".encode(),
+        b"--fmad=false",
+        f"-I{cuda_include}".encode(),
+    )
     status = lib.nvrtcCompileProgram(program, len(flags), flags)
     if status:
         sys.stderr.buffer.write(output(lib.nvrtcGetProgramLogSize, lib.nvrtcGetProgramLog))

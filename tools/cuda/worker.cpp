@@ -1,6 +1,8 @@
 // Linux x86-64 CUDA Driver ABI worker.
 // MNG1 keeps the original one-request wire format. MNG2 keeps one
 // context, module, stream and event alive for all requests in one session.
+// Buffer pooling: device buffers are cached and reused across operations.
+// Data types: F64 (base ops 1-6), BF16 (ops 9-14), FP16 (ops 17-22)
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -13,6 +15,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <unordered_map>
+#include <deque>
+#include <cuda_fp16.h>
+#include <cuda_bf16.h>
 
 using DevicePtr = std::uint64_t;
 static void *driver;
@@ -25,6 +31,42 @@ static constexpr std::size_t REQUEST_MAX_BYTES = HEADER_BYTES + 2 * MAX_ELEMENTS
 static constexpr std::size_t RESPONSE_MAX_BYTES = 1 + MAX_ELEMENTS * sizeof(double);
 static constexpr unsigned STATUS_OK = 0;
 static constexpr unsigned STATUS_ERROR = 1;
+
+// Operation codes (extended)
+static constexpr unsigned OP_ADD = 1;
+static constexpr unsigned OP_SUB = 2;
+static constexpr unsigned OP_MUL = 3;
+static constexpr unsigned OP_DIV = 4;
+static constexpr unsigned OP_MATMUL = 5;
+static constexpr unsigned OP_SUM = 6;
+static constexpr unsigned OP_TRANSPOSE = 7;
+// Extended ops for BF16 (base + 8)
+static constexpr unsigned OP_ADD_BF16 = 9;
+static constexpr unsigned OP_SUB_BF16 = 10;
+static constexpr unsigned OP_MUL_BF16 = 11;
+static constexpr unsigned OP_DIV_BF16 = 12;
+static constexpr unsigned OP_MATMUL_BF16 = 13;
+static constexpr unsigned OP_SUM_BF16 = 14;
+// Extended ops for FP16 (base + 16)
+static constexpr unsigned OP_ADD_FP16 = 17;
+static constexpr unsigned OP_SUB_FP16 = 18;
+static constexpr unsigned OP_MUL_FP16 = 19;
+static constexpr unsigned OP_DIV_FP16 = 20;
+static constexpr unsigned OP_MATMUL_FP16 = 21;
+static constexpr unsigned OP_SUM_FP16 = 22;
+
+// Detect data type from opcode
+static inline int dtype_from_op(unsigned op) {
+    if (op >= 17 && op <= 22) return 2; // FP16
+    if (op >= 9 && op <= 14) return 1;  // BF16
+    return 0; // F64
+}
+
+static inline unsigned base_op(unsigned op) {
+    if (op >= 17 && op <= 22) return op - 16;
+    if (op >= 9 && op <= 14) return op - 8;
+    return op;
+}
 
 // The symbol is resolved for every call so the fake driver in check_host can
 // stand in for libcuda without a separate worker build.
@@ -102,16 +144,19 @@ struct Layout {
     std::size_t count;
 };
 
-static Layout layout(unsigned op, unsigned m, unsigned k, unsigned n) {
-    if (op < 1 || op > 6 || (op < 5 && n != k) || (op == 6 && n != 1))
+static Layout layout(unsigned op, unsigned m, unsigned k, unsigned n, int dtype = 0) {
+    unsigned base = base_op(op);
+    if (base < 1 || base > 6 || (base < 5 && n != k) || (base == 6 && n != 1))
         throw std::runtime_error("invalid tensor operation");
     const auto left = area(m, k);
-    const auto right = op == 6 ? 0 : op == 5 ? area(k, n) : left;
-    const auto count = op == 6 ? 1 : op == 5 ? area(m, n) : left;
-    if (op == 5 && count > MAX_WORK / k)
+    const auto right = base == 6 ? 0 : base == 5 ? area(k, n) : left;
+    const auto count = base == 6 ? 1 : base == 5 ? area(m, n) : left;
+    if (base == 5 && count > MAX_WORK / k)
         throw std::runtime_error("matrix work limit");
-    const auto request_bytes = HEADER_BYTES + (left + right) * sizeof(double);
-    const auto response_bytes = 1 + count * sizeof(double);
+
+    std::size_t elem_size = (dtype == 2) ? sizeof(half) : (dtype == 1) ? sizeof(__nv_bfloat16) : sizeof(double);
+    const auto request_bytes = HEADER_BYTES + (left + right) * elem_size;
+    const auto response_bytes = 1 + count * elem_size;
     if (request_bytes > REQUEST_MAX_BYTES || response_bytes > RESPONSE_MAX_BYTES)
         throw std::runtime_error("device frame exceeds transport bound");
     return {left, right, count};
@@ -168,15 +213,51 @@ public:
 
 class DeviceBuffer {
     DevicePtr handle = 0;
+    std::size_t bytes = 0;
 public:
     DeviceBuffer() = default;
-    void allocate(std::size_t bytes) {
-        if (handle || !bytes) throw std::runtime_error("invalid device allocation");
-        call("cuMemAlloc_v2", &handle, bytes);
+    DeviceBuffer(DeviceBuffer&& other) noexcept : handle(std::exchange(other.handle, 0)), bytes(std::exchange(other.bytes, 0)) {}
+    DeviceBuffer& operator=(DeviceBuffer&& other) noexcept {
+        if (this != &other) {
+            close();
+            handle = std::exchange(other.handle, 0);
+            bytes = std::exchange(other.bytes, 0);
+        }
+        return *this;
+    }
+    DeviceBuffer(const DeviceBuffer&) = delete;
+    DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+    void allocate(std::size_t bytes_) {
+        if (handle || !bytes_) throw std::runtime_error("invalid device allocation");
+        call("cuMemAlloc_v2", &handle, bytes_);
+        bytes = bytes_;
     }
     DevicePtr handle_value() const { return handle; }
-    void close() { if (handle) call("cuMemFree_v2", std::exchange(handle, 0)); }
+    std::size_t size() const { return bytes; }
+    void close() { if (handle) call("cuMemFree_v2", std::exchange(handle, 0)); bytes = 0; }
     ~DeviceBuffer() noexcept { try { close(); } catch (...) {} }
+};
+
+// Session-resident buffers keyed by byte size, reused across operations.
+// execute*() acquires up to 3 distinct slots per call (left, right, output);
+// slots stay allocated for the session lifetime, freed only on close().
+class BufferPool {
+    std::unordered_map<std::size_t, std::vector<DeviceBuffer>> pools;
+public:
+    // slot: 0, 1 or 2. Distinct slots never alias within one operation.
+    DeviceBuffer& acquire(std::size_t bytes, unsigned slot) {
+        auto &pool = pools[bytes];
+        if (pool.capacity() < 3) pool.reserve(3); // references must stay valid across slots
+        while (pool.size() <= slot) pool.emplace_back();
+        DeviceBuffer &buf = pool[slot];
+        if (buf.size() != bytes) buf.allocate(bytes);
+        return buf;
+    }
+    void clear() {
+        for (auto &[_, pool] : pools)
+            for (auto &buf : pool) buf.close();
+        pools.clear();
+    }
 };
 
 static int device_handle(int ordinal) {
@@ -191,60 +272,188 @@ class DeviceSession {
     Module module;
     void *stream = nullptr;
     void *event = nullptr;
-    void *element = nullptr;
-    void *matmul = nullptr;
-    void *sum = nullptr;
+
+    // f64 kernels
+    void *element_f64 = nullptr;
+    void *matmul_f64 = nullptr;
+    void *sum_f64 = nullptr;
+    // BF16 kernels
+    void *element_bf16 = nullptr;
+    void *matmul_bf16 = nullptr;
+    void *sum_bf16 = nullptr;
+    // FP16 kernels
+    void *element_fp16 = nullptr;
+    void *matmul_fp16 = nullptr;
+    void *sum_fp16 = nullptr;
+
+    // Buffer pool for persistent device memory across operations
+    BufferPool buffer_pool;
+
+    // Get or create a buffer of the given byte size
+    DeviceBuffer& get_buffer(std::size_t bytes, unsigned slot) {
+        return buffer_pool.acquire(bytes, slot);
+    }
+
+    void release_all_buffers() {
+        buffer_pool.clear();
+    }
+
 public:
     explicit DeviceSession(int ordinal, const std::filesystem::path &ptx)
         : driver(), context(device_handle(ordinal)), module(ptx) {
         call("cuStreamCreate", &stream, 1u);
         call("cuEventCreate", &event, 2u);
-        call("cuModuleGetFunction", &element, module.handle_value(), "mn19_element");
-        call("cuModuleGetFunction", &matmul, module.handle_value(), "mn19_matmul");
-        call("cuModuleGetFunction", &sum, module.handle_value(), "mn19_sum");
+        call("cuModuleGetFunction", &element_f64, module.handle_value(), "mn19_element");
+        call("cuModuleGetFunction", &matmul_f64, module.handle_value(), "mn19_matmul");
+        call("cuModuleGetFunction", &sum_f64, module.handle_value(), "mn19_sum");
+        call("cuModuleGetFunction", &element_bf16, module.handle_value(), "mn19_element_bf16");
+        call("cuModuleGetFunction", &matmul_bf16, module.handle_value(), "mn19_matmul_bf16");
+        call("cuModuleGetFunction", &sum_bf16, module.handle_value(), "mn19_sum_bf16");
+        call("cuModuleGetFunction", &element_fp16, module.handle_value(), "mn19_element_fp16");
+        call("cuModuleGetFunction", &matmul_fp16, module.handle_value(), "mn19_matmul_fp16");
+        call("cuModuleGetFunction", &sum_fp16, module.handle_value(), "mn19_sum_fp16");
     }
 
     void close() {
-        // Destroying the context releases its stream and event.
+        release_all_buffers();
         module.close();
         context.close();
+    }
+
+    // Simple kernel launch (f64): 1 thread per output element
+    void launch_simple_kernel(void *kernel, void **args, unsigned grid_x, unsigned block_x) {
+        call("cuLaunchKernel", kernel,
+             grid_x, 1u, 1u,
+             block_x, 1u, 1u, 0u, stream,
+             args,
+             static_cast<void**>(nullptr));
+    }
+
+    // WMMA kernel launch (BF16/FP16): 1 warp per 16x16 tile
+    void launch_wmma_kernel(void *kernel, void **args, unsigned m, unsigned n) {
+        unsigned grid_x = (n + 15) / 16;
+        unsigned grid_y = ((m + 15) / 16 + 7) / 8;
+        call("cuLaunchKernel", kernel,
+             grid_x, grid_y, 1u,
+             32, 8, 1u, 0u, stream,
+             args,
+             static_cast<void**>(nullptr));
     }
 
     void execute(unsigned op, unsigned m, unsigned k, unsigned n,
                  const std::vector<double> &a, const std::vector<double> &b,
                  std::vector<double> &result) {
-        DeviceBuffer left, right, output;
-        left.allocate(a.size() * sizeof(double));
-        if (!b.empty()) right.allocate(b.size() * sizeof(double));
-        output.allocate(result.size() * sizeof(double));
+        DeviceBuffer& left = get_buffer(a.size() * sizeof(double), 0);
+        DeviceBuffer& right = b.empty() ? left : get_buffer(b.size() * sizeof(double), 1);
+        DeviceBuffer& output = get_buffer(result.size() * sizeof(double), 2);
+
         call("cuMemcpyHtoD_v2", left.handle_value(), static_cast<const void*>(a.data()),
              a.size() * sizeof(double));
         if (!b.empty())
             call("cuMemcpyHtoD_v2", right.handle_value(), static_cast<const void*>(b.data()),
                  b.size() * sizeof(double));
-        // Complete pageable-host uploads before the nonblocking stream reads.
         call("cuCtxSynchronize");
+
         DevicePtr da = left.handle_value();
         DevicePtr db = right.handle_value();
         DevicePtr out = output.handle_value();
+
         unsigned length = static_cast<unsigned>(a.size());
         void *element_args[]{&op, &length, &da, &db, &out};
         void *matrix_args[]{&m, &k, &n, &da, &db, &out};
         void *sum_args[]{&length, &da, &out};
-        void *kernel = op == 5 ? matmul : op == 6 ? sum : element;
-        unsigned lanes = op == 6 ? 1 : 128;
-        call("cuLaunchKernel", kernel,
-             static_cast<unsigned>((result.size() + lanes - 1) / lanes), 1u, 1u,
-             lanes, 1u, 1u, 0u, stream,
-             op == 5 ? matrix_args : op == 6 ? sum_args : element_args,
-             static_cast<void**>(nullptr));
+        void *kernel = op == 5 ? matmul_f64 : op == 6 ? sum_f64 : element_f64;
+
+        if (op == 5) {
+            // Simple 1-thread-per-output for f64 matmul
+            unsigned block_x = 128;
+            unsigned grid_x = (static_cast<unsigned>(result.size()) + block_x - 1) / block_x;
+            launch_simple_kernel(kernel, matrix_args, grid_x, block_x);
+        } else {
+            unsigned lanes = op == 6 ? 1 : 128;
+            launch_simple_kernel(kernel, op == 6 ? sum_args : element_args,
+                                 static_cast<unsigned>((result.size() + lanes - 1) / lanes), lanes);
+        }
         call("cuEventRecord", event, stream);
         call("cuEventSynchronize", event);
         call("cuMemcpyDtoH_v2", static_cast<void*>(result.data()), out,
              result.size() * sizeof(double));
-        output.close();
-        right.close();
-        left.close();
+    }
+
+    void execute_bf16(unsigned op, unsigned m, unsigned k, unsigned n,
+                      const std::vector<__nv_bfloat16> &a, const std::vector<__nv_bfloat16> &b,
+                      std::vector<__nv_bfloat16> &result) {
+        unsigned base_op = (op >= 9 && op <= 14) ? op - 8 : op;
+        DeviceBuffer& left = get_buffer(a.size() * sizeof(__nv_bfloat16), 0);
+        DeviceBuffer& right = b.empty() ? left : get_buffer(b.size() * sizeof(__nv_bfloat16), 1);
+        DeviceBuffer& output = get_buffer(result.size() * sizeof(__nv_bfloat16), 2);
+
+        call("cuMemcpyHtoD_v2", left.handle_value(), static_cast<const void*>(a.data()),
+             a.size() * sizeof(__nv_bfloat16));
+        if (!b.empty())
+            call("cuMemcpyHtoD_v2", right.handle_value(), static_cast<const void*>(b.data()),
+                 b.size() * sizeof(__nv_bfloat16));
+        call("cuCtxSynchronize");
+
+        DevicePtr da = left.handle_value();
+        DevicePtr db = right.handle_value();
+        DevicePtr out = output.handle_value();
+
+        unsigned length = static_cast<unsigned>(a.size());
+        void *element_args[]{&base_op, &length, &da, &db, &out};
+        void *matrix_args[]{&m, &k, &n, &da, &db, &out};
+        void *sum_args[]{&length, &da, &out};
+        void *kernel = base_op == 5 ? matmul_bf16 : base_op == 6 ? sum_bf16 : element_bf16;
+
+        if (base_op == 5) {
+            launch_wmma_kernel(kernel, matrix_args, m, n);
+        } else {
+            unsigned lanes = base_op == 6 ? 1 : 128;
+            launch_simple_kernel(kernel, base_op == 6 ? sum_args : element_args,
+                                 static_cast<unsigned>((result.size() + lanes - 1) / lanes), lanes);
+        }
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+        call("cuMemcpyDtoH_v2", static_cast<void*>(result.data()), out,
+             result.size() * sizeof(__nv_bfloat16));
+    }
+
+    void execute_fp16(unsigned op, unsigned m, unsigned k, unsigned n,
+                      const std::vector<half> &a, const std::vector<half> &b,
+                      std::vector<half> &result) {
+        unsigned base_op = (op >= 17 && op <= 22) ? op - 16 : op;
+        DeviceBuffer& left = get_buffer(a.size() * sizeof(half), 0);
+        DeviceBuffer& right = b.empty() ? left : get_buffer(b.size() * sizeof(half), 1);
+        DeviceBuffer& output = get_buffer(result.size() * sizeof(half), 2);
+
+        call("cuMemcpyHtoD_v2", left.handle_value(), static_cast<const void*>(a.data()),
+             a.size() * sizeof(half));
+        if (!b.empty())
+            call("cuMemcpyHtoD_v2", right.handle_value(), static_cast<const void*>(b.data()),
+                 b.size() * sizeof(half));
+        call("cuCtxSynchronize");
+
+        DevicePtr da = left.handle_value();
+        DevicePtr db = right.handle_value();
+        DevicePtr out = output.handle_value();
+
+        unsigned length = static_cast<unsigned>(a.size());
+        void *element_args[]{&base_op, &length, &da, &db, &out};
+        void *matrix_args[]{&m, &k, &n, &da, &db, &out};
+        void *sum_args[]{&length, &da, &out};
+        void *kernel = base_op == 5 ? matmul_fp16 : base_op == 6 ? sum_fp16 : element_fp16;
+
+        if (base_op == 5) {
+            launch_wmma_kernel(kernel, matrix_args, m, n);
+        } else {
+            unsigned lanes = base_op == 6 ? 1 : 128;
+            launch_simple_kernel(kernel, base_op == 6 ? sum_args : element_args,
+                                 static_cast<unsigned>((result.size() + lanes - 1) / lanes), lanes);
+        }
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+        call("cuMemcpyDtoH_v2", static_cast<void*>(result.data()), out,
+             result.size() * sizeof(half));
     }
 };
 
@@ -252,13 +461,18 @@ static std::filesystem::path ptx_path() {
     return std::filesystem::canonical("/proc/self/exe").parent_path() / "mn19.ptx";
 }
 
-static void write_success(const std::vector<double> &result) {
-    const auto bytes = result.size() * sizeof(double);
+template<typename T>
+static void write_success_typed(const std::vector<T> &result) {
+    const auto bytes = result.size() * sizeof(T);
     if (bytes + 1 > RESPONSE_MAX_BYTES) throw std::runtime_error("response exceeds transport bound");
     write_u32(static_cast<unsigned>(bytes + 1));
     write_status(STATUS_OK);
     write_exact(result.data(), bytes);
     if (std::fflush(stdout)) throw std::runtime_error("output failure");
+}
+
+static void write_success(const std::vector<double> &result) {
+    write_success_typed(result);
 }
 
 // Error responses are deliberately small and framed so a peer can report them
@@ -273,8 +487,9 @@ static void write_error(std::string_view message) noexcept {
     } catch (...) {}
 }
 
-static void check_budget(Layout sizes, std::uint64_t budget) {
-    const auto bytes = (sizes.left + sizes.right + sizes.count) * sizeof(double);
+static void check_budget(Layout sizes, std::uint64_t budget, int dtype = 0) {
+    std::size_t elem_size = (dtype == 2) ? sizeof(half) : (dtype == 1) ? sizeof(__nv_bfloat16) : sizeof(double);
+    const auto bytes = (sizes.left + sizes.right + sizes.count) * elem_size;
     if (bytes > budget)
         throw std::runtime_error("CUDA tensor payload exceeds budget");
 }
@@ -326,19 +541,37 @@ static void execute_mng2() {
             throw std::runtime_error("session request exceeds transport bound");
         read_exact(fields, sizeof fields);
         const auto [op, m, k, n] = fields;
-        const auto sizes = layout(op, m, k, n);
-        const auto expected = HEADER_BYTES + (sizes.left + sizes.right) * sizeof(double);
+        int dtype = dtype_from_op(op);
+        const auto sizes = layout(op, m, k, n, dtype);
+
+        std::size_t elem_size = (dtype == 2) ? sizeof(half) : (dtype == 1) ? sizeof(__nv_bfloat16) : sizeof(double);
+        const auto expected = HEADER_BYTES + (sizes.left + sizes.right) * elem_size;
         if (request_bytes != expected)
             throw std::runtime_error("session request length mismatch");
-        check_budget(sizes, budget);
-        const auto work = op == 5 ? sizes.count * k : sizes.left;
+        check_budget(sizes, budget, dtype);
+        const auto work = base_op(op) == 5 ? sizes.count * k : sizes.left;
         if (work > remaining_work) throw std::runtime_error("CUDA session work limit");
         remaining_work -= work;
-        std::vector<double> a(sizes.left), b(sizes.right), result(sizes.count);
-        read_exact(a.data(), sizes.left * sizeof(double));
-        read_exact(b.data(), sizes.right * sizeof(double));
-        session.execute(op, m, k, n, a, b, result);
-        write_success(result);
+
+        if (dtype == 1) { // BF16
+            std::vector<__nv_bfloat16> a(sizes.left), b(sizes.right), result(sizes.count);
+            read_exact(a.data(), sizes.left * sizeof(__nv_bfloat16));
+            read_exact(b.data(), sizes.right * sizeof(__nv_bfloat16));
+            session.execute_bf16(op, m, k, n, a, b, result);
+            write_success_typed(result);
+        } else if (dtype == 2) { // FP16
+            std::vector<half> a(sizes.left), b(sizes.right), result(sizes.count);
+            read_exact(a.data(), sizes.left * sizeof(half));
+            read_exact(b.data(), sizes.right * sizeof(half));
+            session.execute_fp16(op, m, k, n, a, b, result);
+            write_success_typed(result);
+        } else { // F64
+            std::vector<double> a(sizes.left), b(sizes.right), result(sizes.count);
+            read_exact(a.data(), sizes.left * sizeof(double));
+            read_exact(b.data(), sizes.right * sizeof(double));
+            session.execute(op, m, k, n, a, b, result);
+            write_success(result);
+        }
     }
     session.close();
 }

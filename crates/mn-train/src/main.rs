@@ -2,6 +2,7 @@
 mod dataset;
 mod io;
 mod model;
+mod nano;
 mod nexus;
 mod optim;
 mod posttrain;
@@ -17,7 +18,7 @@ pub(crate) enum Backend {
 }
 
 type Failure = (u8, String);
-const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT";
+const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train nano-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--size smoke|nano|tiny]\nmn-train nano-resume INPUT OUTPUT DATA [--steps N] [--rate R]\nmn-train nano-eval MODEL DATA\nmn-train nano-generate MODEL PREFIX [--bytes N] [--temperature T] [--top-k K] [--top-p P] [--seed N]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT";
 
 fn usage(msg: impl Into<String>) -> Failure {
     (2, msg.into())
@@ -92,6 +93,12 @@ fn execute(args: &[String]) -> Result<String, Failure> {
     }
     if matches!(cmd.as_str(), "nexus-train" | "nexus-resume" | "nexus-eval") {
         return nexus_execute(cmd, rest);
+    }
+    if matches!(
+        cmd.as_str(),
+        "nano-train" | "nano-resume" | "nano-eval" | "nano-generate"
+    ) {
+        return nano_execute(cmd, rest);
     }
     if matches!(cmd.as_str(), "quantize" | "eval-quant" | "sft" | "qat") {
         return posttrain_execute(cmd, rest);
@@ -263,6 +270,109 @@ fn nexus_execute_inner(cmd: &str, rest: &[String], scratch: &Path) -> Result<Str
     Ok(format!("step={} loss={loss}", state.step))
 }
 
+fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
+    let (paths, flags): (Vec<String>, &[String]) = match cmd {
+        "nano-train" => match rest {
+            [d, o, f @ ..] => (vec![d.clone(), o.clone()], f),
+            _ => return Err(usage(HELP)),
+        },
+        "nano-resume" => match rest {
+            [i, o, d, f @ ..] => (vec![i.clone(), o.clone(), d.clone()], f),
+            _ => return Err(usage(HELP)),
+        },
+        _ => match rest {
+            [m, d] if cmd == "nano-eval" => (vec![m.clone(), d.clone()], &[]),
+            [m, prefix, f @ ..] if cmd == "nano-generate" => (vec![m.clone(), prefix.clone()], f),
+            _ => return Err(usage(HELP)),
+        },
+    };
+    let allowed: &[&str] = match cmd {
+        "nano-train" => &["--steps", "--seed", "--rate", "--size"],
+        "nano-resume" => &["--steps", "--rate"],
+        "nano-generate" => &["--bytes", "--temperature", "--top-k", "--top-p", "--seed"],
+        _ => &[],
+    };
+    let opts = Options::parse(flags, allowed)?;
+    let steps = opts.number("--steps", 20usize)?;
+    let rate = opts.number::<f32>("--rate", 0.001)?;
+    if !(rate > 0.0 && rate <= 1.0) {
+        return Err(usage("--rate must be in (0, 1]"));
+    }
+    let load_docs = |p: &str| -> Result<Vec<Vec<u8>>, Failure> {
+        let ds = dataset::ByteDataset::load(Path::new(p), None).map_err(failed)?;
+        Ok(ds.documents)
+    };
+    let write_atomic = |out: &str, bytes: &[u8]| -> Result<(), Failure> {
+        let mut tmp = std::path::PathBuf::from(out);
+        tmp.set_extension("mn.tmp");
+        std::fs::write(&tmp, bytes).map_err(|e| failed(format!("{}: {e}", tmp.display())))?;
+        std::fs::rename(&tmp, out).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            failed(format!("{}: {e}", out))
+        })
+    };
+    match cmd {
+        "nano-train" => {
+            let docs = load_docs(&paths[0])?;
+            if docs.is_empty() || docs.iter().all(|d| d.len() < 2) {
+                return Err(failed("nano-train needs documents of length >= 2".into()));
+            }
+            let seed = opts.number::<u64>("--seed", 1)?;
+            let cfg = match opts.0.get("--size").copied().unwrap_or("smoke") {
+                "tiny" => nano::NanoConfig::tiny(),
+                "nano" => nano::NanoConfig::nano(),
+                "smoke" => nano::NanoConfig::smoke(),
+                other => return Err(usage(format!("unknown --size {other}"))),
+            };
+            let mut state = nano::NanoState::new(seed, cfg).map_err(failed)?;
+            let loss = nano::train(&mut state, &docs, steps, rate).map_err(failed)?;
+            let bytes = state.to_mnmf().map_err(failed)?;
+            write_atomic(&paths[1], &bytes)?;
+            Ok(format!(
+                "step={} loss={loss} params={}",
+                state.step,
+                state.param_count()
+            ))
+        }
+        "nano-resume" => {
+            let input =
+                std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
+            let mut state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
+            let docs = load_docs(&paths[2])?;
+            let loss = nano::train(&mut state, &docs, steps, rate).map_err(failed)?;
+            let bytes = state.to_mnmf().map_err(failed)?;
+            write_atomic(&paths[1], &bytes)?;
+            Ok(format!(
+                "step={} loss={loss} params={}",
+                state.step,
+                state.param_count()
+            ))
+        }
+        "nano-generate" => {
+            let input =
+                std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
+            let state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
+            let nbytes = opts.number::<usize>("--bytes", 16)?;
+            let cfg = nano::SampleConfig {
+                temperature: opts.number::<f32>("--temperature", 0.0)?,
+                top_k: opts.number::<usize>("--top-k", 0)?,
+                top_p: opts.number::<f32>("--top-p", 1.0)?,
+                seed: opts.number::<u64>("--seed", 1)?,
+            };
+            let out = nano::generate(&state, paths[1].as_bytes(), nbytes, cfg).map_err(failed)?;
+            Ok(String::from_utf8_lossy(&out).into_owned())
+        }
+        _ => {
+            let input =
+                std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
+            let state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
+            let docs = load_docs(&paths[1])?;
+            let loss = nano::evaluate(&state, &docs).map_err(failed)?;
+            Ok(format!("loss={loss} params={}", state.param_count()))
+        }
+    }
+}
+
 fn read_state(path: &Path) -> Result<nexus::NexusState, Failure> {
     let bytes = std::fs::read(path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
     nexus::NexusState::from_mnmf(&bytes).map_err(failed)
@@ -351,11 +461,14 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             mn_core::model_format::write_model(&model).map_err(|e| failed(e.to_string()))?;
         let output = output.expect("output path");
         std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+        // Honest accounting: MNMF v1 stores f64 only, so the file holds
+        // dequantized weights; payload_bytes is the would-be packed size.
         return Ok(format!(
-            "scheme={} bits_per_param={:.3} payload_bytes={}",
+            "scheme={} bits_per_param={:.3} payload_bytes={} file_bytes={} (MNMF v1 f64 dequantized; packed payload not stored)",
             scheme.name(),
             q.bits_per_param,
-            q.payload_bytes
+            q.payload_bytes,
+            bytes.len()
         ));
     }
     let dataset = dataset::ByteDataset::load(data_path, Some(b'\n')).map_err(failed)?;
@@ -412,21 +525,31 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             // Split on the last '|': left = prompt (context, masked),
             // right = response (supervised; compiler-verified if code).
             let text = String::from_utf8_lossy(doc).into_owned();
+            let has_cyrillic = text
+                .chars()
+                .any(|ch| ('\u{0400}'..='\u{052f}').contains(&ch));
             match text.rsplit_once('|') {
                 Some((prompt, response)) => posttrain::SftExample {
                     prompt: prompt.as_bytes().to_vec(),
                     response: response.as_bytes().to_vec(),
                     verify_code: true,
+                    language: posttrain::SftLanguage::Code,
                 },
                 None => posttrain::SftExample {
                     prompt: b"? ".to_vec(),
                     response: doc.clone(),
                     verify_code: false,
+                    language: if has_cyrillic {
+                        posttrain::SftLanguage::Mongolian
+                    } else {
+                        posttrain::SftLanguage::English
+                    },
                 },
             }
         })
         .collect();
-    let loss = posttrain::train_sft(&mut state, &examples, &cfg, backend).map_err(failed)?;
+    let loss =
+        posttrain::train_sft_bilingual(&mut state, &examples, &cfg, backend).map_err(failed)?;
     let bytes = state.to_mnmf().map_err(failed)?;
     std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
     Ok(format!("step={} loss={loss}", state.step))
