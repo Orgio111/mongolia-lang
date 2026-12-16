@@ -76,11 +76,18 @@ struct Running {
     child: Option<Child>,
     socket: UnixStream,
     work: usize,
+    detached: bool,
 }
 
 #[cfg(unix)]
 impl Drop for Running {
     fn drop(&mut self) {
+        if self.detached {
+            // Persistent session: caller owns the worker lifetime.
+            // Dropping the socket lets the worker exit on its next read;
+            // we deliberately do not SIGKILL here.
+            return;
+        }
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
         if let Some(mut child) = self.child.take() {
             if !matches!(child.try_wait(), Ok(Some(_))) {
@@ -89,6 +96,17 @@ impl Drop for Running {
             }
         }
     }
+}
+
+/// A CUDA worker process detached from a [`Session`].
+/// The CUDA device context and its session-resident buffer pool stay alive,
+/// so device-resident buffers survive across calls.
+/// Reattach via [`Session::reattach`] to resume, or drop to release.
+#[allow(dead_code)]
+#[cfg(unix)]
+pub(super) struct DetachedSession {
+    running: Running,
+    timeout: Duration,
 }
 
 // Socketpair supports safe, deadline-bound stdin/stdout without unsafe fcntl,
@@ -120,6 +138,7 @@ impl Session {
                 child: Some(child),
                 socket,
                 work: super::MAX_STEPS,
+                detached: false,
             })
         };
         let running = start().map_err(|e| cuda_error(span, e))?;
@@ -134,6 +153,38 @@ impl Session {
             read_response(wire, &mut [])
         })?;
         Ok(session)
+    }
+
+    /// Take the worker out of this session without closing it.
+    /// The CUDA device context and its session-resident buffer pool stay alive.
+    /// Reattach via [`Session::reattach`] to resume, or drop the
+    /// [`DetachedSession`] to let the worker exit on its next read.
+    #[allow(dead_code)]
+    pub(super) fn detach(&mut self, span: &Span) -> Result<DetachedSession, Error> {
+        let running = self
+            .running
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| error(span, "E_CUDA", "CUDA session already stopped"))?;
+        let timeout = self.timeout;
+        let mut running = running;
+        running.detached = true;
+        Ok(DetachedSession { running, timeout })
+    }
+
+    /// Wrap a detached session back into an active [`Session`].
+    /// The worker must not have been closed (no successful `finish` call).
+    #[allow(dead_code)]
+    pub(super) fn reattach(detached: DetachedSession) -> Self {
+        let DetachedSession {
+            mut running,
+            timeout,
+        } = detached;
+        running.detached = false;
+        Self {
+            running: RefCell::new(Some(running)),
+            timeout,
+        }
     }
 
     /// Generic typed compute using bytemuck for zero-copy serialization.

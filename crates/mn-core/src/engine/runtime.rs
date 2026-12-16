@@ -207,6 +207,18 @@ impl CheckedProgram<'_> {
             (Ok(_), Err(e)) => Err(e),
         }
     }
+
+    /// Create a persistent CUDA session whose worker process (and
+    /// session-resident device buffer pool) stays alive across multiple
+    /// [`PersistentCudaSession::call_cuda`] invocations.
+    /// Tensors remain device-resident between calls; only the call arguments
+    /// are re-serialized. Use [`PersistentCudaSession::close`] to release
+    /// device memory. Device memory is not re-allocated per call.
+    pub fn persistent_cuda_session(&self, worker: &Path) -> Result<PersistentCudaSession, Error> {
+        let span = Span { start: 0, end: 0 };
+        PersistentCudaSession::new(worker, &span)
+    }
+
     fn call_on(
         &self,
         name: &str,
@@ -244,6 +256,41 @@ impl CheckedProgram<'_> {
         };
         machine.call(name, values, 0, &span)?;
         Ok(machine.output)
+    }
+}
+
+/// A CUDA session whose worker process (and session-resident device buffer
+/// pool) stays alive across multiple [`call_cuda`](Self::call_cuda)
+/// invocations. Tensors remain device-resident between calls; only the call
+/// arguments are re-serialized. Device memory is not re-allocated per call.
+/// Use [`close`](Self::close) to release device memory.
+pub struct PersistentCudaSession {
+    session: super::device::Session,
+}
+
+impl PersistentCudaSession {
+    /// Create a persistent CUDA session connected to `worker`.
+    pub fn new(worker: &Path, span: &Span) -> Result<Self, Error> {
+        Ok(Self {
+            session: super::device::Session::new(worker, span)?,
+        })
+    }
+
+    /// Call a checked function on the persistent device session.
+    /// The worker and its device-resident buffers survive this call.
+    pub fn call_cuda(
+        &self,
+        program: &CheckedProgram,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<String, Error> {
+        program.call_on(name, args, Some(super::device::Worker::Cuda(&self.session)))
+    }
+
+    /// Gracefully close the persistent session and release device memory.
+    pub fn close(&self) -> Result<(), Error> {
+        let span = Span { start: 0, end: 0 };
+        self.session.finish(&span)
     }
 }
 

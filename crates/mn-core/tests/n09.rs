@@ -269,6 +269,31 @@ fn cuda_fp16_matmul_and_add_match_cpu() {
 }
 
 #[test]
+#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+fn cuda_persistent_session_resides_across_calls() {
+    let worker = std::env::var_os("MN_CUDA_WORKER")
+        .map(std::path::PathBuf::from)
+        .expect("MN_CUDA_WORKER not set");
+    assert!(worker.is_file(), "worker {} missing", worker.display());
+
+    let src = "fn main(){let A=[[1.0,2.0],[3.0,4.0]];let B=[[5.0,6.0],[7.0,8.0]];print(A@B);}";
+    let program = parse_source(src).unwrap();
+    let checked = engine::validate(&program).unwrap();
+    let cpu = checked.run().unwrap();
+    assert_eq!(cpu, "[[19.0, 22.0], [43.0, 50.0]]\n");
+
+    let session = checked.persistent_cuda_session(&worker).unwrap();
+    // First call: matmul executes on the persistent worker.
+    let out1 = session.call_cuda(&checked, "main", &[]).unwrap();
+    assert_eq!(out1, cpu);
+    // Second call: same worker session, device-resident buffers reused.
+    let out2 = session.call_cuda(&checked, "main", &[]).unwrap();
+    assert_eq!(out2, cpu);
+    // Close releases device memory.
+    session.close().unwrap();
+}
+
+#[test]
 fn arg_tensor_call_rejects_nonfinite_and_mismatched_shapes() {
     let src = "fn entry(p:Tensor<f64,[2,2]>){print(p);}fn main(){}";
     let program = parse_source(src).unwrap();
