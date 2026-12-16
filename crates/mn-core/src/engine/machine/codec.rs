@@ -34,6 +34,10 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         Type::F32 => 21,
         Type::BF16 => 22,
         Type::TensorDyn => 23,
+        Type::TensorBF16(..) => 24,
+        Type::TensorFP16(..) => 25,
+        Type::MapStrI64 => 26,
+        Type::VectorU8 => 27,
         Type::Named(..) => return Err(invalid("unresolved nominal type")),
     });
     if let Type::Data(layout) = t {
@@ -43,6 +47,14 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         word(out, *n)?;
     }
     if let Type::Tensor(r, c) = t {
+        word(out, *r)?;
+        word(out, *c)?;
+    }
+    if let Type::TensorBF16(r, c) = t {
+        word(out, *r)?;
+        word(out, *c)?;
+    }
+    if let Type::TensorFP16(r, c) = t {
         word(out, *r)?;
         word(out, *c)?;
     }
@@ -109,6 +121,10 @@ impl<'a> Reader<'a> {
             21 => Type::F32,
             22 => Type::BF16,
             23 => Type::TensorDyn,
+            24 => Type::TensorBF16(self.word()?, self.word()?),
+            25 => Type::TensorFP16(self.word()?, self.word()?),
+            26 => Type::MapStrI64,
+            27 => Type::VectorU8,
             _ => return Err(invalid("unknown type")),
         })
     }
@@ -120,7 +136,7 @@ macro_rules! opcodes{
     }
 }
 opcodes! {
-0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,48=>AssignAt(slot),
+0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,48=>AssignAt(slot),49=>Le,50=>Gt,51=>Ge,52=>Ne,53=>Or,
 }
 fn put_op(out: &mut Vec<u8>, op: Op, version: u8) -> Result<(), Error> {
     if let Op::Data(operation, layout, arity) = op {
@@ -152,11 +168,12 @@ fn get_op(r: &mut Reader<'_>, version: u8) -> Result<Op, Error> {
 pub(super) fn format_version(m: &Module<Inst>) -> u8 {
     let mut version = 1;
     for f in &m.functions {
-        if f.params
-            .iter()
-            .chain([&f.result])
-            .any(|t| matches!(t, Type::TensorDyn))
-        {
+        if f.params.iter().chain([&f.result]).any(|t| {
+            matches!(
+                t,
+                Type::TensorDyn | Type::TensorBF16(..) | Type::TensorFP16(..)
+            )
+        }) {
             version = version.max(11);
         }
         if f.params.iter().chain([&f.result]).any(|t| {
@@ -196,6 +213,20 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
             .any(|t| matches!(t, Type::Data(layout) if layout.fields > 1))
         {
             version = version.max(5);
+        }
+        if f.params
+            .iter()
+            .chain([&f.result])
+            .any(|t| matches!(t, Type::MapStrI64))
+        {
+            version = version.max(14);
+        }
+        if f.params
+            .iter()
+            .chain([&f.result])
+            .any(|t| matches!(t, Type::VectorU8))
+        {
+            version = version.max(15);
         }
         for inst in f.blocks.iter().flatten() {
             match inst.op {
@@ -269,6 +300,9 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                 }
                 Op::AssignAt(..) => {
                     version = version.max(10);
+                }
+                Op::Le | Op::Gt | Op::Ge | Op::Ne | Op::Or => {
+                    version = version.max(13);
                 }
                 Op::Data(id, layout, arity) => {
                     version = version.max(2);
@@ -387,6 +421,11 @@ impl Executable {
             b"MNBC\x0a\x00" => 10,
             b"MNBC\x0b\x00" => 11,
             b"MNBC\x0c\x00" => 12,
+            b"MNBC\x0d\x00" => 13,
+            b"MNBC\x0e\x00" => 14,
+            b"MNBC\x0f\x00" => 15,
+            b"MNBC\x10\x00" => 16,
+            b"MNBC\x11\x00" => 17,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -485,6 +524,21 @@ impl Executable {
         }
         if version == 12 && required < 12 {
             return Err(invalid("MNBC 12 requires a string byte access primitive"));
+        }
+        if version == 13 && required < 13 {
+            return Err(invalid("MNBC 13 requires an extended comparison primitive"));
+        }
+        if version == 14 && required < 14 {
+            return Err(invalid("MNBC 14 requires a string-key map primitive"));
+        }
+        if version == 15 && required < 15 {
+            return Err(invalid("MNBC 15 requires a byte vector primitive"));
+        }
+        if version == 16 && required < 16 {
+            return Err(invalid("MNBC 16 requires a host IO primitive"));
+        }
+        if version == 17 && required < 17 {
+            return Err(invalid("MNBC 17 requires a host file IO primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

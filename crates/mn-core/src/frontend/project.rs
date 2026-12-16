@@ -452,6 +452,13 @@ fn resolve(
             .ok_or_else(|| error(e.span, "E_NAME", format!("undefined identifier {n}")))?,
         ExprKind::Move(x) => nested(x)?,
         ExprKind::Neg(x) => nested(x)?,
+        ExprKind::Not(x) => {
+            let ty = nested(x)?;
+            if ty != Type::Bool {
+                return Err(error(e.span, "E_TYPE", "expected bool"));
+            }
+            Type::Bool
+        }
         ExprKind::Cast(t, x) => {
             nested(x)?;
             t.clone()

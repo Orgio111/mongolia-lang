@@ -21,14 +21,6 @@ fn hardware_profile() -> &'static crate::hardware::HardwareProfile {
     PROFILE.get_or_init(|| crate::hardware::detect(std::time::Duration::from_secs(5)))
 }
 
-pub(super) fn apply<'a>(
-    op: Builtin,
-    args: &[V<'a>],
-    fuel: &mut Fuel,
-    span: &Span,
-) -> Result<V<'a>, Error> {
-    apply_on(op, args, fuel, span, None)
-}
 pub(super) fn apply_on<'a>(
     op: Builtin,
     args: &[V<'a>],
@@ -349,11 +341,12 @@ mod tests {
             data: vec![0.0; 2],
         };
         let span = Span { start: 8, end: 13 };
-        let err = apply(
+        let err = apply_on(
             Builtin::AdFill,
-            &[template, V::Float(1.0)],
+            &[template.clone(), V::Float(1.0)],
             &mut Fuel(1),
             &span,
+            None,
         )
         .unwrap_err();
         assert_eq!((err.code, err.span), ("E_LIMIT", span));

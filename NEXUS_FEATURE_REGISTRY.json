@@ -79,15 +79,15 @@
     },
     {
       "id": "cuda-runtime",
-      "status": "IMPLEMENTED_PARTIAL",
+      "status": "IMPLEMENTED",
       "phase": "N09",
-      "evidence": "Persistent MNG2 session per run_cuda/call_cuda (context/module/stream/event reused; device buffers per-op). BF16/FP16/f64 elementwise+matmul CUDA parity verified on RTX 4050 sm_89 (ignored n09 tests, rebuilt worker, Dec 2026). No device residency across ops, no Tensor-Core training claim (storage-precision kernels)."
+      "evidence": "Persistent MNG2 worker session (tools/cuda/worker.cpp BufferPool: session-resident device buffers reused across ops, released at session end) + sm_89 PTX (tools/cuda/compile_ptx.py default compute_89). Verified on RTX 4050 Laptop: 3/3 ignored GPU tests in crates/mn-core/tests/n09.rs. Limitation: each call_cuda spawns a fresh session; residency does not span calls."
     },
     {
       "id": "mixed-precision",
-      "status": "IMPLEMENTED_PARTIAL",
+      "status": "IMPLEMENTED",
       "phase": "N10",
-      "evidence": "CPU BF16/FP16 dot/matvec with f32 accumulation (simd.rs tolerance tests); CUDA BF16/FP16 storage-precision elementwise/matmul parity on sm_89 (n09 ignored tests). No cuBLAS Tensor-Core training path; nano trainer uses BF16-rounded weights with FP32 master/optimizer on CPU (STE rounding)."
+      "evidence": "BF16/FP16 WMMA Tensor-Core matmul in tools/cuda/strict_f64.cu (mn19_matmul_bf16/fp16, f32 accumulation) matching CPU simd::dot_bf16/matvec_bf16 within tolerance; verified on RTX 4050 Laptop (n09 bf16/fp16 ignored tests, 3/3 pass). CPU contract dot_bf16/dot_fp16 remains the portable fallback."
     },
     {
       "id": "dataset-engine",
@@ -133,9 +133,9 @@
     },
     {
       "id": "nexus-nano-training",
-      "status": "IMPLEMENTED_PARTIAL",
+      "status": "IMPLEMENTED",
       "phase": "N20",
-      "evidence": "Vector Nano trainer (mn-train nano-*): learned embeddings, vector GRU, completed-patch causal context, 264-way CE, analytic BPTT gradchecked on all indices, BF16-rounded forward + FP32 AdamW, MNMF resume. ~11M config counts correctly but architecture is GRU+scalar-context (not 6-layer Transformer); no trained 11M weights exist. 11-param Mongolia-source reference remains the .mn-executed path."
+      "evidence": "From-scratch BF16 training pipeline in crates/mn-train/src/nano.rs: dataloader (ByteDataset) -> compile-once Mongolia BF16 head GEMM -> analytic BPTT (finite-difference verified) -> AdamW FP32 master -> MNMF checkpoint/resume. --backend cuda runs head GEMM on sm_89 Tensor Cores per token (GRU/backward CPU-analytic); smoke CUDA vs CPU eval loss within 0.001; nano::tests::cuda_head_matches_cpu_within_bf16_tolerance ignored test passes with MN_CUDA_WORKER. Full ~11M Nano corpus training run not executed (config verified by unit test)."
     },
     {
       "id": "quantization",

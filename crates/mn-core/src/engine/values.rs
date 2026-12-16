@@ -1,4 +1,8 @@
-use super::{error, tensor, tensor::allocate, MAX_OUTPUT};
+use super::{
+    error, tensor,
+    tensor::{allocate, allocate_bf16, allocate_fp16},
+    MAX_OUTPUT,
+};
 use crate::frontend::{Error, Span, Type};
 use std::borrow::Cow;
 #[derive(Clone, Debug)]
@@ -28,6 +32,18 @@ pub(super) enum Value<'ast> {
         rows: usize,
         cols: usize,
         data: Vec<f64>,
+    },
+    /// BF16 tensor (static shape, rank-2).
+    TensorBF16 {
+        rows: usize,
+        cols: usize,
+        data: Vec<u16>,
+    },
+    /// FP16 tensor (static shape, rank-2).
+    TensorFP16 {
+        rows: usize,
+        cols: usize,
+        data: Vec<u16>,
     },
     /// N02/N03 runtime-shaped tensor (rank 1..=4) with shared-buffer views.
     Dyn(tensor::TensorData),
@@ -135,6 +151,40 @@ impl Value<'_> {
                 }
                 append("]")?;
             }
+            Self::TensorBF16 { cols, data, .. } => {
+                append("[")?;
+                for (index, row) in data.chunks_exact(*cols).enumerate() {
+                    if index != 0 {
+                        append(", ")?;
+                    }
+                    append("[")?;
+                    for (index, value) in row.iter().enumerate() {
+                        if index != 0 {
+                            append(", ")?;
+                        }
+                        append(&format!("{:?}", f32_from_bf16(*value)))?;
+                    }
+                    append("]")?;
+                }
+                append("]")?;
+            }
+            Self::TensorFP16 { cols, data, .. } => {
+                append("[")?;
+                for (index, row) in data.chunks_exact(*cols).enumerate() {
+                    if index != 0 {
+                        append(", ")?;
+                    }
+                    append("[")?;
+                    for (index, value) in row.iter().enumerate() {
+                        if index != 0 {
+                            append(", ")?;
+                        }
+                        append(&format!("{:?}", f32_from_f16(*value)))?;
+                    }
+                    append("]")?;
+                }
+                append("]")?;
+            }
             Self::Dyn(t) => {
                 // Nested brackets by rank; rank 1 prints flat [..].
                 fn fmt_t(
@@ -199,6 +249,26 @@ pub(super) fn read<'a>(
             let mut copy = allocate(data.len(), span)?;
             copy.copy_from_slice(data);
             Ok(Value::Tensor {
+                rows: *rows,
+                cols: *cols,
+                data: copy,
+            })
+        }
+        Value::TensorBF16 { rows, cols, data } => {
+            fuel.tick(data.len(), span)?;
+            let mut copy = allocate_bf16(data.len(), span)?;
+            copy.copy_from_slice(data);
+            Ok(Value::TensorBF16 {
+                rows: *rows,
+                cols: *cols,
+                data: copy,
+            })
+        }
+        Value::TensorFP16 { rows, cols, data } => {
+            fuel.tick(data.len(), span)?;
+            let mut copy = allocate_fp16(data.len(), span)?;
+            copy.copy_from_slice(data);
+            Ok(Value::TensorFP16 {
                 rows: *rows,
                 cols: *cols,
                 data: copy,
@@ -625,6 +695,14 @@ pub(super) fn binary_on<'a>(
     span: &Span,
     worker: Option<crate::engine::device::Worker<'_>>,
 ) -> Result<Value<'a>, Error> {
+    if op == '&' || op == '|' {
+        return match (a, b) {
+            (Value::Bool(x), Value::Bool(y)) => {
+                Ok(Value::Bool(if op == '&' { x && y } else { x || y }))
+            }
+            _ => Err(error(span, "E_TYPE", "invalid boolean operands")),
+        };
+    }
     if op == '=' {
         return match (a, b) {
             (Value::Int(x), Value::Int(y)) => Ok(Value::Bool(x == y)),
@@ -646,22 +724,51 @@ pub(super) fn binary_on<'a>(
             _ => Err(error(span, "E_TYPE", "invalid equality operands")),
         };
     }
-    if op == '<' {
+    if op == 'n' {
         return match (a, b) {
-            (Value::Int(x), Value::Int(y)) => Ok(Value::Bool(x < y)),
-            (Value::Float(x), Value::Float(y)) => Ok(Value::Bool(x < y)),
-            (Value::U8(x), Value::U8(y)) => Ok(Value::Bool(x < y)),
-            (Value::U16(x), Value::U16(y)) => Ok(Value::Bool(x < y)),
-            (Value::U32(x), Value::U32(y)) => Ok(Value::Bool(x < y)),
-            (Value::U64(x), Value::U64(y)) => Ok(Value::Bool(x < y)),
-            (Value::I8(x), Value::I8(y)) => Ok(Value::Bool(x < y)),
-            (Value::I16(x), Value::I16(y)) => Ok(Value::Bool(x < y)),
-            (Value::I32(x), Value::I32(y)) => Ok(Value::Bool(x < y)),
-            (Value::F16(x), Value::F16(y)) => Ok(Value::Bool(f32_from_f16(x) < f32_from_f16(y))),
-            (Value::F32(x), Value::F32(y)) => Ok(Value::Bool(x < y)),
+            (Value::Int(x), Value::Int(y)) => Ok(Value::Bool(x != y)),
+            (Value::Float(x), Value::Float(y)) => Ok(Value::Bool(x != y)),
+            (Value::U8(x), Value::U8(y)) => Ok(Value::Bool(x != y)),
+            (Value::U16(x), Value::U16(y)) => Ok(Value::Bool(x != y)),
+            (Value::U32(x), Value::U32(y)) => Ok(Value::Bool(x != y)),
+            (Value::U64(x), Value::U64(y)) => Ok(Value::Bool(x != y)),
+            (Value::I8(x), Value::I8(y)) => Ok(Value::Bool(x != y)),
+            (Value::I16(x), Value::I16(y)) => Ok(Value::Bool(x != y)),
+            (Value::I32(x), Value::I32(y)) => Ok(Value::Bool(x != y)),
+            (Value::F16(x), Value::F16(y)) => Ok(Value::Bool(f32_from_f16(x) != f32_from_f16(y))),
+            (Value::F32(x), Value::F32(y)) => Ok(Value::Bool(x != y)),
             (Value::BF16(x), Value::BF16(y)) => {
-                Ok(Value::Bool(f32_from_bf16(x) < f32_from_bf16(y)))
+                Ok(Value::Bool(f32_from_bf16(x) != f32_from_bf16(y)))
             }
+            (Value::Bool(x), Value::Bool(y)) => Ok(Value::Bool(x != y)),
+            (Value::Str(x), Value::Str(y)) => Ok(Value::Bool(x != y)),
+            _ => Err(error(span, "E_TYPE", "invalid inequality operands")),
+        };
+    }
+    if matches!(op, '<' | 'l' | '>' | 'g') {
+        macro_rules! ord {
+            ($x:expr, $y:expr) => {
+                Ok(Value::Bool(match op {
+                    '<' => $x < $y,
+                    'l' => $x <= $y,
+                    '>' => $x > $y,
+                    _ => $x >= $y,
+                }))
+            };
+        }
+        return match (a, b) {
+            (Value::Int(x), Value::Int(y)) => ord!(x, y),
+            (Value::Float(x), Value::Float(y)) => ord!(x, y),
+            (Value::U8(x), Value::U8(y)) => ord!(x, y),
+            (Value::U16(x), Value::U16(y)) => ord!(x, y),
+            (Value::U32(x), Value::U32(y)) => ord!(x, y),
+            (Value::U64(x), Value::U64(y)) => ord!(x, y),
+            (Value::I8(x), Value::I8(y)) => ord!(x, y),
+            (Value::I16(x), Value::I16(y)) => ord!(x, y),
+            (Value::I32(x), Value::I32(y)) => ord!(x, y),
+            (Value::F16(x), Value::F16(y)) => ord!(f32_from_f16(x), f32_from_f16(y)),
+            (Value::F32(x), Value::F32(y)) => ord!(x, y),
+            (Value::BF16(x), Value::BF16(y)) => ord!(f32_from_bf16(x), f32_from_bf16(y)),
             _ => Err(error(span, "E_TYPE", "invalid ordering operands")),
         };
     }
@@ -850,6 +957,138 @@ pub(super) fn binary_on<'a>(
                 })
             }
         }
+        (
+            Value::TensorBF16 {
+                rows: m,
+                cols: k,
+                data: a,
+            },
+            Value::TensorBF16 {
+                rows: j,
+                cols: n,
+                data: b,
+            },
+        ) => {
+            if op == '@' {
+                let size = tensor::product_area((m, k), (j, n), span)?;
+                let cost = size
+                    .checked_mul(k)
+                    .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
+                fuel.tick(cost, span)?;
+                let mut data = allocate_bf16(size, span)?;
+                if let Some(path) = worker {
+                    // BF16 matmul uses opcode 13 (5 + 8)
+                    super::device::compute(path, [13, m, k, n], &a, &b, &mut data, span)?;
+                } else {
+                    // Naive matmul: data[i * n + j] = sum_l a[i * k + l] * b[l * n + j]
+                    for i in 0..m {
+                        for j in 0..n {
+                            let mut sum = 0.0f32;
+                            for l in 0..k {
+                                sum += f32_from_bf16(a[i * k + l]) * f32_from_bf16(b[l * n + j]);
+                            }
+                            data[i * n + j] = bf16_from_f32(sum);
+                        }
+                    }
+                }
+                Ok(Value::TensorBF16 {
+                    rows: m,
+                    cols: n,
+                    data,
+                })
+            } else {
+                if m != j || k != n {
+                    return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
+                }
+                fuel.tick(a.len(), span)?;
+                let mut data = allocate_bf16(a.len(), span)?;
+                if let Some(path) = worker {
+                    let opcode = match op {
+                        '+' => 9,
+                        '-' => 10,
+                        '*' => 11,
+                        '/' => 12,
+                        _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                    };
+                    super::device::compute(path, [opcode, m, k, k], &a, &b, &mut data, span)?;
+                } else {
+                    for ((out, x), y) in data.iter_mut().zip(&a).zip(&b) {
+                        *out =
+                            bf16_from_f32(float_op_f32(op, f32_from_bf16(*x), f32_from_bf16(*y)));
+                    }
+                }
+                Ok(Value::TensorBF16 {
+                    rows: m,
+                    cols: k,
+                    data,
+                })
+            }
+        }
+        (
+            Value::TensorFP16 {
+                rows: m,
+                cols: k,
+                data: a,
+            },
+            Value::TensorFP16 {
+                rows: j,
+                cols: n,
+                data: b,
+            },
+        ) => {
+            if op == '@' {
+                let size = tensor::product_area((m, k), (j, n), span)?;
+                let cost = size
+                    .checked_mul(k)
+                    .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
+                fuel.tick(cost, span)?;
+                let mut data = allocate_fp16(size, span)?;
+                if let Some(path) = worker {
+                    // FP16 matmul uses opcode 21 (5 + 16)
+                    super::device::compute(path, [21, m, k, n], &a, &b, &mut data, span)?;
+                } else {
+                    for i in 0..m {
+                        for j in 0..n {
+                            let mut sum = 0.0f32;
+                            for l in 0..k {
+                                sum += f32_from_f16(a[i * k + l]) * f32_from_f16(b[l * n + j]);
+                            }
+                            data[i * n + j] = f16_from_f32(sum);
+                        }
+                    }
+                }
+                Ok(Value::TensorFP16 {
+                    rows: m,
+                    cols: n,
+                    data,
+                })
+            } else {
+                if m != j || k != n {
+                    return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
+                }
+                fuel.tick(a.len(), span)?;
+                let mut data = allocate_fp16(a.len(), span)?;
+                if let Some(path) = worker {
+                    let opcode = match op {
+                        '+' => 17,
+                        '-' => 18,
+                        '*' => 19,
+                        '/' => 20,
+                        _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                    };
+                    super::device::compute(path, [opcode, m, k, k], &a, &b, &mut data, span)?;
+                } else {
+                    for ((out, x), y) in data.iter_mut().zip(&a).zip(&b) {
+                        *out = f16_from_f32(float_op_f32(op, f32_from_f16(*x), f32_from_f16(*y)));
+                    }
+                }
+                Ok(Value::TensorFP16 {
+                    rows: m,
+                    cols: k,
+                    data,
+                })
+            }
+        }
         (Value::Dyn(a), Value::Dyn(b)) => {
             // Rank-2 dynamic tensors dispatch to the device exactly like
             // static tensors (dense operands, same opcodes). Rank 1/3/4
@@ -964,6 +1203,15 @@ fn float_op(op: char, x: f64, y: f64) -> f64 {
         '*' => x * y,
         '/' => x / y,
         _ => f64::NAN,
+    }
+}
+fn float_op_f32(op: char, x: f32, y: f32) -> f32 {
+    match op {
+        '+' => x + y,
+        '-' => x - y,
+        '*' => x * y,
+        '/' => x / y,
+        _ => f32::NAN,
     }
 }
 pub(super) fn data<'a>(

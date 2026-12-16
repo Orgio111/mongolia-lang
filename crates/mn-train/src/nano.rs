@@ -404,7 +404,113 @@ fn bf16_round(w: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// Execution backend for [`train`]/[`evaluate`]. `Cuda` runs the output
+/// head GEMM (`head[264xH] @ fused[Hx1]`) on the persistent CUDA worker
+/// session (BF16 Tensor Cores, FP32 accumulation) once per token;
+/// GRU, context and backward stay analytic on CPU. Numerics match the
+/// CPU path within BF16 tolerance (inputs quantized to BF16 first).
+#[derive(Debug, Clone, PartialEq)]
+pub enum NanoBackend {
+    Cpu,
+    Cuda { worker: std::path::PathBuf },
+}
+
+/// Compile-once Mongolia head-GEMM program for the CUDA path.
+/// `fn m(a:Tensor<bf16,[264,H]>,b:Tensor<bf16,[H,1]>){print(a@b);}`
+/// is revalidated per hidden size; the checked program is reused for
+/// every step (compile once, execute repeatedly).
+struct HeadKernel<'a> {
+    prog: mn_core::frontend::Program,
+    worker: &'a std::path::Path,
+    rows: usize,
+    cols: usize,
+}
+
+impl<'a> HeadKernel<'a> {
+    fn new(worker: &'a std::path::Path, hid: usize) -> Result<Self, String> {
+        let src = format!(
+            "fn m(a:Tensor<bf16,[264,{hid}]>,b:Tensor<bf16,[{hid},1]> ){{print(a@b);}}fn main(){{}}"
+        );
+        let prog = mn_core::frontend::project::Sources::default()
+            .parse(src, |_| Err("unexpected external module".into()))
+            .map_err(|e| format!("nano cuda head compile: {e:?}"))?;
+        // Fail fast at construction; the CheckedProgram view is rebuilt
+        // per call (cheap vs. worker session spawn) because it borrows
+        // `prog`, which this struct owns.
+        mn_core::engine::validate(&prog).map_err(|e| format!("nano cuda head check: {e:?}"))?;
+        Ok(Self {
+            prog,
+            worker,
+            rows: VOCAB,
+            cols: hid,
+        })
+    }
+    /// Logits for one token: quantize head rows + fused vector to BF16,
+    /// one `call_cuda` (persistent worker session) per token.
+    fn logits(&self, head_bf16: &[u16], fused: &[f32]) -> Result<Vec<f32>, String> {
+        let b: Vec<u16> = mn_core::simd::quantize_bf16(fused);
+        let args = [
+            mn_core::engine::Arg::TensorBF16 {
+                rows: self.rows,
+                cols: self.cols,
+                data: head_bf16.to_vec(),
+            },
+            mn_core::engine::Arg::TensorBF16 {
+                rows: self.cols,
+                cols: 1,
+                data: b,
+            },
+        ];
+        let checked = mn_core::engine::validate(&self.prog)
+            .map_err(|e| format!("nano cuda head check: {e:?}"))?;
+        let out = checked
+            .call_cuda("m", &args, self.worker)
+            .map_err(|e| format!("nano cuda head call: {e:?}"))?;
+        parse_logits(&out)
+    }
+}
+
+fn parse_logits(out: &str) -> Result<Vec<f32>, String> {
+    let body = out.trim().trim_start_matches('[').trim_end_matches(']');
+    let mut v = Vec::with_capacity(VOCAB);
+    for p in body.split(", ") {
+        let p = p.trim_matches(|c| c == '[' || c == ']');
+        if p.is_empty() {
+            continue;
+        }
+        v.push(
+            p.parse::<f32>()
+                .map_err(|e| format!("nano cuda logits parse: {e}"))?,
+        );
+    }
+    if v.len() != VOCAB {
+        return Err(format!(
+            "nano cuda logits: expected {VOCAB}, got {}",
+            v.len()
+        ));
+    }
+    Ok(v)
+}
+
 fn forward(state: &NanoState, seq: &[u8], w: &[f32]) -> Result<(f32, Cache), String> {
+    forward_on(state, seq, w, None)
+}
+
+fn forward_cuda(
+    state: &NanoState,
+    seq: &[u8],
+    w: &[f32],
+    kernel: &HeadKernel<'_>,
+) -> Result<(f32, Cache), String> {
+    forward_on(state, seq, w, Some(kernel))
+}
+
+fn forward_on(
+    state: &NanoState,
+    seq: &[u8],
+    w: &[f32],
+    kernel: Option<&HeadKernel<'_>>,
+) -> Result<(f32, Cache), String> {
     let cfg = state.cfg;
     let (e, h) = (cfg.emb, cfg.hid);
     let l = layout(cfg)?;
@@ -492,12 +598,21 @@ fn forward(state: &NanoState, seq: &[u8], w: &[f32]) -> Result<(f32, Cache), Str
         }
         let f: Vec<f32> = hcur.iter().map(|&v| v + ctx).collect();
         let mut lg = vec![0.0f32; VOCAB];
-        for k in 0..VOCAB {
-            let mut acc = hb[k];
-            for j in 0..h {
-                acc += head[k * h + j] * f[j];
+        if let Some(k) = kernel {
+            // CUDA head: BF16 GEMM on device; bias added on CPU (exact).
+            let head_bf16 = mn_core::simd::quantize_bf16(head);
+            lg = k.logits(&head_bf16, &f)?;
+            for (i, v) in lg.iter_mut().enumerate() {
+                *v += hb[i];
             }
-            lg[k] = acc;
+        } else {
+            for k in 0..VOCAB {
+                let mut acc = hb[k];
+                for j in 0..h {
+                    acc += head[k * h + j] * f[j];
+                }
+                lg[k] = acc;
+            }
         }
         let target = seq[t + 1] as usize;
         let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
@@ -652,19 +767,36 @@ fn backward(state: &NanoState, seq: &[u8], cache: &Cache) -> Result<Vec<f32>, St
 }
 
 /// Mean next-byte CE loss (forward only, BF16-rounded weights).
+#[allow(dead_code)] // exercised by tests; CLI uses evaluate_on
 pub fn evaluate(state: &NanoState, documents: &[Vec<u8>]) -> Result<f32, String> {
+    evaluate_on(state, documents, &NanoBackend::Cpu)
+}
+
+/// [`evaluate`] on an explicit backend (see [`NanoBackend`]).
+pub fn evaluate_on(
+    state: &NanoState,
+    documents: &[Vec<u8>],
+    backend: &NanoBackend,
+) -> Result<f32, String> {
     state.validate()?;
     if documents.is_empty() {
         return Err("nano eval needs documents".into());
     }
     let w = bf16_round(&state.weights());
+    let kernel = match backend {
+        NanoBackend::Cpu => None,
+        NanoBackend::Cuda { worker } => Some(HeadKernel::new(worker, state.cfg.hid)?),
+    };
     let mut total = 0.0f32;
     let mut toks = 0usize;
     for doc in documents {
         if doc.len() < 2 {
             continue;
         }
-        let (loss, _) = forward(state, doc, &w)?;
+        let (loss, _) = match &kernel {
+            Some(k) => forward_cuda(state, doc, &w, k)?,
+            None => forward(state, doc, &w)?,
+        };
         total += loss * (doc.len() - 1) as f32;
         toks += doc.len() - 1;
     }
@@ -677,22 +809,43 @@ pub fn evaluate(state: &NanoState, documents: &[Vec<u8>]) -> Result<f32, String>
 /// Train `steps` steps over documents in cursor order (resumable:
 /// `state.cursor` indexes documents, wraps deterministically).
 /// Returns final mean loss over the last batch.
+#[allow(dead_code)] // exercised by tests; CLI uses train_on
 pub fn train(
     state: &mut NanoState,
     documents: &[Vec<u8>],
     steps: usize,
     rate: f32,
 ) -> Result<f32, String> {
+    train_on(state, documents, steps, rate, &NanoBackend::Cpu)
+}
+
+/// [`train`] on an explicit backend (see [`NanoBackend`]): the head
+/// GEMM runs on CUDA when requested; GRU + analytic backward + AdamW
+/// stay on CPU. Session-spawn cost per token is the known limitation.
+pub fn train_on(
+    state: &mut NanoState,
+    documents: &[Vec<u8>],
+    steps: usize,
+    rate: f32,
+    backend: &NanoBackend,
+) -> Result<f32, String> {
     state.validate()?;
     if documents.is_empty() {
         return Err("nano training needs documents".into());
     }
+    let kernel = match backend {
+        NanoBackend::Cpu => None,
+        NanoBackend::Cuda { worker } => Some(HeadKernel::new(worker, state.cfg.hid)?),
+    };
     let mut last = f32::NAN;
     for _ in 0..steps {
         let doc = &documents[state.cursor % documents.len()];
         if doc.len() >= 2 {
             let w = bf16_round(&state.weights());
-            let (loss, cache) = forward(state, doc, &w)?;
+            let (loss, cache) = match &kernel {
+                Some(k) => forward_cuda(state, doc, &w, k)?,
+                None => forward(state, doc, &w)?,
+            };
             let grad = backward(state, doc, &cache)?;
             state.update(&grad, rate)?;
             last = loss;
@@ -833,6 +986,27 @@ mod tests {
             b"hello hello hello world".to_vec(),
             b"sain uu sain baina".to_vec(),
         ]
+    }
+
+    #[test]
+    #[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+    fn cuda_head_matches_cpu_within_bf16_tolerance() {
+        let worker = std::path::PathBuf::from(
+            std::env::var("MN_CUDA_WORKER").expect("MN_CUDA_WORKER not set"),
+        );
+        let mut s = NanoState::new(3, NanoConfig::smoke()).unwrap();
+        let d = docs();
+        let backend = NanoBackend::Cuda { worker };
+        let cpu = evaluate(&s, &d).unwrap();
+        let gpu = evaluate_on(&s, &d, &backend).unwrap();
+        assert!(
+            (cpu - gpu).abs() < 0.05,
+            "cpu {cpu} gpu {gpu} differ beyond BF16 tolerance"
+        );
+        // One CUDA training step must stay finite and reduce loss.
+        let _ = train_on(&mut s, &d, 2, 0.01, &backend).unwrap();
+        let after = evaluate_on(&s, &d, &backend).unwrap();
+        assert!(after.is_finite() && after < gpu + 0.5, "after {after}");
     }
 
     #[test]

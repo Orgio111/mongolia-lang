@@ -65,8 +65,13 @@ enum Op {
     Call(usize, usize),
     Eq,
     Lt,
+    Le,
+    Gt,
+    Ge,
+    Ne,
     Not,
     And,
+    Or,
     Jump(usize),
     Branch(usize, usize),
     Return,
@@ -285,7 +290,7 @@ fn verify<T: Instruction>(
                     | Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16
                     | I32 | Return | Branch(..) | Not => 1,
                     ClearIter | Unreachable => 0,
-                    Eq | Lt | And | Add | Sub | Div | Mul | Matmul => 2,
+                    Eq | Lt | Le | Gt | Ge | Ne | And | Or | Add | Sub | Div | Mul | Matmul => 2,
                     Each(_) | Case(..) | ForEnter(..) => 1,
                     Data(_, _, n) => n,
                     ForNext(..) => 0,
@@ -320,7 +325,14 @@ fn verify<T: Instruction>(
                                 .and_then(Clone::clone)
                                 .ok_or_else(fail)?
                         };
-                        if !matches!(ty, Type::String | Type::Tensor(_, _) | Type::TensorDyn) {
+                        if !matches!(
+                            ty,
+                            Type::String
+                                | Type::Tensor(_, _)
+                                | Type::TensorBF16(_, _)
+                                | Type::TensorFP16(_, _)
+                                | Type::TensorDyn
+                        ) {
                             return Err(fail());
                         }
                         Some(ty)
@@ -433,14 +445,19 @@ fn verify<T: Instruction>(
                     Tensor(r, c) if args.iter().all(|t| *t == Type::F64) => {
                         Some(Type::Tensor(r, c))
                     }
-                    Eq | Lt
+                    Eq | Ne
                         if args[0] == args[1]
                             && (checker::is_numeric_type(&args[0])
                                 || matches!(args[0], Type::Bool | Type::String)) =>
                     {
                         Some(Type::Bool)
                     }
-                    Not | And if args.iter().all(|t| *t == Type::Bool) => Some(Type::Bool),
+                    Lt | Le | Gt | Ge
+                        if args[0] == args[1] && checker::is_numeric_type(&args[0]) =>
+                    {
+                        Some(Type::Bool)
+                    }
+                    Not | And | Or if args.iter().all(|t| *t == Type::Bool) => Some(Type::Bool),
                     op if op.symbol().is_some() => Some(checker::binary_type(
                         op.symbol().ok_or_else(fail)?,
                         &args[0],

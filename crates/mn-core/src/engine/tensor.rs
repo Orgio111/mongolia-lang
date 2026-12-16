@@ -236,6 +236,27 @@ pub(super) fn allocate(size: usize, span: &Span) -> Result<Vec<f64>, Error> {
     Ok(data)
 }
 
+pub(super) fn allocate_bf16(size: usize, span: &Span) -> Result<Vec<u16>, Error> {
+    size.checked_mul(std::mem::size_of::<u16>())
+        .ok_or_else(|| error(span, "E_ALLOCATION", "allocation byte size overflow"))?;
+    if size > MAX_ELEMENTS {
+        return Err(error(
+            span,
+            "E_LIMIT",
+            "tensor allocation exceeds element limit or overflows",
+        ));
+    }
+    let mut data = Vec::new();
+    data.try_reserve_exact(size)
+        .map_err(|_| error(span, "E_ALLOCATION", "tensor allocation failed"))?;
+    data.resize(size, 0);
+    Ok(data)
+}
+
+pub(super) fn allocate_fp16(size: usize, span: &Span) -> Result<Vec<u16>, Error> {
+    allocate_bf16(size, span)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

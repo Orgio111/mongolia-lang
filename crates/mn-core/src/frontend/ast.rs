@@ -31,11 +31,17 @@ pub enum Type {
     Data(super::DataType),
     Array(usize),
     VectorI64,
+    VectorU8,
     MapI64,
+    MapStrI64,
     SetI64,
     OptionI64,
     ResultI64,
     Tensor(usize, usize),
+    /// Static rank-2 BF16 tensor.
+    TensorBF16(usize, usize),
+    /// Static rank-2 FP16 tensor.
+    TensorFP16(usize, usize),
     /// N02/N03: runtime-shaped tensor. Type system does not pin rank or
     /// dimensions; shape is checked at runtime (E_SHAPE). Rank <= 4,
     /// elements <= MAX_ELEMENTS, enforced by the runtime allocator.
@@ -67,7 +73,8 @@ pub enum ExprKind {
     Binary(char, Box<Expr>, Box<Expr>),
     Cast(Type, Box<Expr>),
     Neg(Box<Expr>),
-    Match(Box<Expr>, [(String, String); 2]),
+    Not(Box<Expr>),
+    Match(Box<Expr>, Vec<(String, String)>),
     Data(super::DataOp, super::DataType, Vec<Expr>),
     Builtin(super::Builtin, Vec<Expr>),
     Tensor(Vec<Vec<Expr>>),

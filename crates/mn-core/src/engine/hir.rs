@@ -63,6 +63,7 @@ pub(super) enum Op {
     Call(usize),
     Cast(Type),
     Neg,
+    Not,
     Binary(char),
     Case(usize, usize),
     Data(crate::frontend::DataOp, crate::frontend::DataType, usize),
@@ -313,7 +314,14 @@ impl Node {
             Op::Read(slot) => slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?,
             Op::Take(slot) => {
                 let ty = slots.get(*slot).and_then(Clone::clone).ok_or_else(bad)?;
-                if !matches!(ty, Type::String | Type::Tensor(_, _) | Type::TensorDyn) {
+                if !matches!(
+                    ty,
+                    Type::String
+                        | Type::Tensor(_, _)
+                        | Type::TensorBF16(_, _)
+                        | Type::TensorFP16(_, _)
+                        | Type::TensorDyn
+                ) {
                     return Err(bad());
                 }
                 ty
@@ -341,6 +349,13 @@ impl Node {
                     return Err(bad());
                 }
                 to.clone()
+            }
+            Op::Not => {
+                let ty = stack.pop().ok_or_else(bad)?;
+                if ty != Type::Bool {
+                    return Err(bad());
+                }
+                Type::Bool
             }
             Op::Binary(op) => {
                 let right = stack.pop().ok_or_else(bad)?;

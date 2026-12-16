@@ -1,6 +1,7 @@
 use super::lexer::reserved;
 use super::{
-    error, lex, Error, Expr, ExprKind, Function, Program, Span, Stmt, Token, TokenKind, Type,
+    error, lex, Builtin, Error, Expr, ExprKind, Function, Program, Span, Stmt, Token, TokenKind,
+    Type,
 };
 struct Parser {
     substitution: Option<Vec<(String, Type)>>,
@@ -64,6 +65,17 @@ impl Parser {
         }
         Err(error(t.span, "E_PARSE", "expected identifier"))
     }
+    fn path_segment(&mut self) -> Result<String, Error> {
+        let t = self.bump();
+        if let TokenKind::Word(s) = t.kind {
+            // `std::string::byte_at` etc.: `string` is reserved as a type
+            // keyword but is a valid module segment in a full builtin path.
+            if !reserved(&s) || s == "string" {
+                return Ok(s);
+            }
+        }
+        Err(error(t.span, "E_PARSE", "expected identifier"))
+    }
     fn ty(&mut self) -> Result<Type, Error> {
         let token = self.bump();
         if let TokenKind::Word(name) = &token.kind {
@@ -93,7 +105,9 @@ impl Parser {
                 "string" => Ok(Type::String),
                 "Array" | "Vec" | "Map" | "Set" | "Option" | "Result" => {
                     self.expect('<')?;
-                    if !self.word("i64") {
+                    let is_str_map = s == "Map" && self.word("string");
+                    let is_vec_u8 = s == "Vec" && self.word("u8");
+                    if !is_str_map && !is_vec_u8 && !self.word("i64") {
                         return Err(self.fail("expected i64 element type"));
                     }
                     let ty = match s.as_str() {
@@ -111,9 +125,17 @@ impl Parser {
                                 return Err(self.fail("expected array length"));
                             }
                         }
+                        "Vec" if is_vec_u8 => Type::VectorU8,
                         "Vec" => Type::VectorI64,
                         "Set" => Type::SetI64,
                         "Option" => Type::OptionI64,
+                        _ if is_str_map => {
+                            self.expect(',')?;
+                            if !self.word("i64") {
+                                return Err(self.fail("expected i64 value type"));
+                            }
+                            Type::MapStrI64
+                        }
                         _ => {
                             self.expect(',')?;
                             if !self.word("i64") {
@@ -131,17 +153,29 @@ impl Parser {
                 }
                 "Tensor" => {
                     self.expect('<')?;
-                    if !self.word("f64") {
-                        return Err(self.fail("v0.1 tensors require f64 elements"));
-                    }
+                    let elem = if self.word("f64") {
+                        0u8
+                    } else if self.word("bf16") {
+                        1
+                    } else if self.word("f16") {
+                        2
+                    } else {
+                        return Err(self.fail("tensors require f64, bf16 or f16 elements"));
+                    };
                     self.expect(',')?;
                     if self.symbol(']') {
-                        // TensorDyn: runtime-shaped tensor (rank <= 4).
+                        // TensorDyn: runtime-shaped tensor (rank <= 4). f64 only.
+                        if elem != 0 {
+                            return Err(self.fail("dynamic tensors require f64 elements"));
+                        }
                         self.expect('>')?;
                         return Ok(Type::TensorDyn);
                     }
                     self.expect('[')?;
                     if self.symbol(']') {
+                        if elem != 0 {
+                            return Err(self.fail("dynamic tensors require f64 elements"));
+                        }
                         // Tensor<f64,[]> spelling of TensorDyn.
                         self.expect('>')?;
                         return Ok(Type::TensorDyn);
@@ -151,7 +185,11 @@ impl Parser {
                     let n = self.dimension()?;
                     self.expect(']')?;
                     self.expect('>')?;
-                    Ok(Type::Tensor(m, n))
+                    Ok(match elem {
+                        1 => Type::TensorBF16(m, n),
+                        2 => Type::TensorFP16(m, n),
+                        _ => Type::Tensor(m, n),
+                    })
                 }
                 _ if self.current().kind == TokenKind::Symbol('<')
                     || self.current().kind == TokenKind::Symbol(':') =>
@@ -313,7 +351,11 @@ impl Parser {
             let condition = self.expr(0)?;
             let then_body = self.block()?;
             let else_body = if self.word("else") {
-                Some(self.block()?)
+                if self.current().kind == TokenKind::Word("if".into()) {
+                    Some(vec![self.stmt()?])
+                } else {
+                    Some(self.block()?)
+                }
             } else {
                 None
             };
@@ -551,6 +593,7 @@ impl Parser {
             }
             TokenKind::Str(s) => ExprKind::Str(s),
             TokenKind::Word(s) if s == "true" || s == "false" => ExprKind::Bool(s == "true"),
+            TokenKind::Symbol('!') => ExprKind::Not(Box::new(self.expr(30)?)),
             TokenKind::Word(s) if s == "move" => ExprKind::Move(Box::new(self.expr(30)?)),
             TokenKind::Word(s)
                 if matches!(
@@ -594,33 +637,41 @@ impl Parser {
                 let origin = self.current().span;
                 let source = self.ident()?;
                 self.expect('{')?;
-                let mut arm = |comma: bool| -> Result<(String, String), Error> {
-                    let member = self.ident()?;
-                    self.expect('(')?;
-                    let binding = self.ident()?;
-                    self.expect(')')?;
-                    self.expect('=')?;
-                    self.expect('>')?;
-                    let mut handler = self.ident()?;
-                    while self.symbol(':') {
-                        self.expect(':')?;
+                let arm = |p: &mut Parser| -> Result<(String, String), Error> {
+                    let member = p.ident()?;
+                    p.expect('(')?;
+                    let binding = p.ident()?;
+                    p.expect(')')?;
+                    p.expect('=')?;
+                    p.expect('>')?;
+                    let mut handler = p.ident()?;
+                    while p.symbol(':') {
+                        p.expect(':')?;
                         handler.push_str("::");
-                        handler.push_str(&self.ident()?);
+                        handler.push_str(&p.ident()?);
                     }
-                    self.expect('(')?;
-                    let arg = self.ident()?;
-                    self.expect(')')?;
+                    p.expect('(')?;
+                    let arg = p.ident()?;
+                    p.expect(')')?;
                     if arg != binding {
-                        return Err(self.fail("arm must pass its pattern binding"));
-                    }
-                    if comma {
-                        self.expect(',')?;
-                    } else {
-                        self.symbol(',');
+                        return Err(p.fail("arm must pass its pattern binding"));
                     }
                     Ok((member, handler))
                 };
-                let arms = [arm(true)?, arm(false)?];
+                let mut arms = Vec::new();
+                loop {
+                    if arms.len() >= 1000 {
+                        return Err(self.fail("match arm limit exceeded"));
+                    }
+                    arms.push(arm(self)?);
+                    if self.symbol(',') {
+                        if self.current().kind == TokenKind::Symbol('}') {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
                 self.expect('}')?;
                 ExprKind::Match(
                     Box::new(Expr {
@@ -638,7 +689,7 @@ impl Parser {
                 while self.symbol(':') {
                     self.expect(':')?;
                     s.push_str("::");
-                    s.push_str(&self.ident()?);
+                    s.push_str(&self.path_segment()?);
                 }
                 if self.current().kind == TokenKind::Symbol('<') && self.generic_args_ahead() {
                     self.bump();
@@ -659,7 +710,19 @@ impl Parser {
                 }
                 if self.symbol('(') {
                     let args = self.arguments()?;
-                    if let Some(mode) = super::AdMode::keyword(&s).filter(|_| self.symbol('(')) {
+                    if s == "Some" && args.len() == 1 {
+                        ExprKind::Builtin(Builtin::SomeInt, args)
+                    } else if s == "None" && args.is_empty() {
+                        ExprKind::Builtin(Builtin::NoneInt, args)
+                    } else if s == "Ok" && args.len() == 1 {
+                        ExprKind::Builtin(Builtin::OkInt, args)
+                    } else if s == "Err" && args.len() == 1 {
+                        ExprKind::Builtin(Builtin::ErrInt, args)
+                    } else if let Some(builtin) = Builtin::named(&s) {
+                        ExprKind::Builtin(builtin, args)
+                    } else if let Some(mode) =
+                        super::AdMode::keyword(&s).filter(|_| self.symbol('('))
+                    {
                         let [Expr {
                             kind: ExprKind::Var(target),
                             ..
@@ -675,6 +738,8 @@ impl Parser {
                     }
                 } else if s == "grad" {
                     return Err(error(t.span, "E_AD", "expected grad(function)(input)"));
+                } else if s == "None" {
+                    ExprKind::Builtin(Builtin::NoneInt, Vec::new())
                 } else {
                     ExprKind::Var(s)
                 }
@@ -759,21 +824,49 @@ impl Parser {
             };
         }
         loop {
-            let mut swapped = false;
+            let mut two_char = false;
+            fn kind_at(p: &Parser, i: usize) -> Option<&TokenKind> {
+                p.tokens.get(i).map(|t| &t.kind)
+            }
             let (op, prec) = match self.current().kind {
                 TokenKind::Symbol(c @ ('+' | '-')) => (c, 10),
+                TokenKind::Symbol('<')
+                    if matches!(kind_at(self, self.pos + 1), Some(TokenKind::Symbol('='))) =>
+                {
+                    two_char = true;
+                    ('l', 5)
+                }
                 TokenKind::Symbol('<') => ('<', 5),
-                TokenKind::Symbol('>') => {
-                    swapped = true;
-                    ('<', 5)
+                TokenKind::Symbol('>')
+                    if matches!(kind_at(self, self.pos + 1), Some(TokenKind::Symbol('='))) =>
+                {
+                    two_char = true;
+                    ('g', 5)
+                }
+                TokenKind::Symbol('>') => ('>', 5),
+                TokenKind::Symbol('!')
+                    if matches!(kind_at(self, self.pos + 1), Some(TokenKind::Symbol('='))) =>
+                {
+                    two_char = true;
+                    ('n', 5)
                 }
                 TokenKind::Symbol('=')
-                    if self
-                        .tokens
-                        .get(self.pos + 1)
-                        .is_some_and(|t| t.kind == TokenKind::Symbol('=')) =>
+                    if matches!(kind_at(self, self.pos + 1), Some(TokenKind::Symbol('='))) =>
                 {
+                    two_char = true;
                     ('=', 5)
+                }
+                TokenKind::Symbol('&')
+                    if matches!(kind_at(self, self.pos + 1), Some(TokenKind::Symbol('&'))) =>
+                {
+                    two_char = true;
+                    ('&', 4)
+                }
+                TokenKind::Symbol('|')
+                    if matches!(kind_at(self, self.pos + 1), Some(TokenKind::Symbol('|'))) =>
+                {
+                    two_char = true;
+                    ('|', 3)
                 }
                 TokenKind::Symbol(c @ ('*' | '/' | '@')) => (c, 20),
                 _ => break,
@@ -782,17 +875,14 @@ impl Parser {
                 break;
             }
             self.bump();
-            if op == '=' {
-                self.expect('=')?;
+            if two_char {
+                self.bump();
             }
-            let mut right = self.expr(prec + 1)?;
+            let right = self.expr(prec + 1)?;
             let span = Span {
                 start: left.span.start,
                 end: right.span.end,
             };
-            if swapped {
-                std::mem::swap(&mut left, &mut right);
-            }
             left = Expr {
                 kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
                 span,

@@ -18,7 +18,7 @@ pub(crate) enum Backend {
 }
 
 type Failure = (u8, String);
-const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train nano-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--size smoke|nano|tiny]\nmn-train nano-resume INPUT OUTPUT DATA [--steps N] [--rate R]\nmn-train nano-eval MODEL DATA\nmn-train nano-generate MODEL PREFIX [--bytes N] [--temperature T] [--top-k K] [--top-p P] [--seed N]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT";
+const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train nano-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--size smoke|nano|tiny] [--backend cpu|cuda]\nmn-train nano-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend cpu|cuda]\nmn-train nano-eval MODEL DATA [--backend cpu|cuda]\nmn-train nano-generate MODEL PREFIX [--bytes N] [--temperature T] [--top-k K] [--top-p P] [--seed N]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT";
 
 fn usage(msg: impl Into<String>) -> Failure {
     (2, msg.into())
@@ -281,18 +281,27 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             _ => return Err(usage(HELP)),
         },
         _ => match rest {
-            [m, d] if cmd == "nano-eval" => (vec![m.clone(), d.clone()], &[]),
+            [m, d, f @ ..] if cmd == "nano-eval" => (vec![m.clone(), d.clone()], f),
             [m, prefix, f @ ..] if cmd == "nano-generate" => (vec![m.clone(), prefix.clone()], f),
             _ => return Err(usage(HELP)),
         },
     };
     let allowed: &[&str] = match cmd {
-        "nano-train" => &["--steps", "--seed", "--rate", "--size"],
-        "nano-resume" => &["--steps", "--rate"],
+        "nano-train" => &["--steps", "--seed", "--rate", "--size", "--backend"],
+        "nano-resume" => &["--steps", "--rate", "--backend"],
         "nano-generate" => &["--bytes", "--temperature", "--top-k", "--top-p", "--seed"],
-        _ => &[],
+        _ => &["--backend"],
     };
     let opts = Options::parse(flags, allowed)?;
+    let backend = match opts.0.get("--backend").copied().unwrap_or("cpu") {
+        "cpu" => nano::NanoBackend::Cpu,
+        "cuda" => nano::NanoBackend::Cuda {
+            worker: std::env::var_os("MN_CUDA_WORKER")
+                .map(std::path::PathBuf::from)
+                .ok_or_else(|| failed("--backend cuda needs MN_CUDA_WORKER".into()))?,
+        },
+        other => return Err(usage(format!("unknown --backend {other}"))),
+    };
     let steps = opts.number("--steps", 20usize)?;
     let rate = opts.number::<f32>("--rate", 0.001)?;
     if !(rate > 0.0 && rate <= 1.0) {
@@ -325,7 +334,7 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
                 other => return Err(usage(format!("unknown --size {other}"))),
             };
             let mut state = nano::NanoState::new(seed, cfg).map_err(failed)?;
-            let loss = nano::train(&mut state, &docs, steps, rate).map_err(failed)?;
+            let loss = nano::train_on(&mut state, &docs, steps, rate, &backend).map_err(failed)?;
             let bytes = state.to_mnmf().map_err(failed)?;
             write_atomic(&paths[1], &bytes)?;
             Ok(format!(
@@ -339,7 +348,7 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
                 std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
             let mut state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
             let docs = load_docs(&paths[2])?;
-            let loss = nano::train(&mut state, &docs, steps, rate).map_err(failed)?;
+            let loss = nano::train_on(&mut state, &docs, steps, rate, &backend).map_err(failed)?;
             let bytes = state.to_mnmf().map_err(failed)?;
             write_atomic(&paths[1], &bytes)?;
             Ok(format!(
@@ -367,7 +376,7 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
                 std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
             let state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
             let docs = load_docs(&paths[1])?;
-            let loss = nano::evaluate(&state, &docs).map_err(failed)?;
+            let loss = nano::evaluate_on(&state, &docs, &backend).map_err(failed)?;
             Ok(format!("loss={loss} params={}", state.param_count()))
         }
     }

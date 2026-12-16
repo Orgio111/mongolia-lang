@@ -180,7 +180,14 @@ impl CfgBuilder {
                 H::Binary('/') => Op::Div,
                 H::Binary('@') => Op::Matmul,
                 H::Binary('=') => Op::Eq,
+                H::Binary('n') => Op::Ne,
                 H::Binary('<') => Op::Lt,
+                H::Binary('l') => Op::Le,
+                H::Binary('>') => Op::Gt,
+                H::Binary('g') => Op::Ge,
+                H::Binary('&') => Op::And,
+                H::Binary('|') => Op::Or,
+                H::Not => Op::Not,
                 _ => return Err(invalid("unsupported HIR operation")),
             };
             self.emit(op, node.span);

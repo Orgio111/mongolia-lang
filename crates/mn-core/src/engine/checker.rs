@@ -453,7 +453,7 @@ pub(super) fn validate_type(ty: &Type, span: &Span) -> Result<(), Error> {
     if matches!(ty,Type::Array(n) if *n>crate::frontend::COLLECTION_LIMIT) {
         return Err(error(span, "E_LIMIT", "invalid array length"));
     }
-    if let Type::Tensor(r, c) = ty {
+    if let Type::Tensor(r, c) | Type::TensorBF16(r, c) | Type::TensorFP16(r, c) = ty {
         area(*r, *c, span)?;
     }
     Ok(())
@@ -709,13 +709,31 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
                 tensor::product_area((*m, *k), (*j, *n), span)?;
                 Ok(Type::Tensor(*m, *n))
             }
+            (Type::TensorBF16(m, k), Type::TensorBF16(j, n)) => {
+                tensor::product_area((*m, *k), (*j, *n), span)?;
+                Ok(Type::TensorBF16(*m, *n))
+            }
+            (Type::TensorFP16(m, k), Type::TensorFP16(j, n)) => {
+                tensor::product_area((*m, *k), (*j, *n), span)?;
+                Ok(Type::TensorFP16(*m, *n))
+            }
             // N02: runtime-shaped operands; rank/inner dims checked at
             // runtime (E_SHAPE in values::binary_on).
             (Type::TensorDyn, Type::TensorDyn) => Ok(Type::TensorDyn),
             _ => Err(error(span, "E_TYPE", "@ requires two rank-2 tensors")),
         };
     }
-    if op == '=' {
+    if op == '&' || op == '|' {
+        if *a == Type::Bool && *b == Type::Bool {
+            return Ok(Type::Bool);
+        }
+        return Err(error(
+            span,
+            "E_TYPE",
+            "boolean operators require bool operands",
+        ));
+    }
+    if op == '=' || op == 'n' {
         require_type(b, a, span)?;
         if matches!(
             a,
@@ -742,7 +760,7 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
             "equality requires matching scalar operands",
         ));
     }
-    if op == '<' {
+    if matches!(op, '<' | 'l' | '>' | 'g') {
         require_type(b, a, span)?;
         if matches!(
             a,
@@ -786,6 +804,8 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
             | Type::F64
             | Type::BF16
             | Type::Tensor(_, _)
+            | Type::TensorBF16(_, _)
+            | Type::TensorFP16(_, _)
             | Type::TensorDyn
     ) {
         Ok(a.clone())
@@ -805,7 +825,9 @@ fn expr_contains_move(expr: &Expr) -> bool {
             args.iter().any(expr_contains_move)
         }
         ExprKind::Binary(_, left, right) => expr_contains_move(left) || expr_contains_move(right),
-        ExprKind::Cast(_, value) | ExprKind::Neg(value) => expr_contains_move(value),
+        ExprKind::Cast(_, value) | ExprKind::Neg(value) | ExprKind::Not(value) => {
+            expr_contains_move(value)
+        }
         ExprKind::Match(value, _) => expr_contains_move(value),
         ExprKind::Tensor(rows) => rows.iter().flatten().any(expr_contains_move),
         ExprKind::Int(_)
@@ -896,7 +918,14 @@ fn infer(
                     "a moved binding cannot be read or moved again",
                 ));
             }
-            if !matches!(ty, Type::String | Type::Tensor(_, _) | Type::TensorDyn) {
+            if !matches!(
+                ty,
+                Type::String
+                    | Type::Tensor(_, _)
+                    | Type::TensorBF16(_, _)
+                    | Type::TensorFP16(_, _)
+                    | Type::TensorDyn
+            ) {
                 return Err(error(
                     &expr.span,
                     "E_MOVE",
@@ -937,6 +966,17 @@ fn infer(
                 ));
             }
             (Op::Neg, ty)
+        }
+        ExprKind::Not(x) => {
+            let ty = nested(x)?;
+            if ty != Type::Bool {
+                return Err(error(
+                    &expr.span,
+                    "E_TYPE",
+                    "logical not requires a bool operand",
+                ));
+            }
+            (Op::Not, Type::Bool)
         }
         ExprKind::Binary(op, a, b) => {
             let a = nested(a)?;
@@ -1003,6 +1043,9 @@ fn infer(
                     .copied()
                     .ok_or_else(|| error(&expr.span, "E_NAME", "unknown match handler"))
             };
+            if arms.len() != 2 {
+                return Err(error(&expr.span, "E_EXHAUSTIVE", "missing arms"));
+            }
             let (a, left) = get(&arms[0].1)?;
             let (b, right) = get(&arms[1].1)?;
             if !layout.sum

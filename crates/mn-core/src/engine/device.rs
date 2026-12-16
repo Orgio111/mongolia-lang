@@ -1,4 +1,5 @@
 //! MNG1 one-shot workers and a bounded, persistent MNG2 CUDA session.
+//! Supports F64 (base ops 1-6), BF16 (ops 9-14), FP16 (ops 17-22) with buffer pooling.
 use super::{error, Error, Span};
 #[cfg(unix)]
 use std::{cell::RefCell, os::fd::OwnedFd, os::unix::net::UnixStream};
@@ -16,6 +17,40 @@ const RESPONSE_MAX_BYTES: usize = 1 + super::MAX_ELEMENTS * 8;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MAX_TIMEOUT_MS: u64 = 300_000;
 const REAP_GRACE: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DataType {
+    F64 = 0,
+    BF16 = 1,
+    FP16 = 2,
+}
+
+impl DataType {
+    fn elem_size(self) -> usize {
+        match self {
+            DataType::F64 => 8,
+            DataType::BF16 => 2,
+            DataType::FP16 => 2,
+        }
+    }
+    #[allow(dead_code)]
+    fn base_op(self, op: usize) -> usize {
+        match self {
+            DataType::F64 => op,
+            DataType::BF16 => op + 8,
+            DataType::FP16 => op + 16,
+        }
+    }
+    fn from_op(op: usize) -> (Self, usize) {
+        if (9..=14).contains(&op) {
+            (DataType::BF16, op - 8)
+        } else if (17..=22).contains(&op) {
+            (DataType::FP16, op - 16)
+        } else {
+            (DataType::F64, op)
+        }
+    }
+}
 
 // Existing builtin guards match Cuda(_) to reject unsupported CUDA dispatch.
 #[derive(Clone, Copy)]
@@ -101,21 +136,23 @@ impl Session {
         Ok(session)
     }
 
-    fn compute(
+    /// Generic typed compute using bytemuck for zero-copy serialization.
+    /// T must be Pod (Plain Old Data) for safe transmutation.
+    fn compute_typed<T: bytemuck::Pod>(
         &self,
         header: [usize; 4],
-        a: &[f64],
-        b: &[f64],
-        out: &mut [f64],
+        a: &[T],
+        b: &[T],
+        out: &mut [T],
         span: &Span,
     ) -> Result<(), Error> {
-        let (header, work) =
-            check_layout(header, a.len(), b.len(), out.len()).map_err(|e| cuda_error(span, e))?;
+        let (header, work, dtype) = check_layout_typed(header, a.len(), b.len(), out.len())
+            .map_err(|e| cuda_error(span, e))?;
         self.exchange(span, |wire, remaining| {
             *remaining = remaining
                 .checked_sub(work)
                 .ok_or_else(|| io::Error::other("CUDA session work limit"))?;
-            let bytes = HEADER_BYTES + (a.len() + b.len()) * 8;
+            let bytes = HEADER_BYTES + (a.len() + b.len()) * std::mem::size_of::<T>();
             let mut request = Vec::new();
             request
                 .try_reserve_exact(4 + bytes)
@@ -124,12 +161,26 @@ impl Session {
             for value in header {
                 request.extend_from_slice(&value.to_le_bytes());
             }
+            // Serialize inputs using bytemuck
             for value in a.iter().chain(b) {
-                request.extend_from_slice(&value.to_le_bytes());
+                request.extend_from_slice(bytemuck::bytes_of(value));
             }
             wire.write_all(&request)?;
-            read_response(wire, out)
+            read_response_typed(wire, out, dtype)
         })
+    }
+
+    // Legacy f64 compute for backward compatibility
+    #[allow(dead_code)]
+    fn compute(
+        &self,
+        header: [usize; 4],
+        a: &[f64],
+        b: &[f64],
+        out: &mut [f64],
+        span: &Span,
+    ) -> Result<(), Error> {
+        self.compute_typed(header, a, b, out, span)
     }
 
     fn exchange(
@@ -196,12 +247,12 @@ impl Session {
     pub(super) fn new(_: &Path, span: &Span) -> Result<Self, Error> {
         Err(error(span, "E_CUDA", "CUDA sessions require Unix sockets"))
     }
-    fn compute(
+    fn compute<T: bytemuck::Pod>(
         &self,
         _: [usize; 4],
-        _: &[f64],
-        _: &[f64],
-        _: &mut [f64],
+        _: &[T],
+        _: &[T],
+        _: &mut [T],
         span: &Span,
     ) -> Result<(), Error> {
         Err(error(span, "E_CUDA", "CUDA sessions require Unix sockets"))
@@ -291,74 +342,83 @@ fn timeout(span: &Span) -> Result<Duration, Error> {
     Ok(Duration::from_millis(millis))
 }
 
-fn check_layout(
+/// Layout check that accounts for element size based on dtype.
+fn check_layout_typed(
     header: [usize; 4],
     a_len: usize,
     b_len: usize,
     out_len: usize,
-) -> io::Result<([u32; 4], usize)> {
+) -> io::Result<([u32; 4], usize, DataType)> {
     let mut fields = [0; 4];
     for (out, value) in fields.iter_mut().zip(header) {
         *out = u32::try_from(value).map_err(io::Error::other)?;
     }
     let [op, rows, inner, cols] = header;
-    // Op 7 (transpose) is WebGPU-only; the CUDA session rejects it here so
-    // a Dyn dispatch attempt can never reach the worker as a silent no-op.
-    if !(1..=6).contains(&op) || (op < 5 && cols != inner) || (op == 6 && cols != 1) {
+
+    // Determine dtype from opcode
+    let (dtype, base_op) = DataType::from_op(op);
+    let elem_size = dtype.elem_size();
+
+    // Valid base ops: 1=add, 2=sub, 3=mul, 4=div, 5=matmul, 6=sum
+    if !(1..=6).contains(&base_op) || (base_op < 5 && cols != inner) || (base_op == 6 && cols != 1)
+    {
         return Err(io::Error::other("invalid CUDA tensor operation"));
     }
+
     let area = |rows: usize, cols: usize| {
         rows.checked_mul(cols)
             .filter(|&n| n != 0 && n <= super::MAX_ELEMENTS)
             .ok_or_else(|| io::Error::other("invalid CUDA tensor extent"))
     };
     let left = area(rows, inner)?;
-    let (right, count) = match op {
+    let (right, count) = match base_op {
         6 => (0, 1),
         5 => (area(inner, cols)?, area(rows, cols)?),
         _ => (left, left),
     };
-    let work = if op == 5 {
+    let work = if base_op == 5 {
         count.checked_mul(inner)
     } else {
         Some(left)
     }
     .filter(|&n| n <= super::MAX_STEPS)
     .ok_or_else(|| io::Error::other("CUDA matrix work limit"))?;
-    // All three areas are bounded before this allocation arithmetic.
-    if HEADER_BYTES + (left + right) * 8 > REQUEST_MAX_BYTES
-        || 1 + count * 8 > RESPONSE_MAX_BYTES
+
+    // Check payload bounds using actual element size
+    if HEADER_BYTES + (left + right) * elem_size > REQUEST_MAX_BYTES
+        || 1 + count * elem_size > RESPONSE_MAX_BYTES
         || (a_len, b_len, out_len) != (left, right, count)
     {
         return Err(io::Error::other("CUDA tensor payload length mismatch"));
     }
-    Ok((fields, work))
+    Ok((fields, work, dtype))
 }
 
-fn read_response(reader: &mut impl Read, out: &mut [f64]) -> io::Result<()> {
+fn read_response_typed<T: bytemuck::Pod>(
+    reader: &mut impl Read,
+    out: &mut [T],
+    dtype: DataType,
+) -> io::Result<()> {
     let mut length = [0; 4];
     reader.read_exact(&mut length)?;
     let length = u32::from_le_bytes(length) as usize;
+    let elem_size = dtype.elem_size();
     if length == 0 || length > RESPONSE_MAX_BYTES {
         return Err(io::Error::other("device response exceeds transport bound"));
     }
     let mut status = [0];
     reader.read_exact(&mut status)?;
     match status[0] {
-        0 if length == 1 + out.len() * 8 => {
+        0 if length == 1 + out.len() * elem_size => {
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(length - 1)
                 .map_err(io::Error::other)?;
             bytes.resize(length - 1, 0);
             reader.read_exact(&mut bytes)?;
-            for (index, value) in out.iter_mut().enumerate() {
-                let offset = index * 8;
-                let raw: [u8; 8] = bytes[offset..offset + 8]
-                    .try_into()
-                    .map_err(|_| io::Error::other("invalid device response payload"))?;
-                *value = f64::from_le_bytes(raw);
-            }
+            // Deserialize using bytemuck
+            let slice = bytemuck::cast_slice_mut(out);
+            slice.copy_from_slice(&bytes);
             Ok(())
         }
         0 => Err(io::Error::other(
@@ -374,6 +434,10 @@ fn read_response(reader: &mut impl Read, out: &mut [f64]) -> io::Result<()> {
         1 => Err(io::Error::other("device error response exceeds bound")),
         _ => Err(io::Error::other("invalid device response status")),
     }
+}
+
+fn read_response(reader: &mut impl Read, out: &mut [f64]) -> io::Result<()> {
+    read_response_typed(reader, out, DataType::F64)
 }
 
 // WebGPU retains the MNG1 wire format and one-shot lifecycle.
@@ -437,18 +501,33 @@ fn compute_oneshot(
     Ok(())
 }
 
-pub(super) fn compute(
+/// Public compute entry point supporting multiple dtypes via bytemuck.
+pub(super) fn compute<T: bytemuck::Pod>(
     worker: Worker<'_>,
     header: [usize; 4],
-    a: &[f64],
-    b: &[f64],
-    out: &mut [f64],
+    a: &[T],
+    b: &[T],
+    out: &mut [T],
     span: &Span,
 ) -> Result<(), Error> {
     match worker {
-        Worker::Cuda(session) => session.compute(header, a, b, out, span),
+        Worker::Cuda(session) => session.compute_typed(header, a, b, out, span),
         Worker::WebGpu(path) if header[0] == 7 => {
-            compute_oneshot(path, header, a, b, out, "E_WEBGPU", span)
+            // WebGPU only supports f64 transpose
+            let a_f64: Vec<f64> = a
+                .iter()
+                .map(|&x| f64::from_ne_bytes(bytemuck::bytes_of(&x).try_into().unwrap()))
+                .collect();
+            let b_f64: Vec<f64> = b
+                .iter()
+                .map(|&x| f64::from_ne_bytes(bytemuck::bytes_of(&x).try_into().unwrap()))
+                .collect();
+            let mut out_f64 = vec![0.0f64; out.len()];
+            compute_oneshot(path, header, &a_f64, &b_f64, &mut out_f64, "E_WEBGPU", span)?;
+            for (i, &val) in out_f64.iter().enumerate() {
+                out[i] = bytemuck::cast_slice(&[val])[0];
+            }
+            Ok(())
         }
         Worker::WebGpu(_) => Err(error(
             span,

@@ -28,7 +28,9 @@ def output(size_fn, data_fn):
 
 if len(sys.argv) != 2:
     raise SystemExit(f"usage: {Path(sys.argv[0]).name} OUTPUT.ptx")
-architecture = os.environ.get("CUDA_ARCH", "compute_75")
+# sm_89 (Ada Lovelace, e.g. RTX 4050 Laptop) is the only arch supporting
+# the BF16 WMMA fragments used in strict_f64.cu; sm_75 rejects them.
+architecture = os.environ.get("CUDA_ARCH", "compute_89")
 if not architecture.startswith(("compute_", "sm_")):
     raise SystemExit("CUDA_ARCH must start with compute_ or sm_")
 check(lib.nvrtcCreateProgram(c.byref(program), source, b"strict_f64.cu", 0, None, None))

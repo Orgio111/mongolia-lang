@@ -464,7 +464,7 @@ impl Executable {
                         let args = f.stack.split_off(start);
                         frames.push(Frame::new(id, depth, live.saturating_sub(argc), args));
                     }
-                    Eq | Lt
+                    Eq | Lt | Le | Gt | Ge | Ne
                         if matches!(
                             (
                                 &f.stack[f.stack.len().saturating_sub(2)],
@@ -484,50 +484,36 @@ impl Executable {
                     {
                         let b = f.pop()?;
                         let a = f.pop()?;
-                        let op = if i.op == Eq { '=' } else { '<' };
+                        let op = match i.op {
+                            Eq => '=',
+                            Ne => 'n',
+                            Lt => '<',
+                            Le => 'l',
+                            Gt => '>',
+                            _ => 'g',
+                        };
                         f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
                     }
-                    Eq | Lt => {
+                    Eq | Lt | Le | Gt | Ge | Ne => {
                         let b = f.pop()?;
                         let a = f.pop()?;
-                        let x = match (a, b) {
-                            (Value::Int(x), Value::Int(y)) => {
-                                if i.op == Eq {
-                                    x == y
-                                } else {
-                                    x < y
-                                }
-                            }
-                            (Value::Float(x), Value::Float(y)) => {
-                                if i.op == Eq {
-                                    x == y
-                                } else {
-                                    x < y
-                                }
-                            }
-                            (Value::Bool(x), Value::Bool(y)) => {
-                                if i.op == Eq {
-                                    x == y
-                                } else {
-                                    !x && y
-                                }
-                            }
-                            (Value::Str(x), Value::Str(y)) => {
-                                if i.op == Eq {
-                                    x == y
-                                } else {
-                                    return Err(invalid("invalid comparison on strings"));
-                                }
-                            }
-                            _ => return Err(invalid("invalid comparison")),
+                        let op = match i.op {
+                            Eq => '=',
+                            Ne => 'n',
+                            Lt => '<',
+                            Le => 'l',
+                            Gt => '>',
+                            _ => 'g',
                         };
-                        f.stack.push(Value::Bool(x));
+                        f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
                     }
-                    And => {
+                    And | Or => {
                         let b = f.pop()?;
                         let a = f.pop()?;
                         match (a, b) {
-                            (Value::Bool(x), Value::Bool(y)) => f.stack.push(Value::Bool(x && y)),
+                            (Value::Bool(x), Value::Bool(y)) => f
+                                .stack
+                                .push(Value::Bool(if i.op == And { x && y } else { x || y })),
                             _ => return Err(invalid("invalid boolean operands")),
                         }
                     }

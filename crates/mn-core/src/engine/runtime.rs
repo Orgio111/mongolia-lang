@@ -1,12 +1,12 @@
 use super::{
     area, error,
-    tensor::{allocate, TensorData, MAX_RANK},
+    tensor::{allocate, allocate_bf16, allocate_fp16, TensorData, MAX_RANK},
     validate,
     values::{self, Fuel, Value},
     CheckedProgram, Signatures, MAX_DEPTH, MAX_ELEMENTS, MAX_STEPS,
 };
 use crate::frontend::{Error, Expr, ExprKind, Program, Span, Stmt, Type};
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, path::Path};
 
 /// Immutable lexical bindings used by the reference runtime.
 ///
@@ -82,6 +82,7 @@ struct Machine<'table, 'ast> {
     derivatives: &'ast HashMap<String, crate::frontend::Function>,
     fuel: Fuel,
     output: String,
+    worker: Option<super::device::Worker<'ast>>,
 }
 
 enum Flow<'ast> {
@@ -99,14 +100,17 @@ pub fn run(program: &Program) -> Result<String, Error> {
 /// Runtime argument for [`CheckedProgram::call`].
 ///
 /// The scalar set mirrors the public numeric constructors; tensors are
-/// rank-2 f64 ([`Arg::TensorF64`]) or runtime-shaped
+/// rank-2 f64 ([`Arg::TensorF64`]), BF16 ([`Arg::TensorBF16`]), FP16
+/// ([`Arg::TensorFP16`]) or runtime-shaped
 /// ([`Arg::TensorDyn`], rank `1..=4`). Matching a parameter is strict:
 /// [`Arg::F64`] only fits an `f64` parameter, [`Arg::I64`] only `i64`,
 /// [`Arg::Bool`] only `bool`; there is no implicit numeric conversion at
 /// this boundary (source-level casts remain the only conversion path).
 /// [`Arg::TensorF64`] only fits a static `Tensor<f64,[R,C]>` parameter
-/// with exactly those dimensions; [`Arg::TensorDyn`] only fits a
-/// `TensorDyn` parameter. Non-finite f64 values are rejected at call time.
+/// with exactly those dimensions; [`Arg::TensorBF16`] fits
+/// `Tensor<bf16,[R,C]>`; [`Arg::TensorFP16`] fits `Tensor<f16,[R,C]>`;
+/// [`Arg::TensorDyn`] only fits a `TensorDyn` parameter.
+/// Non-finite f64 values are rejected at call time.
 #[derive(Clone, Debug)]
 pub enum Arg {
     F64(f64),
@@ -116,6 +120,16 @@ pub enum Arg {
         rows: usize,
         cols: usize,
         data: Vec<f64>,
+    },
+    TensorBF16 {
+        rows: usize,
+        cols: usize,
+        data: Vec<u16>,
+    },
+    TensorFP16 {
+        rows: usize,
+        cols: usize,
+        data: Vec<u16>,
     },
     /// N02 runtime-shaped tensor (shape validated against data length).
     TensorDyn {
@@ -132,9 +146,31 @@ impl CheckedProgram<'_> {
             derivatives: &self.derivatives,
             fuel: Fuel(MAX_STEPS),
             output: String::new(),
+            worker: None,
         };
-        machine.call("main", Vec::new(), 0, &Span { start: 0, end: 0 })?;
-        Ok(machine.output)
+        match machine.call("main", Vec::new(), 0, &Span { start: 0, end: 0 }) {
+            Ok(_) => Ok(machine.output),
+            Err(e) if e.code == "E_EXIT" => Ok(machine.output),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn run_cuda(&self, worker: &Path) -> Result<String, Error> {
+        let span = Span { start: 0, end: 0 };
+        let session = super::device::Session::new(worker, &span)?;
+        let mut machine = Machine {
+            signatures: &self.signatures,
+            derivatives: &self.derivatives,
+            fuel: Fuel(MAX_STEPS),
+            output: String::new(),
+            worker: Some(super::device::Worker::Cuda(&session)),
+        };
+        let result = machine.call("main", Vec::new(), 0, &span);
+        let output = machine.output.clone();
+        drop(machine);
+        let cleanup = session.finish(&span);
+        result?;
+        cleanup?;
+        Ok(output)
     }
     /// Call any checked function with runtime arguments, returning buffered
     /// output (print text). Compile once via [`super::validate`], call many
@@ -146,7 +182,9 @@ impl CheckedProgram<'_> {
     /// — `Arg::F64` is only an `f64`, `Arg::I64` only an `i64`, `Arg::Bool`
     /// only a `bool`; no implicit numeric conversion is applied (SPEC:
     /// "Scalars do not implicitly convert"). `Arg::TensorF64` only fits a
-    /// `Tensor<f64,[R,C]>` parameter of exactly that static shape, and
+    /// `Tensor<f64,[R,C]>` parameter of exactly that static shape;
+    /// `Arg::TensorBF16` fits `Tensor<bf16,[R,C]>`;
+    /// `Arg::TensorFP16` fits `Tensor<f16,[R,C]>`;
     /// `Arg::TensorDyn` only a `TensorDyn` parameter; tensors are never
     /// reshaped or converted across kinds at this boundary. Tensor shape
     /// and finiteness are validated before any cell is copied: dimensions
@@ -155,6 +193,26 @@ impl CheckedProgram<'_> {
     /// a huge declared shape with tiny data fails without allocating.
     /// Every violation is an ordinary `Err` and nothing is executed.
     pub fn call(&self, name: &str, args: &[Arg]) -> Result<String, Error> {
+        self.call_on(name, args, None)
+    }
+    /// Like [`Self::call`], with one persistent CUDA session for device ops.
+    pub fn call_cuda(&self, name: &str, args: &[Arg], worker: &Path) -> Result<String, Error> {
+        let span = Span { start: 0, end: 0 };
+        let session = super::device::Session::new(worker, &span)?;
+        let result = self.call_on(name, args, Some(super::device::Worker::Cuda(&session)));
+        let cleanup = session.finish(&span);
+        match (result, cleanup) {
+            (Ok(out), Ok(())) => Ok(out),
+            (Err(e), _) => Err(e),
+            (Ok(_), Err(e)) => Err(e),
+        }
+    }
+    fn call_on(
+        &self,
+        name: &str,
+        args: &[Arg],
+        worker: Option<super::device::Worker<'_>>,
+    ) -> Result<String, Error> {
         let span = Span { start: 0, end: 0 };
         let function = self
             .signatures
@@ -182,6 +240,7 @@ impl CheckedProgram<'_> {
             derivatives: &self.derivatives,
             fuel: Fuel(MAX_STEPS),
             output: String::new(),
+            worker,
         };
         machine.call(name, values, 0, &span)?;
         Ok(machine.output)
@@ -257,6 +316,74 @@ fn bound_arg<'ast>(param: &str, ty: &Type, arg: &Arg, span: &Span) -> Result<Val
             copy.copy_from_slice(data);
             Ok(Value::Dyn(TensorData::fresh(shape.clone(), copy, span)?))
         }
+        (
+            Type::TensorBF16(rows, cols),
+            Arg::TensorBF16 {
+                rows: r,
+                cols: c,
+                data,
+            },
+        ) => {
+            if r != rows || c != cols {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!("parameter {param} expects tensor [{rows}, {cols}], found [{r}, {c}]"),
+                ));
+            }
+            let cells = tensor_cells(&[*r, *c], span)?;
+            if data.len() != cells {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!(
+                        "parameter {param} tensor data must have {cells} cells, found {}",
+                        data.len()
+                    ),
+                ));
+            }
+            let mut copy = allocate_bf16(cells, span)?;
+            copy.copy_from_slice(data);
+            Ok(Value::TensorBF16 {
+                rows: *r,
+                cols: *c,
+                data: copy,
+            })
+        }
+        (
+            Type::TensorFP16(rows, cols),
+            Arg::TensorFP16 {
+                rows: r,
+                cols: c,
+                data,
+            },
+        ) => {
+            if r != rows || c != cols {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!("parameter {param} expects tensor [{rows}, {cols}], found [{r}, {c}]"),
+                ));
+            }
+            let cells = tensor_cells(&[*r, *c], span)?;
+            if data.len() != cells {
+                return Err(error(
+                    span,
+                    "E_SHAPE",
+                    format!(
+                        "parameter {param} tensor data must have {cells} cells, found {}",
+                        data.len()
+                    ),
+                ));
+            }
+            let mut copy = allocate_fp16(cells, span)?;
+            copy.copy_from_slice(data);
+            Ok(Value::TensorFP16 {
+                rows: *r,
+                cols: *c,
+                data: copy,
+            })
+        }
         _ => Err(error(
             span,
             "E_TYPE",
@@ -271,6 +398,8 @@ fn arg_kind(arg: &Arg) -> &'static str {
         Arg::I64(_) => "i64",
         Arg::Bool(_) => "bool",
         Arg::TensorF64 { .. } => "Tensor<f64,[_,_]> tensor",
+        Arg::TensorBF16 { .. } => "Tensor<bf16,[_,_]> tensor",
+        Arg::TensorFP16 { .. } => "Tensor<f16,[_,_]> tensor",
         Arg::TensorDyn { .. } => "TensorDyn tensor",
     }
 }
@@ -536,7 +665,14 @@ impl<'ast> Machine<'_, 'ast> {
                     return Err(error(&expr.span, "E_MOVE", "move requires a local binding"));
                 };
                 let moved = env.take(name, &expr.span)?;
-                if !matches!(moved, Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_)) {
+                if !matches!(
+                    moved,
+                    Value::Str(_)
+                        | Value::Tensor { .. }
+                        | Value::TensorBF16 { .. }
+                        | Value::TensorFP16 { .. }
+                        | Value::Dyn(_)
+                ) {
                     return Err(error(
                         &expr.span,
                         "E_MOVE",
@@ -547,6 +683,10 @@ impl<'ast> Machine<'_, 'ast> {
             }
             ExprKind::Cast(to, x) => values::cast(to, self.eval(x, env, depth + 1)?, &expr.span),
             ExprKind::Neg(x) => values::negate(self.eval(x, env, depth + 1)?, &expr.span),
+            ExprKind::Not(x) => match self.eval(x, env, depth + 1)? {
+                Value::Bool(v) => Ok(Value::Bool(!v)),
+                _ => Err(error(&expr.span, "E_TYPE", "invalid logical not operand")),
+            },
             ExprKind::Call(name, args) => {
                 let mut values = Vec::new();
                 values
@@ -581,7 +721,7 @@ impl<'ast> Machine<'_, 'ast> {
                     .iter()
                     .map(|a| self.eval(a, env, depth + 1))
                     .collect::<Result<Vec<_>, _>>()?;
-                super::builtins::apply(*op, &values, &mut self.fuel, &expr.span)
+                super::builtins::apply_on(*op, &values, &mut self.fuel, &expr.span, self.worker)
             }
             ExprKind::Tensor(rows) => {
                 let cols = rows.first().map_or(0, Vec::len);
@@ -605,7 +745,7 @@ impl<'ast> Machine<'_, 'ast> {
             ExprKind::Binary(op, left, right) => {
                 let a = self.eval(left, env, depth + 1)?;
                 let b = self.eval(right, env, depth + 1)?;
-                values::binary(*op, a, b, &mut self.fuel, &expr.span)
+                values::binary_on(*op, a, b, &mut self.fuel, &expr.span, self.worker)
             }
         }
     }
