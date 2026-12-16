@@ -314,7 +314,11 @@ fn bound_arg<'ast>(param: &str, ty: &Type, arg: &Arg, span: &Span) -> Result<Val
             }
             let mut copy = allocate(cells, span)?;
             copy.copy_from_slice(data);
-            Ok(Value::Dyn(TensorData::fresh(shape.clone(), copy, span)?))
+            Ok(Value::Dyn(TensorData::fresh_f64(
+                shape.clone(),
+                copy,
+                span,
+            )?))
         }
         (
             Type::TensorBF16(rows, cols),

@@ -356,7 +356,7 @@ impl Executable {
                             // Runtime matmul shape errors surface in binary_on;
                             // charge the elementwise/output bound that fits.
                             let bound = if i.op == Matmul && a.rank() == 2 && b.rank() == 2 {
-                                area(a.shape[0], b.shape[1], span)?
+                                area(a.shape()[0], b.shape()[1], span)?
                             } else {
                                 a.elements()
                             };

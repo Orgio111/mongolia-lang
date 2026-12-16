@@ -192,32 +192,62 @@ impl Value<'_> {
                     t: &tensor::TensorData,
                     span: &Span,
                 ) -> Result<(), Error> {
-                    let shape = &t.shape;
-                    fn flat(
+                    let shape = t.shape();
+                    fn flat_f64(
                         t: &tensor::TensorData,
                         off: usize,
                         axis: usize,
                     ) -> Result<String, Error> {
-                        let dim = t.shape[axis];
-                        let stride = t.strides[axis];
+                        let dim = t.shape()[axis];
+                        let stride = t.strides()[axis];
                         let mut inner = String::new();
                         for i in 0..dim {
                             if i > 0 {
                                 inner.push_str(", ");
                             }
-                            if axis + 1 == t.shape.len() {
-                                let v = t.buffer[off + i * stride];
-                                inner.push_str(&format!("{v:?}"));
+                            if axis + 1 == t.shape().len() {
+                                let idx = off + i * stride;
+                                match t {
+                                    tensor::TensorData::F64 { buffer, .. } => {
+                                        inner.push_str(&format!("{:?}", buffer[idx]));
+                                    }
+                                    _ => {
+                                        return Err(error(
+                                            crate::engine::tensor::span_none_ref(),
+                                            "E_TYPE",
+                                            "expected f64 tensor",
+                                        ))
+                                    }
+                                }
                             } else {
-                                inner.push_str(&flat(t, off + i * stride, axis + 1)?);
+                                inner.push_str(&flat_f64(t, off + i * stride, axis + 1)?);
                             }
                         }
                         Ok(format!("[{inner}]"))
                     }
                     let text = if shape.is_empty() {
-                        format!("{:?}", t.buffer[t.offset])
+                        match t {
+                            tensor::TensorData::F64 { .. } => {
+                                format!("{:?}", t.get_f64(t.offset(), span).unwrap_or(0.0))
+                            }
+                            tensor::TensorData::BF16 { .. } => {
+                                format!("{:?}", t.get_bf16(t.offset(), span).unwrap_or(0))
+                            }
+                            tensor::TensorData::FP16 { .. } => {
+                                format!("{:?}", t.get_fp16(t.offset(), span).unwrap_or(0))
+                            }
+                        }
                     } else {
-                        flat(t, t.offset, 0)?
+                        match t {
+                            tensor::TensorData::F64 { .. } => flat_f64(t, t.offset(), 0)?,
+                            _ => {
+                                return Err(error(
+                                    crate::engine::tensor::span_none_ref(),
+                                    "E_TYPE",
+                                    "tensor print only supports f64",
+                                ))
+                            }
+                        }
                     };
                     append_output(out, &text, span)
                 }
@@ -278,9 +308,9 @@ pub(super) fn read<'a>(
             // Reading a dyn tensor materializes a dense copy (charged by
             // elements); views are not shared across reads.
             fuel.tick(t.elements(), span)?;
-            let dense = t.to_dense(span)?;
-            Ok(Value::Dyn(tensor::TensorData::fresh(
-                t.shape.clone(),
+            let dense = t.to_dense_f64(span)?;
+            Ok(Value::Dyn(tensor::TensorData::fresh_f64(
+                t.shape().to_vec(),
                 dense,
                 span,
             )?))
@@ -1090,90 +1120,269 @@ pub(super) fn binary_on<'a>(
             }
         }
         (Value::Dyn(a), Value::Dyn(b)) => {
-            // Rank-2 dynamic tensors dispatch to the device exactly like
-            // static tensors (dense operands, same opcodes). Rank 1/3/4
-            // has no device kernel: an explicit device run fails loudly,
-            // never silently computes on CPU (WebGPU transpose-only worker
-            // rejects every arithmetic opcode with E_WEBGPU).
-            let device_ad =
-                |t: &tensor::TensorData| -> Result<Vec<f64>, Error> { t.to_dense(span) };
-            if op == '@' {
-                if a.rank() != 2 || b.rank() != 2 {
-                    return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
-                }
-                let (m, k, j, n) = (a.shape[0], a.shape[1], b.shape[0], b.shape[1]);
-                if k != j {
-                    return Err(error(
-                        span,
-                        "E_SHAPE",
-                        format!("[{m}, {k}] @ [{j}, {n}]: inner dimensions {k} and {j} are incompatible"),
-                    ));
-                }
-                let size = tensor::area(m, n, span)?;
-                let cost = size
-                    .checked_mul(k)
-                    .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
-                fuel.tick(cost, span)?;
-                let ad = a.to_dense(span)?;
-                let bd = b.to_dense(span)?;
-                let mut data = allocate(size, span)?;
-                if let Some(path) = worker {
-                    super::device::compute(path, [5, m, k, n], &ad, &bd, &mut data, span)?;
-                } else {
-                    for (left_row, output) in ad.chunks_exact(k).zip(data.chunks_exact_mut(n)) {
-                        for (&left, right_row) in left_row.iter().zip(bd.chunks_exact(n)) {
-                            for (cell, &right) in output.iter_mut().zip(right_row) {
-                                *cell += left * right;
+            // Dynamic-rank tensors dispatch to the device for supported dtypes.
+            // Mismatched dtypes are rejected explicitly.
+            match (a.dtype(), b.dtype()) {
+                (tensor::TensorDtype::F64, tensor::TensorDtype::F64) => {
+                    let device_ad = |t: &tensor::TensorData| -> Result<Vec<f64>, Error> {
+                        t.to_dense_f64(span)
+                    };
+                    if op == '@' {
+                        if a.rank() != 2 || b.rank() != 2 {
+                            return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
+                        }
+                        let (m, k, j, n) = (a.shape()[0], a.shape()[1], b.shape()[0], b.shape()[1]);
+                        if k != j {
+                            return Err(error(
+                                span,
+                                "E_SHAPE",
+                                format!("[{m}, {k}] @ [{j}, {n}]: inner dimensions {k} and {j} are incompatible"),
+                            ));
+                        }
+                        let size = tensor::area(m, n, span)?;
+                        let cost = size
+                            .checked_mul(k)
+                            .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
+                        fuel.tick(cost, span)?;
+                        let ad = a.to_dense_f64(span)?;
+                        let bd = b.to_dense_f64(span)?;
+                        let mut data = allocate(size, span)?;
+                        if let Some(path) = worker {
+                            super::device::compute(path, [5, m, k, n], &ad, &bd, &mut data, span)?;
+                        } else {
+                            for (left_row, output) in
+                                ad.chunks_exact(k).zip(data.chunks_exact_mut(n))
+                            {
+                                for (&left, right_row) in left_row.iter().zip(bd.chunks_exact(n)) {
+                                    for (cell, &right) in output.iter_mut().zip(right_row) {
+                                        *cell += left * right;
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                Ok(Value::Dyn(tensor::TensorData::fresh(
-                    vec![m, n],
-                    data,
-                    span,
-                )?))
-            } else {
-                if a.shape != b.shape {
-                    return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
-                }
-                let n = a.elements();
-                fuel.tick(n, span)?;
-                let ad = device_ad(&a)?;
-                let bd = device_ad(&b)?;
-                let mut data = allocate(n, span)?;
-                if let Some(path) = worker {
-                    if a.rank() != 2 {
-                        return Err(path.device_error(
+                        Ok(Value::Dyn(tensor::TensorData::fresh_f64(
+                            vec![m, n],
+                            data,
                             span,
-                            "dynamic-rank tensor arithmetic above rank 2 has no device kernel; run on CPU",
-                        ));
-                    }
-                    let opcode = match op {
-                        '+' => 1,
-                        '-' => 2,
-                        '*' => 3,
-                        '/' => 4,
-                        _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
-                    };
-                    super::device::compute(
-                        path,
-                        [opcode, a.shape[0], a.shape[1], a.shape[1]],
-                        &ad,
-                        &bd,
-                        &mut data,
-                        span,
-                    )?;
-                } else {
-                    for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
-                        *out = float_op(op, *x, *y);
+                        )?))
+                    } else {
+                        if a.shape() != b.shape() {
+                            return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
+                        }
+                        let n = a.elements();
+                        fuel.tick(n, span)?;
+                        let ad = device_ad(&a)?;
+                        let bd = device_ad(&b)?;
+                        let mut data = allocate(n, span)?;
+                        if let Some(path) = worker {
+                            let opcode = match op {
+                                '+' => 1,
+                                '-' => 2,
+                                '*' => 3,
+                                '/' => 4,
+                                _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                            };
+                            // Rank-2 elementwise uses classic header; dynamic-rank uses new header
+                            let header = if a.rank() == 2 {
+                                [opcode, a.shape()[0], a.shape()[1], a.shape()[1]]
+                            } else {
+                                let shape = a.shape();
+                                let mut h = [opcode, a.rank(), 0, 0];
+                                for (i, &d) in shape.iter().enumerate().take(4) {
+                                    h[i + 2] = d;
+                                }
+                                h
+                            };
+                            super::device::compute(path, header, &ad, &bd, &mut data, span)?;
+                        } else {
+                            for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
+                                *out = float_op(op, *x, *y);
+                            }
+                        }
+                        Ok(Value::Dyn(tensor::TensorData::fresh_f64(
+                            a.shape().to_vec(),
+                            data,
+                            span,
+                        )?))
                     }
                 }
-                Ok(Value::Dyn(tensor::TensorData::fresh(
-                    a.shape.clone(),
-                    data,
+                (tensor::TensorDtype::BF16, tensor::TensorDtype::BF16) => {
+                    if op == '@' {
+                        if a.rank() != 2 || b.rank() != 2 {
+                            return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
+                        }
+                        let (m, k, j, n) = (a.shape()[0], a.shape()[1], b.shape()[0], b.shape()[1]);
+                        if k != j {
+                            return Err(error(
+                                span,
+                                "E_SHAPE",
+                                format!("[{m}, {k}] @ [{j}, {n}]: inner dimensions {k} and {j} are incompatible"),
+                            ));
+                        }
+                        let size = tensor::area(m, n, span)?;
+                        let cost = size
+                            .checked_mul(k)
+                            .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
+                        fuel.tick(cost, span)?;
+                        let ad = a.to_dense_bf16(span)?;
+                        let bd = b.to_dense_bf16(span)?;
+                        let mut data = allocate_bf16(size, span)?;
+                        if let Some(path) = worker {
+                            // BF16 matmul uses opcode 13 (5 + 8)
+                            super::device::compute(path, [13, m, k, n], &ad, &bd, &mut data, span)?;
+                        } else {
+                            for i in 0..m {
+                                for j in 0..n {
+                                    let mut sum = 0.0f32;
+                                    for l in 0..k {
+                                        sum += f32_from_bf16(ad[i * k + l])
+                                            * f32_from_bf16(bd[l * n + j]);
+                                    }
+                                    data[i * n + j] = bf16_from_f32(sum);
+                                }
+                            }
+                        }
+                        Ok(Value::Dyn(tensor::TensorData::fresh_bf16(
+                            vec![m, n],
+                            data,
+                            span,
+                        )?))
+                    } else {
+                        if a.shape() != b.shape() {
+                            return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
+                        }
+                        let n = a.elements();
+                        fuel.tick(n, span)?;
+                        let ad = a.to_dense_bf16(span)?;
+                        let bd = b.to_dense_bf16(span)?;
+                        let mut data = allocate_bf16(n, span)?;
+                        if let Some(path) = worker {
+                            let opcode = match op {
+                                '+' => 9,
+                                '-' => 10,
+                                '*' => 11,
+                                '/' => 12,
+                                _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                            };
+                            // BF16 elementwise: rank-2 uses classic header, dynamic-rank uses new header
+                            let header = if a.rank() == 2 {
+                                [opcode, a.shape()[0], a.shape()[1], a.shape()[1]]
+                            } else {
+                                let shape = a.shape();
+                                let mut h = [opcode, a.rank(), 0, 0];
+                                for (i, &d) in shape.iter().enumerate().take(4) {
+                                    h[i + 2] = d;
+                                }
+                                h
+                            };
+                            super::device::compute(path, header, &ad, &bd, &mut data, span)?;
+                        } else {
+                            for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
+                                *out = bf16_from_f32(float_op_f32(
+                                    op,
+                                    f32_from_bf16(*x),
+                                    f32_from_bf16(*y),
+                                ));
+                            }
+                        }
+                        Ok(Value::Dyn(tensor::TensorData::fresh_bf16(
+                            a.shape().to_vec(),
+                            data,
+                            span,
+                        )?))
+                    }
+                }
+                (tensor::TensorDtype::FP16, tensor::TensorDtype::FP16) => {
+                    if op == '@' {
+                        if a.rank() != 2 || b.rank() != 2 {
+                            return Err(error(span, "E_SHAPE", "@ requires two rank-2 tensors"));
+                        }
+                        let (m, k, j, n) = (a.shape()[0], a.shape()[1], b.shape()[0], b.shape()[1]);
+                        if k != j {
+                            return Err(error(
+                                span,
+                                "E_SHAPE",
+                                format!("[{m}, {k}] @ [{j}, {n}]: inner dimensions {k} and {j} are incompatible"),
+                            ));
+                        }
+                        let size = tensor::area(m, n, span)?;
+                        let cost = size
+                            .checked_mul(k)
+                            .ok_or_else(|| error(span, "E_LIMIT", "matrix work overflow"))?;
+                        fuel.tick(cost, span)?;
+                        let ad = a.to_dense_fp16(span)?;
+                        let bd = b.to_dense_fp16(span)?;
+                        let mut data = allocate_fp16(size, span)?;
+                        if let Some(path) = worker {
+                            // FP16 matmul uses opcode 21 (5 + 16)
+                            super::device::compute(path, [21, m, k, n], &ad, &bd, &mut data, span)?;
+                        } else {
+                            for i in 0..m {
+                                for j in 0..n {
+                                    let mut sum = 0.0f32;
+                                    for l in 0..k {
+                                        sum += f32_from_f16(ad[i * k + l])
+                                            * f32_from_f16(bd[l * n + j]);
+                                    }
+                                    data[i * n + j] = f16_from_f32(sum);
+                                }
+                            }
+                        }
+                        Ok(Value::Dyn(tensor::TensorData::fresh_fp16(
+                            vec![m, n],
+                            data,
+                            span,
+                        )?))
+                    } else {
+                        if a.shape() != b.shape() {
+                            return Err(error(span, "E_SHAPE", "elementwise shapes differ"));
+                        }
+                        let n = a.elements();
+                        fuel.tick(n, span)?;
+                        let ad = a.to_dense_fp16(span)?;
+                        let bd = b.to_dense_fp16(span)?;
+                        let mut data = allocate_fp16(n, span)?;
+                        if let Some(path) = worker {
+                            let opcode = match op {
+                                '+' => 17,
+                                '-' => 18,
+                                '*' => 19,
+                                '/' => 20,
+                                _ => return Err(error(span, "E_TYPE", "invalid tensor operation")),
+                            };
+                            // FP16 elementwise: rank-2 uses classic header, dynamic-rank uses new header
+                            let header = if a.rank() == 2 {
+                                [opcode, a.shape()[0], a.shape()[1], a.shape()[1]]
+                            } else {
+                                let shape = a.shape();
+                                let mut h = [opcode, a.rank(), 0, 0];
+                                for (i, &d) in shape.iter().enumerate().take(4) {
+                                    h[i + 2] = d;
+                                }
+                                h
+                            };
+                            super::device::compute(path, header, &ad, &bd, &mut data, span)?;
+                        } else {
+                            for ((out, x), y) in data.iter_mut().zip(&ad).zip(&bd) {
+                                *out = f16_from_f32(float_op_f32(
+                                    op,
+                                    f32_from_f16(*x),
+                                    f32_from_f16(*y),
+                                ));
+                            }
+                        }
+                        Ok(Value::Dyn(tensor::TensorData::fresh_fp16(
+                            a.shape().to_vec(),
+                            data,
+                            span,
+                        )?))
+                    }
+                }
+                _ => Err(error(
                     span,
-                )?))
+                    "E_TYPE",
+                    "mixed-dtype tensor arithmetic is not supported",
+                )),
             }
         }
         _ => Err(error(span, "E_TYPE", "invalid arithmetic operands")),

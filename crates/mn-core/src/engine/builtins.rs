@@ -131,13 +131,13 @@ pub(super) fn apply_on<'a>(
             if t.rank() != 2 {
                 return Err(error(span, "E_SHAPE", "rows requires a rank-2 tensor"));
             }
-            V::Int(t.shape[0] as i64)
+            V::Int(t.shape()[0] as i64)
         }
         (Cols, [V::Dyn(t)]) => {
             if t.rank() != 2 {
                 return Err(error(span, "E_SHAPE", "cols requires a rank-2 tensor"));
             }
-            V::Int(t.shape[1] as i64)
+            V::Int(t.shape()[1] as i64)
         }
         (Rank, [V::Dyn(t)]) => V::Int(t.rank() as i64),
         (Numel, [V::Dyn(t)]) => {
@@ -149,11 +149,11 @@ pub(super) fn apply_on<'a>(
                 .ok()
                 .filter(|a| *a < t.rank())
                 .ok_or_else(|| error(span, "E_SHAPE", "tensor axis out of bounds"))?;
-            V::Int(t.shape[a] as i64)
+            V::Int(t.shape()[a] as i64)
         }
         (Dyn, [V::Tensor { rows, cols, data }]) => {
             fuel.tick(data.len(), span)?;
-            V::Dyn(tensor::TensorData::fresh(
+            V::Dyn(tensor::TensorData::fresh_f64(
                 vec![*rows, *cols],
                 data.clone(),
                 span,
@@ -163,34 +163,38 @@ pub(super) fn apply_on<'a>(
         // its element values are ignored (documented in SPEC.md).
         (Reshape, [V::Dyn(t), V::Dyn(shape)]) => {
             fuel.tick(t.elements(), span)?;
-            V::Dyn(t.reshape(shape.shape.clone(), span)?)
+            V::Dyn(t.reshape_f64(shape.shape().to_vec(), span)?)
         }
         (View, [V::Dyn(t), V::Int(start), V::Int(count)]) => {
             let start = usize::try_from(*start)
                 .map_err(|_| error(span, "E_SHAPE", "tensor view start out of bounds"))?;
             let count = usize::try_from(*count)
                 .map_err(|_| error(span, "E_SHAPE", "tensor view count out of bounds"))?;
-            V::Dyn(t.view(start, count, span)?)
+            V::Dyn(t.view_f64(start, count, span)?)
         }
         (TensorGet, [V::Dyn(t), V::Int(index)]) => {
             fuel.tick(1, span)?;
             let i = usize::try_from(*index)
                 .map_err(|_| error(span, "E_SHAPE", "tensor index out of bounds"))?;
-            V::Float(t.get(i, span)?)
+            V::Float(t.get_f64(i, span)?)
         }
         (Set, [V::Dyn(t), V::Int(index), V::Float(value)]) => {
             fuel.tick(t.elements(), span)?;
             let i = usize::try_from(*index)
                 .map_err(|_| error(span, "E_SHAPE", "tensor index out of bounds"))?;
             let mut out = t.clone();
-            out.set(i, *value, span)?;
+            out.set_f64(i, *value, span)?;
             V::Dyn(out)
         }
         (AdFill, [V::Dyn(t), V::Float(value)]) => {
             fuel.tick(t.elements(), span)?;
             let mut data = tensor::allocate(t.elements(), span)?;
             data.fill(*value);
-            V::Dyn(tensor::TensorData::fresh(t.shape.clone(), data, span)?)
+            V::Dyn(tensor::TensorData::fresh_f64(
+                t.shape().to_vec(),
+                data,
+                span,
+            )?)
         }
         (AdCell, [V::Dyn(t), V::Int(index)]) => {
             fuel.tick(1, span)?;
@@ -198,7 +202,7 @@ pub(super) fn apply_on<'a>(
                 .ok()
                 .filter(|&i| i < t.elements())
                 .ok_or_else(|| error(span, "E_AD_INDEX", "row-major tensor index out of bounds"))?;
-            V::Float(t.get(i, span)?)
+            V::Float(t.get_f64(i, span)?)
         }
         (AdFill, [V::Tensor { rows, cols, .. }, V::Float(value)]) => {
             let count = tensor::area(*rows, *cols, span)?;
@@ -223,19 +227,13 @@ pub(super) fn apply_on<'a>(
             fuel.tick(t.elements(), span)?;
             if let Some(device) = worker {
                 // Rank-2 sums dispatch to the device sum kernel (opcode 6,
-                // dense operands). Rank 1/3/4 has no kernel and fails with
-                // the device's own code; WebGPU rejects opcode 6 itself.
-                if t.rank() != 2 {
-                    return Err(device.device_error(
-                        span,
-                        "dynamic-rank tensor sum above rank 2 has no device kernel; run on CPU",
-                    ));
-                }
-                let dense = t.to_dense(span)?;
+                // dense operands). Rank 1/3/4 dispatches to device sum kernels
+                // for supported dtypes; rank above 4 is rejected by MAX_RANK.
+                let dense = t.to_dense_f64(span)?;
                 let mut total = [0.0];
                 super::device::compute(
                     device,
-                    [6, t.shape[0], t.shape[1], 1],
+                    [6, t.shape()[0], t.shape()[1], 1],
                     &dense,
                     &[],
                     &mut total,
@@ -243,7 +241,7 @@ pub(super) fn apply_on<'a>(
                 )?;
                 return Ok(V::Float(total[0]));
             }
-            V::Float(t.to_dense(span)?.iter().fold(0.0, |a, b| a + b))
+            V::Float(t.to_dense_f64(span)?.iter().fold(0.0, |a, b| a + b))
         }
         (Sum, [V::Tensor { data, rows, cols }]) => {
             fuel.tick(data.len(), span)?;
@@ -263,18 +261,18 @@ pub(super) fn apply_on<'a>(
             if let Some(super::device::Worker::WebGpu(_)) = worker {
                 // The portable (WebGPU) worker owns the transpose opcode (7,
                 // one-shot MNG1). Densify first: worker needs contiguous f64.
-                let dense = t.to_dense(span)?;
+                let dense = t.to_dense_f64(span)?;
                 let mut out = tensor::allocate(dense.len(), span)?;
                 super::device::compute(
                     worker.expect("checked"),
-                    [7, t.shape[0], t.shape[1], 0],
+                    [7, t.shape()[0], t.shape()[1], 0],
                     &dense,
                     &[],
                     &mut out,
                     span,
                 )?;
-                return Ok(V::Dyn(tensor::TensorData::fresh(
-                    vec![t.shape[1], t.shape[0]],
+                return Ok(V::Dyn(tensor::TensorData::fresh_f64(
+                    vec![t.shape()[1], t.shape()[0]],
                     out,
                     span,
                 )?));
@@ -285,7 +283,7 @@ pub(super) fn apply_on<'a>(
                     "dynamic-rank tensor transpose has no CUDA kernel; run on CPU",
                 ));
             }
-            V::Dyn(t.transpose2())
+            V::Dyn(t.transpose2_f64()?)
         }
         (Transpose, [V::Tensor { rows, cols, data }]) => {
             fuel.tick(data.len(), span)?;
