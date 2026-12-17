@@ -1,0 +1,121 @@
+module std::ai::distill;
+import std::collections as c;
+import std::error as e;
+import std::math as math;
+import std::ai::bitlinear as b;
+
+// Binary logits are differences (class 1 minus class 0). Keep the small
+// softplus correction separate so saturated KL never takes log(0).
+fn softplus(x: f64) -> f64 {
+    let mut peak = 0.0;
+    if x > 0.0 { peak = x; }
+    let tail = math::exp(x - peak - peak);
+    if 1.0 + tail == 1.0 { return peak + tail; }
+    return peak + math::log(1.0 + tail);
+}
+
+fn valid_mix(temp: f64, alpha: f64) -> bool {
+    if temp < 0.000001 { return false; }
+    if temp > 1000000.0 { return false; }
+    if alpha < 0.0 { return false; }
+    return alpha <= 1.0;
+}
+
+// alpha weights T^2 KL(teacher || student); hard CE always uses T=1.
+// Invalid scalar arguments and invalid sequence losses return -1.
+pub fn token_loss(student: f64, teacher: f64, label: i64, temp: f64, alpha: f64) -> f64 {
+    if valid_mix(temp, alpha) == false { return -1.0; }
+    if label < 0 { return -1.0; }
+    if label > 1 { return -1.0; }
+    let s = student / temp;
+    let q = teacher / temp;
+    let mut kl = b::sigmoid(q) * (softplus(-s) - softplus(-q)) + b::sigmoid(-q) * (softplus(s) - softplus(q));
+    if kl < 0.0 { kl = 0.0; }
+    return alpha * temp * temp * kl + (1.0 - alpha) * softplus((1.0 - 2.0 * f64(label)) * student);
+}
+
+fn at(v: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(v, i), -1);
+}
+
+fn binary(x: i64) -> bool {
+    if x == 0 { return true; }
+    return x == 1;
+}
+
+// Row t is frozen teacher log-odds after tokens[0..=t], in units of
+// scale. Mask t supervises tokens[t+1]. Zero masks retain prompt context.
+// Result: active count, or 1 shape, 2 token, 3 mask, 4 empty, 5 config.
+pub fn validate(tokens: Vec<i64>, teacher: Vec<i64>, mask: Vec<i64>, scale: f64, temp: f64, alpha: f64) -> Result<i64,i64> {
+    if valid_mix(temp, alpha) == false { return e::err(5); }
+    if scale <= 0.0 { return e::err(5); }
+    if (c::len(tokens) == c::len(mask) + 1) == false { return e::err(1); }
+    if (c::len(teacher) == c::len(mask)) == false { return e::err(1); }
+    return check_rows(tokens, mask, 0, 0);
+}
+
+fn check_rows(tokens: Vec<i64>, mask: Vec<i64>, t: i64, count: i64) -> Result<i64,i64> {
+    if binary(at(tokens, t)) == false { return e::err(2); }
+    if t == c::len(mask) {
+        if count == 0 { return e::err(4); }
+        return e::ok(count);
+    }
+    let active = at(mask, t);
+    if binary(active) == false { return e::err(3); }
+    return check_rows(tokens, mask, t + 1, count + active);
+}
+
+// Two independent bigram logits. A negative row selects loss, otherwise
+// accumulate the derivative for just that context, normalized by ALL active rows.
+fn reduce(tokens: Vec<i64>, teacher: Vec<i64>, mask: Vec<i64>, scale: f64, temp: f64, alpha: f64, w0: f64, w1: f64, row: i64, t: i64, total: f64) -> f64 {
+    if t == c::len(mask) { return total; }
+    let mut sum = total;
+    if at(mask, t) == 1 {
+        let context = at(tokens, t);
+        let mut z = w0;
+        if context == 1 { z = w1; }
+        let q = f64(at(teacher, t)) * scale;
+        let y = at(tokens, t + 1);
+        if row < 0 {
+            sum = sum + token_loss(z, q, y, temp, alpha);
+        } else {
+            if row == context {
+                let soft = temp * (b::sigmoid(z / temp) - b::sigmoid(q / temp));
+                sum = sum + alpha * soft + (1.0 - alpha) * (b::sigmoid(z) - f64(y));
+            }
+        }
+    }
+    return reduce(tokens, teacher, mask, scale, temp, alpha, w0, w1, row, t + 1, sum);
+}
+
+pub fn loss(tokens: Vec<i64>, teacher: Vec<i64>, mask: Vec<i64>, scale: f64, temp: f64, alpha: f64, w0: f64, w1: f64) -> f64 {
+    let n = e::recover(validate(tokens, teacher, mask, scale, temp, alpha), 0);
+    if n == 0 { return -1.0; }
+    return reduce(tokens, teacher, mask, scale, temp, alpha, w0, w1, -1, 0, 0.0) / f64(n);
+}
+
+// Call once per context (0 and 1) to obtain both reusable student weights.
+// Invalid batches or training controls leave the initial weight unchanged.
+pub fn train(tokens: Vec<i64>, teacher: Vec<i64>, mask: Vec<i64>, scale: f64, temp: f64, alpha: f64, row: i64, initial: f64, rate: f64, steps: i64) -> f64 {
+    if binary(row) == false { return initial; }
+    if rate <= 0.0 { return initial; }
+    let n = e::recover(validate(tokens, teacher, mask, scale, temp, alpha), 0);
+    if n == 0 { return initial; }
+    return fit(tokens, teacher, mask, scale, temp, alpha, row, initial, rate / f64(n), steps);
+}
+
+fn fit(tokens: Vec<i64>, teacher: Vec<i64>, mask: Vec<i64>, scale: f64, temp: f64, alpha: f64, row: i64, w: f64, step: f64, left: i64) -> f64 {
+    if left <= 0 { return w; }
+    let g = reduce(tokens, teacher, mask, scale, temp, alpha, w, w, row, 0, 0.0);
+    return fit(tokens, teacher, mask, scale, temp, alpha, row, w - step * g, step, left - 1);
+}
+
+// Offline sequence teaching: prompt followed by teacher-generated tokens.
+// No teacher inference or logits required; mask doubles as unused soft rows.
+pub fn train_sequence(tokens: Vec<i64>, mask: Vec<i64>, row: i64, initial: f64, rate: f64, steps: i64) -> f64 {
+    return train(tokens, mask, mask, 1.0, 1.0, 0.0, row, initial, rate, steps);
+}
+
+pub fn sequence_loss(tokens: Vec<i64>, mask: Vec<i64>, w0: f64, w1: f64) -> f64 {
+    return loss(tokens, mask, mask, 1.0, 1.0, 0.0, w0, w1);
+}

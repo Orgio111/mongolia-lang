@@ -64,13 +64,30 @@ operations! {
 46 Set "std::tensor::set" (3),
 47 Numel "std::tensor::numel" (1),
 48 Dyn "std::tensor::dyn" (1),
-49 ByteAt "std::string::byte_at" (2)
+49 ByteAt "std::string::byte_at" (2),
+50 StrMap "std::collections::str_map" (0),
+51 ByteVec "std::collections::byte_vec" (0),
+52 ToBytes "std::collections::bytes" (1),
+53 FromBytes "std::string::from_bytes" (1),
+54 Args "std::process::args" (0),
+55 Exit "std::process::exit" (1),
+56 ReadFile "std::io::read_file" (1),
+57 WriteFile "std::io::write_file" (2)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
         use Builtin::*;
         let ty = match (self, args) {
-            (Assert, [Bool]) => Unit,
+            (Assert, [Bool]) | (Exit, [I64]) => Unit,
+            (StrMap, []) | (Put, [MapStrI64, String, I64]) => MapStrI64,
+            (Lookup, [MapStrI64, String]) | (Get, [VectorU8, I64]) => OptionI64,
+            (Length, [MapStrI64 | VectorU8]) => I64,
+            (ByteVec | Args, [])
+            | (ToBytes, [VectorI64])
+            | (Push, [VectorU8, I64])
+            | (ReadFile, [String]) => VectorU8,
+            (FromBytes, [VectorU8]) => String,
+            (WriteFile, [String, VectorU8]) => Bool,
             (ArrayLiteral, x) if x.len() <= COLLECTION_LIMIT && x.iter().all(|t| *t == I64) => {
                 Array(x.len())
             }

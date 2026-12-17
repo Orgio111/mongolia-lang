@@ -211,9 +211,7 @@ impl CheckedProgram<'_> {
     /// Create a persistent CUDA session whose worker process (and
     /// session-resident device buffer pool) stays alive across multiple
     /// [`PersistentCudaSession::call_cuda`] invocations.
-    /// Tensors remain device-resident between calls; only the call arguments
-    /// are re-serialized. Use [`PersistentCudaSession::close`] to release
-    /// device memory. Device memory is not re-allocated per call.
+    /// Allocations can be reused; each operation still transfers inputs and outputs.
     pub fn persistent_cuda_session(&self, worker: &Path) -> Result<PersistentCudaSession, Error> {
         let span = Span { start: 0, end: 0 };
         PersistentCudaSession::new(worker, &span)
@@ -261,14 +259,14 @@ impl CheckedProgram<'_> {
 
 /// A CUDA session whose worker process (and session-resident device buffer
 /// pool) stays alive across multiple [`call_cuda`](Self::call_cuda)
-/// invocations. Tensors remain device-resident between calls; only the call
-/// arguments are re-serialized. Device memory is not re-allocated per call.
+/// invocations. Scratch allocations persist, not tensor values.
 /// Use [`close`](Self::close) to release device memory.
 pub struct PersistentCudaSession {
     session: super::device::Session,
 }
 
 impl PersistentCudaSession {
+    pub const WORK_LIMIT: usize = MAX_STEPS;
     /// Create a persistent CUDA session connected to `worker`.
     pub fn new(worker: &Path, span: &Span) -> Result<Self, Error> {
         Ok(Self {

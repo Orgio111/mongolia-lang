@@ -38,9 +38,7 @@
 //! the current document). Checksum + directory validation come from
 //! the MNMF reader; corrupt files are rejected, never partially used.
 //!
-//! Scratch hygiene: callers pass a scratch directory for temporary
-//! artifacts; [`cleanup_scratch`] removes them and is called on every
-//! exit path of the training loop (success, error, and resume).
+//! Training uses only in-memory intermediates.
 
 use crate::Backend;
 use mn_core::{
@@ -49,7 +47,6 @@ use mn_core::{
     model_format::{self, Model, TensorRecord},
 };
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
 
 /// Weight vector layout (all f64):
 ///   0..=10   GRU: wz wr wn uz ur un bz br bn (9) + bias terms folded 8..10
@@ -243,6 +240,12 @@ impl NexusState {
         let step = get_scalar(&model, "optim/step")?;
         let cursor = get_scalar(&model, "data/cursor")?;
         let offset = get_scalar(&model, "data/offset")?;
+        if step > MAX_STEPS as f64
+            || cursor >= crate::dataset::MAX_DOCUMENTS as f64
+            || offset >= 1024.0
+        {
+            return Err("invalid nexus checkpoint counters".into());
+        }
         let state = Self {
             weights,
             m,
@@ -262,6 +265,9 @@ fn get_scalar(model: &Model, name: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("MNMF missing tensor {name}"))?;
     if !t.shape.is_empty() || t.data.len() != 1 || !t.data[0].is_finite() {
         return Err(format!("MNMF tensor {name} is not a finite scalar"));
+    }
+    if t.data[0] < 0.0 || t.data[0].fract() != 0.0 {
+        return Err(format!("invalid checkpoint counter {name}"));
     }
     Ok(t.data[0])
 }
@@ -582,45 +588,12 @@ pub(crate) fn generate_incremental(
     Ok(generated)
 }
 
-/// Remove scratch artifacts created by training. Called on all paths.
-pub(crate) fn cleanup_scratch(dir: &Path) -> Result<(), String> {
-    if !dir.exists() {
-        return Ok(());
-    }
-    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        } else {
-            std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-    }
-    std::fs::remove_dir(dir).map_err(|e| format!("{}: {}", dir.display(), e))
-}
-
-/// Run the reference training loop. `documents` is the bounded corpus
-/// (from `dataset::ByteDataset`), concatenated with the dataset cursor
-/// threaded across steps. Scratch files (if any) under `scratch_dir`
-/// are removed before returning, on success and on error.
+/// Train in memory without shared temporary directories.
 pub(crate) fn train(
     state: &mut NexusState,
     documents: &[Vec<u8>],
     cfg: &Config,
     backend: Backend,
-    scratch_dir: &Path,
-) -> Result<f64, String> {
-    let run = train_inner(state, documents, cfg, backend, scratch_dir);
-    let _ = cleanup_scratch(scratch_dir);
-    run
-}
-
-fn train_inner(
-    state: &mut NexusState,
-    documents: &[Vec<u8>],
-    cfg: &Config,
-    backend: Backend,
-    scratch_dir: &Path,
 ) -> Result<f64, String> {
     state.validate()?;
     if documents.is_empty() {
@@ -630,9 +603,6 @@ fn train_inner(
     if corpus.len() > MAX_BYTES {
         return Err("nexus corpus exceeds the literal bound".into());
     }
-    std::fs::create_dir_all(scratch_dir).map_err(|e| format!("{}: {e}", scratch_dir.display()))?;
-    let marker: PathBuf = scratch_dir.join("writing.tmp");
-    std::fs::write(&marker, b"nexus").map_err(|e| format!("{}: {e}", marker.display()))?;
 
     let model = NexusModel::new(&corpus, cfg.patch, backend, true)?;
     let mut loss = f64::NAN;
@@ -665,12 +635,8 @@ pub(crate) fn train_sft(
     patch: i64,
     backend: Backend,
     cfg: &Config,
-    scratch_dir: &Path,
 ) -> Result<f64, String> {
     state.validate()?;
-    std::fs::create_dir_all(scratch_dir).map_err(|e| format!("{}: {e}", scratch_dir.display()))?;
-    let marker: PathBuf = scratch_dir.join("writing.tmp");
-    std::fs::write(&marker, b"nexus").map_err(|e| format!("{}: {e}", marker.display()))?;
 
     let model = NexusModel::with_source(source, patch, backend)?;
     let mut loss = f64::NAN;
@@ -682,7 +648,6 @@ pub(crate) fn train_sft(
         state.update(&gradient, cfg.rate)?;
         loss = l;
     }
-    let _ = cleanup_scratch(scratch_dir);
     if !loss.is_finite() {
         return Err("nexus sft training produced no finite loss".into());
     }
@@ -716,13 +681,12 @@ mod tests {
             ..Config::default()
         };
         let scratch = std::env::temp_dir().join("mn-nexus-n20-test");
-        let _ = std::fs::remove_dir_all(&scratch);
         let mut a = NexusState::new(7);
         let corpus = flatten(&docs, cfg.horizon);
         let model = NexusModel::new(&corpus, cfg.patch, Backend::Interpreter, true).unwrap();
         let (l0, _) = model.evaluate(&a.weights, true).unwrap();
         let _ = l0;
-        let loss = train(&mut a, &docs, &cfg, Backend::Interpreter, &scratch).unwrap();
+        let loss = train(&mut a, &docs, &cfg, Backend::Interpreter).unwrap();
         assert!(loss.is_finite());
         assert!(!scratch.exists(), "scratch must be cleaned");
         // MNMF round-trip (export = checkpoint)
@@ -731,10 +695,9 @@ mod tests {
         assert_eq!(a.weights, b.weights);
         assert_eq!(a.step, b.step);
         // Resume continues training
-        let loss2 = train(&mut b, &docs, &cfg, Backend::Interpreter, &scratch).unwrap();
+        let loss2 = train(&mut b, &docs, &cfg, Backend::Interpreter).unwrap();
         assert!(loss2.is_finite());
         assert!(!scratch.exists());
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     #[test]
@@ -748,6 +711,21 @@ mod tests {
         let (lv, gv) = v.evaluate(&w, true).unwrap();
         assert_eq!(li, lv);
         assert_eq!(gi, gv);
+    }
+
+    #[test]
+    fn invalid_counters_with_valid_crc() {
+        let bytes = NexusState::new(1).to_mnmf().unwrap();
+        for (name, value) in [
+            ("optim/step", -1.),
+            ("optim/step", 1.5),
+            ("data/offset", 1024.),
+            ("data/cursor", 1e30),
+        ] {
+            let mut m = model_format::read_model(&bytes, &[ARCH]).unwrap();
+            m.tensors.iter_mut().find(|t| t.name == name).unwrap().data[0] = value;
+            assert!(NexusState::from_mnmf(&model_format::write_model(&m).unwrap()).is_err());
+        }
     }
 
     #[test]
@@ -800,14 +778,11 @@ mod tests {
             rate: 0.05,
             ..Config::default()
         };
-        let scratch = std::env::temp_dir().join("mn-nexus-n20-loss");
-        let _ = std::fs::remove_dir_all(&scratch);
         let mut s = NexusState::new(11);
         let corpus = flatten(&docs, cfg.horizon);
         let m = NexusModel::new(&corpus, cfg.patch, Backend::Interpreter, false).unwrap();
         let (before, _) = m.evaluate(&s.weights, false).unwrap();
-        let after = train(&mut s, &docs, &cfg, Backend::Interpreter, &scratch).unwrap();
+        let after = train(&mut s, &docs, &cfg, Backend::Interpreter).unwrap();
         assert!(after < before, "loss must decrease: {before} -> {after}");
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

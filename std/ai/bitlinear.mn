@@ -1,0 +1,112 @@
+module std::ai::bitlinear;
+import std::math as math;
+
+import std::collections as c;
+import std::error as e;
+
+// Experimental two-tap binary next-token predictor. Symmetric int8 codes,
+// rounded away from zero at ties. A zero range represents an all-zero row.
+pub fn activation_code(x: f64, peak: f64) -> i64 {
+    if peak <= 0.0 { return 0; }
+    if x >= peak { return 127; }
+    if x <= -peak { return -127; }
+    let scaled = x / peak * 127.0;
+    if scaled < 0.0 { return i64(scaled - 0.5); }
+    return i64(scaled + 0.5);
+}
+
+fn magnitude(x: f64) -> f64 {
+    if x < 0.0 { return -x; }
+    return x;
+}
+
+pub fn ternary(w: f64, scale: f64) -> f64 {
+    if scale <= 0.0 { return 0.0; }
+    if w >= 0.5 * scale { return 1.0; }
+    if w <= -0.5 * scale { return -1.0; }
+    return 0.0;
+}
+
+pub fn linear(x: f64, y: f64, a: f64, b: f64) -> f64 {
+    let mut peak = magnitude(x);
+    if magnitude(y) > peak { peak = magnitude(y); }
+    let scale = (magnitude(a) + magnitude(b)) * 0.5;
+    let dot = f64(activation_code(x, peak)) * ternary(a, scale) + f64(activation_code(y, peak)) * ternary(b, scale);
+    return dot * scale * (peak / 127.0);
+}
+
+fn bit_at(bits: Vec<i64>, i: i64) -> f64 {
+    return f64(e::unwrap_or(c::get(bits, i), 0));
+}
+
+// Valid positions start at t=1. Only the loss and gradient read t+1.
+pub fn logit(bits: Vec<i64>, t: i64, a: f64, b: f64) -> f64 {
+    return linear(2.0 * bit_at(bits, t) - 1.0, bit_at(bits, t - 1) - 0.5, a, b);
+}
+
+// One deterministic full-batch pass. Mode 0: mean binary cross entropy;
+// modes 1 and 2: identity STE through the dequantized weights.
+fn batch(bits: Vec<i64>, a: f64, b: f64, mode: i64) -> f64 {
+    let n = c::len(bits) - 2;
+    if n <= 0 { return 0.0; }
+    return accumulate(bits, a, b, mode, 1, n, 0.0) / f64(n);
+}
+
+// Keep exponential arguments nonpositive, even for confidently wrong predictions.
+pub fn sigmoid(z: f64) -> f64 {
+    let tail = math::exp(-magnitude(z));
+    if z < 0.0 { return tail / (1.0 + tail); }
+    return 1.0 / (1.0 + tail);
+}
+
+fn bce(z: f64, target: f64) -> f64 {
+    let margin = (1.0 - 2.0 * target) * z;
+    let tail = math::exp(-magnitude(margin));
+    // Preserve tiny losses when 1 + tail rounds to 1.
+    if 1.0 + tail == 1.0 {
+        if margin > 0.0 { return margin; }
+        return tail;
+    }
+    let correction = math::log(1.0 + tail);
+    if margin > 0.0 { return margin + correction; }
+    return correction;
+}
+
+fn accumulate(bits: Vec<i64>, a: f64, b: f64, mode: i64, t: i64, n: i64, acc: f64) -> f64 {
+    if t > n { return acc; }
+    let mut total = acc;
+    let z = logit(bits, t, a, b);
+    let target = bit_at(bits, t + 1);
+    if mode == 0 {
+        total = total + bce(z, target);
+    } else {
+        let mut feature = 2.0 * bit_at(bits, t) - 1.0;
+        if mode == 2 {
+            feature = f64(activation_code(bit_at(bits, t - 1) - 0.5, 1.0)) / 127.0;
+        }
+        let sign = 1.0 - 2.0 * target;
+        total = total + sign * sigmoid(sign * z) * feature;
+    }
+    return accumulate(bits, a, b, mode, t + 1, n, total);
+}
+
+pub fn loss(bits: Vec<i64>, a: f64, b: f64) -> f64 {
+    return batch(bits, a, b, 0);
+}
+
+pub fn ste_update(w: f64, gradient: f64, rate: f64) -> f64 {
+    return w - rate * gradient;
+}
+
+// 001100... has next bit equal to the complement of the older tap.
+pub fn tiny_loss(steps: i64) -> f64 {
+    let bits = c::vector([0,0,1,1,0,0,1,1,0,0]);
+    return train(bits, steps, 0.0, 0.1);
+}
+
+fn train(bits: Vec<i64>, steps: i64, a: f64, b: f64) -> f64 {
+    if steps <= 0 { return loss(bits, a, b); }
+    let da = batch(bits, a, b, 1);
+    let db = batch(bits, a, b, 2);
+    return train(bits, steps - 1, ste_update(a, da, 1.0), ste_update(b, db, 1.0));
+}

@@ -1,0 +1,80 @@
+{
+  "binary": "02bdad95ea612fd76a0c578063978f38f980ebb2f7b669f77ec63591c4c24a48",
+  "unit": "ms, whole CPU CLI train including startup and checkpoint",
+  "warmups": 1,
+  "repetitions": 5,
+  "cases": {
+    "lora": {
+      "samples": [
+        1.646938,
+        1.476398,
+        1.43332,
+        1.383885,
+        1.477931
+      ],
+      "median": 1.476398,
+      "max": 1.646938,
+      "checkpoint_bytes": 251
+    },
+    "nf4": {
+      "samples": [
+        1.398862,
+        1.439443,
+        1.400755,
+        1.393711,
+        1.439377
+      ],
+      "median": 1.400755,
+      "max": 1.439443,
+      "checkpoint_bytes": 250
+    },
+    "soft": {
+      "samples": [
+        3.171945,
+        3.17686,
+        3.054631,
+        3.095136,
+        3.028094
+      ],
+      "median": 3.095136,
+      "max": 3.17686,
+      "checkpoint_bytes": 391
+    },
+    "sequence": {
+      "samples": [
+        3.061929,
+        3.069509,
+        2.994647,
+        2.642987,
+        3.054052
+      ],
+      "median": 3.054052,
+      "max": 3.069509,
+      "checkpoint_bytes": 313
+    },
+    "tiny": {
+      "samples": [
+        3.402087,
+        4.360606,
+        4.546404,
+        3.485043,
+        4.748353
+      ],
+      "median": 4.360606,
+      "max": 4.748353,
+      "checkpoint_bytes": 75000
+    },
+    "smoke": {
+      "samples": [
+        21.64995,
+        20.812745,
+        23.006493,
+        40.670184,
+        47.721833
+      ],
+      "median": 23.006493,
+      "max": 47.721833,
+      "checkpoint_bytes": 887016
+    }
+  }
+}

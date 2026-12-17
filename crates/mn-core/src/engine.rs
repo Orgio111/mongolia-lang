@@ -8,12 +8,16 @@ pub(crate) mod checker;
 mod device;
 pub mod effects;
 mod hir;
+mod host;
+pub use host::{clear_host_directory, run_with_args, set_host_directory};
 pub mod machine;
+#[cfg(all(unix, target_endian = "little"))]
+pub mod resident;
 mod runtime;
 mod tensor;
 pub(crate) mod values;
 pub use checker::{check, validate};
-pub use runtime::{run, Arg};
+pub use runtime::{run, Arg, PersistentCudaSession};
 use tensor::area;
 
 const MAX_ELEMENTS: usize = 1_000_000;

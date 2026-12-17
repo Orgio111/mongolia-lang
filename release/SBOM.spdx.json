@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mn-0.4.0-dev.3-cargo",
-  "documentNamespace": "urn:mn:spdx:11d36ed276d3ffcbab5c926436cdb0131f59be3f3bc46bbd4f8bc2f4a3800041",
+  "documentNamespace": "urn:mn:spdx:0d7a1a7bf0b7ec6aee8d9deacd808676cd0d153da73786dd6c1a2f87a1c486ba",
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -15,6 +15,38 @@
     "SPDXRef-mn-train-0.4.0-dev.3"
   ],
   "packages": [
+    {
+      "SPDXID": "SPDXRef-bytemuck-1.25.2",
+      "name": "bytemuck",
+      "versionInfo": "1.25.2",
+      "downloadLocation": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.2.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "Zlib OR Apache-2.0 OR MIT",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-bytemuck_derive-1.12.1",
+      "name": "bytemuck_derive",
+      "versionInfo": "1.12.1",
+      "downloadLocation": "https://static.crates.io/crates/bytemuck_derive/bytemuck_derive-1.12.1.crate",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "Zlib OR Apache-2.0 OR MIT",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
+        }
+      ]
+    },
     {
       "SPDXID": "SPDXRef-crossbeam-channel-0.5.17",
       "name": "crossbeam-channel",
@@ -356,6 +388,26 @@
   ],
   "relationships": [
     {
+      "spdxElementId": "SPDXRef-bytemuck-1.25.2",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-bytemuck_derive-1.12.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-bytemuck_derive-1.12.1",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-proc-macro2-1.0.107"
+    },
+    {
+      "spdxElementId": "SPDXRef-bytemuck_derive-1.12.1",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-quote-1.0.47"
+    },
+    {
+      "spdxElementId": "SPDXRef-bytemuck_derive-1.12.1",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-syn-3.0.10"
+    },
+    {
       "spdxElementId": "SPDXRef-crossbeam-channel-0.5.17",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crossbeam-utils-0.8.23"
@@ -389,6 +441,11 @@
       "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-bytemuck-1.25.2"
     },
     {
       "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",

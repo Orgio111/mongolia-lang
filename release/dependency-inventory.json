@@ -6,6 +6,22 @@
       "fuzz/Cargo.lock"
     ]
   },
+  "bytemuck@1.25.2": {
+    "license": "Zlib OR Apache-2.0 OR MIT",
+    "sha256": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797",
+    "locks": [
+      "Cargo.lock",
+      "fuzz/Cargo.lock"
+    ]
+  },
+  "bytemuck_derive@1.12.1": {
+    "license": "Zlib OR Apache-2.0 OR MIT",
+    "sha256": "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c",
+    "locks": [
+      "Cargo.lock",
+      "fuzz/Cargo.lock"
+    ]
+  },
   "cc@1.11.2": {
     "license": "MIT OR Apache-2.0",
     "sha256": "33ef9e3e8154a45c7a95cff4c1299702106ad94062d7bb85fdc5d3a5afd91d45",
@@ -101,14 +117,16 @@
     "license": "MIT OR Apache-2.0",
     "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
     "locks": [
-      "Cargo.lock"
+      "Cargo.lock",
+      "fuzz/Cargo.lock"
     ]
   },
   "quote@1.0.47": {
     "license": "MIT OR Apache-2.0",
     "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
     "locks": [
-      "Cargo.lock"
+      "Cargo.lock",
+      "fuzz/Cargo.lock"
     ]
   },
   "r-efi@6.0.0": {
@@ -157,7 +175,8 @@
     "license": "MIT OR Apache-2.0",
     "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
     "locks": [
-      "Cargo.lock"
+      "Cargo.lock",
+      "fuzz/Cargo.lock"
     ]
   },
   "tinyvec@1.13.3": {

@@ -7,3 +7,6 @@ __pycache__/
 
 *.native
 .mn-native-*/
+
+# separate duplicate checkout, not part of this repository
+/actions-runner/

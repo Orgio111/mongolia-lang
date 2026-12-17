@@ -1,0 +1,48 @@
+name: NEXUS release qualification
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/release/nexus*
+      - scripts/release/sign.sh
+      - scripts/release/check_sbom.py
+      - crates/mn-train/**
+      - crates/mn-core/**
+      - Cargo.toml
+      - Cargo.lock
+      - release/SBOM.spdx.json
+      - .github/workflows/nexus-qualification.yml
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p mn-train
+      - run: cargo test --locked -p mn-core --test n25_bitlinear --test n26_distill --test n27_audit
+      - run: cargo build --locked --release -p mn-train
+      - name: Exercise CPU training and post-training
+        run: bash scripts/release/nexus-smoke.sh target/release/mn-train
+      - run: python3 scripts/release/check_sbom.py
+      - name: Exercise ephemeral signing and rejection cases
+        run: bash scripts/release/nexus-test.sh
+      - name: Qualify unsigned source snapshot
+        run: |
+          mkdir nexus-dist
+          git archive --format=tar HEAD > nexus-dist/source.tar
+          git rev-parse HEAD > nexus-dist/SOURCE_COMMIT
+          cp release/SBOM.spdx.json NEXUS_MODEL_CARD.md NEXUS_AUDIT_REPORT.md nexus-dist/
+          bash scripts/release/nexus.sh generate nexus-dist
+          bash scripts/release/nexus.sh verify nexus-dist
+          cat nexus-dist/SHA256SUMS
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: nexus-unsigned-source-${{ github.sha }}
+          path: nexus-dist/
+          if-no-files-found: error
+          retention-days: 14

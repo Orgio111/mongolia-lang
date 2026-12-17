@@ -153,6 +153,12 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
         let path = p.path()?;
         let alias = if p.word("as") || p.word("гэж") {
             p.ident()?
+        } else if path == "std::io" {
+            return Err(error(
+                span,
+                "E_MODULE",
+                "std::io requires an explicit import alias",
+            ));
         } else {
             path.rsplit("::").next().unwrap_or(&path).into()
         };

@@ -122,7 +122,7 @@ impl CfgBuilder {
         for (j, node) in stmt.ops.iter().enumerate() {
             let arity = match node.op {
                 H::Builtin(_, n) => n,
-                H::Case(..) | H::Neg | H::Cast(_) => 1,
+                H::Case(..) | H::Neg | H::Not | H::Cast(_) => 1,
                 H::Data(_, _, n) => n,
                 H::Binary(_) => 2,
                 H::Call(id) => hir.functions[id].params.len(),

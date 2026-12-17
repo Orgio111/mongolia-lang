@@ -1,0 +1,104 @@
+module std::ai::transformer;
+import std::tensor as t;
+import std::math as math;
+import std::nn as nn;
+
+// Nano forward reference: three embedded tokens, width 8, one pre-norm
+// decoder block, unit RMS gains, bias-free projections and four logits.
+fn rms(x: Tensor<f64,[]>) -> Tensor<f64,[]> {
+    let mut y = x;
+    let mut row = 0;
+    while row < 3 {
+        let mut sum = 0.0;
+        let mut i = row * 8;
+        while i < row * 8 + 8 {
+            let a = t::get(x, i);
+            sum = sum + a * a;
+            i = i + 1;
+        }
+        let scale = 1.0 / math::sqrt(sum / 8.0 + 0.00001);
+        i = row * 8;
+        while i < row * 8 + 8 {
+            y = t::set(y, i, t::get(x, i) * scale);
+            i = i + 1;
+        }
+        row = row + 1;
+    }
+    return y;
+}
+
+// RoPE: dot(R(pos) q, R(src) k) = dot(R(pos-src) q, k).
+// Head width two gives frequency 1; causal offsets are exactly 0, 1, 2.
+fn score(a: f64, b: f64, x: f64, y: f64, delta: i64) -> f64 {
+    let mut c = 1.0;
+    let mut s = 0.0;
+    if delta == 1 {
+        c = 0.5403023058681398;
+        s = 0.8414709848078965;
+    }
+    if delta == 2 {
+        c = -0.4161468365471424;
+        s = 0.9092974268256817;
+    }
+    return ((c * a - s * b) * x + (s * a + c * b) * y) / math::sqrt(2.0);
+}
+
+fn gqa(q: Tensor<f64,[]>, k: Tensor<f64,[]>, v: Tensor<f64,[]>) -> Tensor<f64,[]> {
+    let mut out = q;
+    let mut pos = 0;
+    while pos < 3 {
+        let mut h = 0;
+        while h < 4 {
+            let qi = pos * 8 + h * 2;
+            let group = (h / 2) * 2;
+            let a = t::get(q, qi);
+            let b = t::get(q, qi + 1);
+            let mut peak = 0.0;
+            let mut mass = 0.0;
+            let mut left = 0.0;
+            let mut right = 0.0;
+            let mut src = 0;
+            while src < pos + 1 {
+                let j = src * 4 + group;
+                let z = score(a, b, t::get(k, j), t::get(k, j + 1), pos - src);
+                // Online softmax: rescale previous terms when the maximum changes.
+                if src == 0 { peak = z; }
+                if z > peak {
+                    let factor = math::exp(peak - z);
+                    mass = mass * factor;
+                    left = left * factor;
+                    right = right * factor;
+                    peak = z;
+                }
+                let weight = math::exp(z - peak);
+                mass = mass + weight;
+                left = left + weight * t::get(v, j);
+                right = right + weight * t::get(v, j + 1);
+                src = src + 1;
+            }
+            out = t::set(out, qi, left / mass);
+            out = t::set(out, qi + 1, right / mass);
+            h = h + 1;
+        }
+        pos = pos + 1;
+    }
+    return out;
+}
+
+// Rows are positions; logits at position i predict the token after i.
+pub fn forward(input: Tensor<f64,[3,8]>, wq: Tensor<f64,[8,8]>, wk: Tensor<f64,[8,4]>, wv: Tensor<f64,[8,4]>, wo: Tensor<f64,[8,8]>, gate: Tensor<f64,[8,8]>, up: Tensor<f64,[8,8]>, down: Tensor<f64,[8,8]>, head: Tensor<f64,[8,4]>) -> Tensor<f64,[]> {
+    let x = t::dyn(input);
+    let n = rms(x);
+    let ctx = gqa(n @ t::dyn(wq), n @ t::dyn(wk), n @ t::dyn(wv));
+    let residual = x + (ctx @ t::dyn(wo));
+    let f = rms(residual);
+    let mut activated = f @ t::dyn(gate);
+    let mut i = 0;
+    while i < 24 {
+        let z = t::get(activated, i);
+        activated = t::set(activated, i, z * nn::sigmoid(z));
+        i = i + 1;
+    }
+    let swiglu = activated * (f @ t::dyn(up));
+    return rms(residual + (swiglu @ t::dyn(down))) @ t::dyn(head);
+}

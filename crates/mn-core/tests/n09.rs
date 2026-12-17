@@ -294,6 +294,43 @@ fn cuda_persistent_session_resides_across_calls() {
 }
 
 #[test]
+#[ignore = "requires MN_CUDA_WORKER and PTX"]
+fn cuda_linear_sgd_step() {
+    let worker = std::path::PathBuf::from(std::env::var_os("MN_CUDA_WORKER").unwrap());
+    for (dtype, encode) in [("bf16", bf16 as fn(f32) -> u16), ("f16", f16)] {
+        let source = r#"fn step(x:Tensor<D,[1,2]>,xt:Tensor<D,[2,1]>,w:Tensor<D,[2,1]>,
+            y:Tensor<D,[1,1]>,lr:Tensor<D,[2,1]>) {
+            let prediction=x@w;
+            let gradient=xt@(prediction-y);
+            let updated=w-(lr*gradient);
+            print(prediction); print(gradient); print(updated); print(x@updated);
+        } fn main(){}"#
+            .replace('D', dtype);
+        let program = parse_source(&source).unwrap();
+        let checked = engine::validate(&program).unwrap();
+        let tensor = |rows, cols, x: &[f32]| {
+            let data = x.iter().copied().map(encode).collect();
+            if dtype == "bf16" {
+                Arg::TensorBF16 { rows, cols, data }
+            } else {
+                Arg::TensorFP16 { rows, cols, data }
+            }
+        };
+        let args = [
+            tensor(1, 2, &[1., 2.]),
+            tensor(2, 1, &[1., 2.]),
+            tensor(2, 1, &[1., 1.]),
+            tensor(1, 1, &[1.]),
+            tensor(2, 1, &[0.125, 0.125]),
+        ];
+        let gpu = checked.call_cuda("step", &args, &worker).unwrap();
+        assert_eq!(gpu, checked.call("step", &args).unwrap());
+        let values: Vec<_> = gpu.lines().flat_map(parse_out).flatten().collect();
+        assert_eq!(values, [3., 2., 4., 0.75, 0.5, 1.75]);
+    }
+}
+
+#[test]
 fn arg_tensor_call_rejects_nonfinite_and_mismatched_shapes() {
     let src = "fn entry(p:Tensor<f64,[2,2]>){print(p);}fn main(){}";
     let program = parse_source(src).unwrap();

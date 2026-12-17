@@ -465,7 +465,7 @@ pub fn matvec_i8_groups(
 /// bytes, low bits first within each byte. Actual stored bits per parameter
 /// is `8 * packed.len() / codes.len()` (2.0 here) before scale overhead.
 pub fn pack_ternary(codes: &[i8]) -> Result<Vec<u8>, SimdError> {
-    let mut out = Vec::with_capacity(codes.len().div_ceil(4));
+    let mut out = ternary_buffer(codes.len().div_ceil(4))?;
     let mut byte = 0u8;
     let mut shift = 0u32;
     for &c in codes {
@@ -488,22 +488,79 @@ pub fn pack_ternary(codes: &[i8]) -> Result<Vec<u8>, SimdError> {
 
 /// Unpack `n` ternary codes from [`pack_ternary`] bytes.
 pub fn unpack_ternary(packed: &[u8], n: usize) -> Result<Vec<i8>, SimdError> {
+    check_packed_len(packed, n)?;
+    let mut out = ternary_buffer(n)?;
+    for i in 0..n {
+        out.push(ternary_code(packed, i)?);
+    }
+    Ok(out)
+}
+
+fn ternary_buffer<T>(len: usize) -> Result<Vec<T>, SimdError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len)
+        .map_err(|e| SimdError::ShapeMismatch(format!("ternary allocation: {e}")))?;
+    Ok(v)
+}
+
+fn check_packed_len(packed: &[u8], n: usize) -> Result<(), SimdError> {
     if packed.len() < n.div_ceil(4) {
         return Err(SimdError::LengthMismatch {
             a: n,
             b: packed.len() * 4,
         });
     }
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let byte = packed[i / 4];
-        let code = (byte >> ((i % 4) * 2)) & 0b11;
-        if code > 2 {
-            return Err(SimdError::ShapeMismatch("ternary code 3 is invalid".into()));
-        }
-        out.push(code as i8 - 1);
+    Ok(())
+}
+
+fn ternary_code(packed: &[u8], i: usize) -> Result<i8, SimdError> {
+    match (packed[i / 4] >> (2 * (i % 4))) & 3 {
+        3 => Err(SimdError::ShapeMismatch("ternary code 3 is invalid".into())),
+        code => Ok(code as i8 - 1),
     }
-    Ok(out)
+}
+
+/// Counts and actual storage cost, including final byte padding and f32 scales.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TernaryStats {
+    pub negative: usize,
+    pub zero: usize,
+    pub positive: usize,
+    pub packed_bytes: usize,
+    pub scale_bytes: usize,
+    pub bits_per_weight: f64,
+}
+
+/// Inspect the first `n` codes without counting unused lanes. Empty cost is zero.
+pub fn ternary_stats(
+    packed: &[u8],
+    n: usize,
+    scale_count: usize,
+) -> Result<TernaryStats, SimdError> {
+    check_packed_len(packed, n)?;
+    let scale_bytes = scale_count
+        .checked_mul(std::mem::size_of::<f32>())
+        .ok_or_else(|| SimdError::ShapeMismatch("scale size overflow".into()))?;
+    let bytes = packed
+        .len()
+        .checked_add(scale_bytes)
+        .ok_or_else(|| SimdError::ShapeMismatch("storage size overflow".into()))?;
+    let mut counts = [0usize; 3];
+    for i in 0..n {
+        counts[(ternary_code(packed, i)? + 1) as usize] += 1;
+    }
+    Ok(TernaryStats {
+        negative: counts[0],
+        zero: counts[1],
+        positive: counts[2],
+        packed_bytes: packed.len(),
+        scale_bytes,
+        bits_per_weight: if n == 0 {
+            0.0
+        } else {
+            bytes as f64 * 8.0 / n as f64
+        },
+    })
 }
 
 /// Symmetric per-row ternary quantization: scale = mean(|row|) (BitNet-style
@@ -523,30 +580,181 @@ pub fn quantize_ternary_packed(
             b: expected,
         });
     }
-    let mut scales = vec![1.0f32; rows];
-    let mut codes = vec![0i8; expected];
-    for r in 0..rows {
-        let row = &m[r * cols..(r + 1) * cols];
-        let mean_abs = if cols == 0 {
-            0.0
-        } else {
-            row.iter().map(|v| v.abs()).sum::<f32>() / cols as f32
-        };
-        let scale = if mean_abs > 0.0 { mean_abs } else { 1.0 };
-        scales[r] = scale;
-        for c in 0..cols {
-            let v = (row[c] / scale).round().clamp(-1.0, 1.0) as i32;
-            codes[r * cols + c] = v as i8;
-        }
+    check_empty_ternary_rows(rows, cols)?;
+    if cols == 0 {
+        let mut scales = ternary_buffer(rows)?;
+        scales.resize(rows, 1.0);
+        return Ok((Vec::new(), scales));
     }
-    Ok((pack_ternary(&codes)?, scales))
+    quantize_blocks(m, cols, None)
 }
 
-/// Ternary dot product with per-row scale applied by the caller: returns the
-/// integer dot of unpacked codes with an f32 activation slice.
+/// Flat row-major groups may cross rows; the last group may be short.
+/// Scale is max(mean(abs(weights)), epsilon). Half ties round away from zero.
+pub fn quantize_ternary_grouped(
+    m: &[f32],
+    rows: usize,
+    cols: usize,
+    group: usize,
+    epsilon: f32,
+) -> Result<(Vec<u8>, Vec<f32>), SimdError> {
+    if group == 0 || !epsilon.is_finite() || epsilon <= 0.0 {
+        return Err(SimdError::ShapeMismatch(
+            "expected positive group and finite positive epsilon".into(),
+        ));
+    }
+    let n = ternary_size(rows, cols)?;
+    if m.len() != n {
+        return Err(SimdError::LengthMismatch { a: m.len(), b: n });
+    }
+    quantize_blocks(m, group, Some(epsilon))
+}
+
+// Empty input cannot bound the allocation for per-row scales or outputs.
+fn check_empty_ternary_rows(rows: usize, cols: usize) -> Result<(), SimdError> {
+    if cols == 0 && rows > 1 << 20 {
+        return Err(SimdError::ShapeMismatch(
+            "too many empty ternary rows".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn ternary_size(rows: usize, cols: usize) -> Result<usize, SimdError> {
+    rows.checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))
+}
+
+fn quantize_blocks(
+    m: &[f32],
+    group: usize,
+    epsilon: Option<f32>,
+) -> Result<(Vec<u8>, Vec<f32>), SimdError> {
+    let mut packed = ternary_buffer(m.len().div_ceil(4))?;
+    packed.resize(m.len().div_ceil(4), 0u8);
+    let mut scales = ternary_buffer(m.len().div_ceil(group))?;
+    let mut i = 0;
+    for block in m.chunks(group) {
+        let sum = block.iter().map(|v| f64::from(v.abs())).sum::<f64>();
+        if !sum.is_finite() {
+            return Err(SimdError::ShapeMismatch("non-finite ternary weight".into()));
+        }
+        let mean = (sum / block.len() as f64) as f32;
+        let scale = match epsilon {
+            Some(floor) => mean.max(floor),
+            None if sum == 0.0 => 1.0,
+            None => mean.max(f32::from_bits(1)),
+        };
+        scales.push(scale);
+        // Widen before halving so even subnormal scales have an exact threshold.
+        let half = f64::from(scale) * 0.5;
+        for &v in block {
+            let lane = if f64::from(v.abs()) < half {
+                1
+            } else if v < 0.0 {
+                0
+            } else {
+                2
+            };
+            packed[i / 4] |= lane << (2 * (i % 4));
+            i += 1;
+        }
+    }
+    Ok((packed, scales))
+}
+
+/// Unscaled dot in index order, decoding only the requested lanes.
 pub fn dot_ternary(packed: &[u8], x: &[f32]) -> Result<f32, SimdError> {
-    let codes = unpack_ternary(packed, x.len())?;
-    Ok(codes.iter().zip(x).map(|(&c, &v)| c as f32 * v).sum())
+    check_packed_len(packed, x.len())?;
+    ternary_dot_at(packed, 0, x)
+}
+
+fn ternary_dot_at(packed: &[u8], start: usize, x: &[f32]) -> Result<f32, SimdError> {
+    let mut acc = 0.0;
+    for (j, &v) in x.iter().enumerate() {
+        match ternary_code(packed, start + j)? {
+            -1 => acc -= v,
+            1 => acc += v,
+            _ if !v.is_finite() => acc = f32::NAN,
+            _ => (),
+        }
+    }
+    if !acc.is_finite() {
+        return Err(SimdError::ShapeMismatch("nonfinite ternary dot".into()));
+    }
+    Ok(acc)
+}
+
+/// Direct packed matvec with one scale per row, including empty rows.
+pub fn matvec_ternary(
+    packed: &[u8],
+    scales: &[f32],
+    rows: usize,
+    cols: usize,
+    x: &[f32],
+) -> Result<Vec<f32>, SimdError> {
+    if scales.len() != rows {
+        return Err(SimdError::LengthMismatch {
+            a: scales.len(),
+            b: rows,
+        });
+    }
+    matvec_ternary_grouped(
+        packed,
+        if cols == 0 { &[] } else { scales },
+        rows,
+        cols,
+        cols.max(1),
+        x,
+    )
+}
+
+/// Apply each flat group scale to its partial dot within the current row.
+pub fn matvec_ternary_grouped(
+    packed: &[u8],
+    scales: &[f32],
+    rows: usize,
+    cols: usize,
+    group: usize,
+    x: &[f32],
+) -> Result<Vec<f32>, SimdError> {
+    if group == 0 {
+        return Err(SimdError::ShapeMismatch("zero ternary group".into()));
+    }
+    let n = ternary_size(rows, cols)?;
+    check_packed_len(packed, n)?;
+    if x.len() != cols {
+        return Err(SimdError::LengthMismatch {
+            a: x.len(),
+            b: cols,
+        });
+    }
+    if scales.len() != n.div_ceil(group) {
+        return Err(SimdError::LengthMismatch {
+            a: scales.len(),
+            b: n.div_ceil(group),
+        });
+    }
+    if scales.iter().any(|s| !s.is_finite() || *s <= 0.0) {
+        return Err(SimdError::ShapeMismatch("invalid ternary scale".into()));
+    }
+    check_empty_ternary_rows(rows, cols)?;
+    let mut y = ternary_buffer(rows)?;
+    for r in 0..rows {
+        let mut acc = 0.0;
+        let mut j = 0;
+        while j < cols {
+            let i = r * cols + j;
+            let len = (group - i % group).min(cols - j);
+            acc += scales[i / group] * ternary_dot_at(packed, i, &x[j..j + len])?;
+            j += len;
+        }
+        if !acc.is_finite() {
+            return Err(SimdError::ShapeMismatch("nonfinite ternary matvec".into()));
+        }
+        y.push(acc);
+    }
+    Ok(y)
 }
 
 // ---------------------------------------------------------------------------
@@ -1243,6 +1451,85 @@ mod tests {
         assert!(quantize_i8_groups(&m, 2, 16, 0).is_err());
         assert!(dequantize_i8_groups(&q, &scales, gpr, 2, 15, 4).is_err());
         assert!(matvec_i8_groups(&q, &scales, gpr, 2, 16, 4, &[0i8; 15], &f).is_err());
+    }
+
+    #[test]
+    fn ternary_flat_groups_and_stats() {
+        let m = [-1., 1., 3., -3., 0., 0.];
+        let (p, s) = quantize_ternary_grouped(&m, 2, 3, 4, 0.25).unwrap();
+        assert_eq!(s, [2., 0.25]);
+        assert_eq!(p, [0b00101000, 0b0101]);
+        let stats = ternary_stats(&p, 6, s.len()).unwrap();
+        assert_eq!((stats.negative, stats.zero, stats.positive), (2, 2, 2));
+        assert_eq!(stats.bits_per_weight, 80. / 6.);
+        assert_eq!(ternary_stats(&[], 0, 0).unwrap().bits_per_weight, 0.);
+        assert_eq!(quantize_ternary_packed(&[], 2, 0).unwrap().1, [1., 1.]);
+        assert!(quantize_ternary_grouped(&[], 2, 0, 1, 1.)
+            .unwrap()
+            .1
+            .is_empty());
+        assert_eq!(matvec_ternary(&[], &[1., 1.], 2, 0, &[]).unwrap(), [0., 0.]);
+    }
+
+    #[test]
+    fn ternary_numeric_limits() {
+        for v in [f32::MAX, f32::from_bits(1)] {
+            let (p, s) =
+                quantize_ternary_grouped(&[v, -v], 1, 2, usize::MAX, f32::from_bits(1)).unwrap();
+            assert_eq!(s, [v]);
+            assert_eq!(unpack_ternary(&p, 2).unwrap(), [1, -1]);
+        }
+        let (p, s) = quantize_ternary_grouped(&[0.1, -0.5], 1, 2, 2, 1.).unwrap();
+        assert_eq!(s, [1.]);
+        assert_eq!(unpack_ternary(&p, 2).unwrap(), [0, -1]);
+    }
+
+    #[test]
+    fn ternary_packed_matvec_reference() {
+        let m = [
+            1., 0., -2., 3., 4., -1., 0., 2., -4., 1., 3., 0., 1., 2., -1.,
+        ];
+        let x = [1., 2., -1., 3., 4.];
+        for g in 1..=17 {
+            let (p, s) = quantize_ternary_grouped(&m, 3, 5, g, 0.01).unwrap();
+            let codes = unpack_ternary(&p, m.len()).unwrap();
+            let y = matvec_ternary_grouped(&p, &s, 3, 5, g, &x).unwrap();
+            for (r, &v) in y.iter().enumerate() {
+                let expected = (5 * r..5 * r + 5)
+                    .map(|i| codes[i] as f32 * s[i / g] * x[i % 5])
+                    .sum::<f32>();
+                assert!((v - expected).abs() < 1e-5);
+            }
+            if g == 5 {
+                assert_eq!(matvec_ternary(&p, &s, 3, 5, &x).unwrap(), y);
+            }
+        }
+    }
+
+    #[test]
+    fn ternary_rejects_invalid_inputs() {
+        for eps in [0., -1., f32::NAN, f32::INFINITY] {
+            assert!(quantize_ternary_grouped(&[], 0, 0, 1, eps).is_err());
+        }
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(quantize_ternary_packed(&[v], 1, 1).is_err());
+        }
+        assert!(quantize_ternary_grouped(&[], 1, 1, 1, 1.).is_err());
+        assert!(quantize_ternary_grouped(&[], 0, 0, 0, 1.).is_err());
+        assert!(quantize_ternary_grouped(&[], usize::MAX, 2, 1, 1.).is_err());
+        assert!(quantize_ternary_packed(&[], usize::MAX, 0).is_err());
+        assert!(ternary_stats(&[], 0, usize::MAX).is_err());
+        assert!(ternary_stats(&[3], 1, 1).is_err());
+        assert!(dot_ternary(&[], &[1.]).is_err());
+        assert!(dot_ternary(&[1], &[f32::NAN]).is_err());
+        assert!(dot_ternary(&[10], &[f32::MAX, f32::MAX]).is_err());
+        assert!(matvec_ternary(&[2], &[2.], 1, 1, &[f32::MAX]).is_err());
+        assert!(quantize_ternary_packed(&[], (1 << 20) + 1, 0).is_err());
+        assert_eq!(dot_ternary(&[0xfe], &[1.]).unwrap(), 1.);
+        assert!(dot_ternary(&[0xfe], &[1., 1.]).is_err());
+        assert!(matvec_ternary(&[3], &[1.], 1, 1, &[1.]).is_err());
+        assert!(matvec_ternary_grouped(&[0], &[], 1, 1, 1, &[1.]).is_err());
+        assert!(matvec_ternary_grouped(&[], &[], usize::MAX, 0, 1, &[]).is_err());
     }
 
     #[test]

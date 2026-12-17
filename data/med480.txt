@@ -1,0 +1,480 @@
+Expected lines are `6.0`, `12.0`, and `3.0`.
+This repository implements a narrow v0.1 foundation. Read SPEC.md, STATUS.md and BUILD_REPORT.md.
+Use the current source as the implementation evidence. Future design documents are proposals.
+Do not silently change language semantics. Maintain one canonical token and semantic path for
+English and Mongolian. Preserve byte spans and NFC identifier handling. Validate before running.
+Use checked integer/allocation arithmetic, ordinary Result errors and safe Rust. Do not introduce
+panic-based user-input handling, todo! or unimplemented! in supported paths. Test every claimed
+feature and its negative cases. Record actual build/test/fmt/clippy outcomes. Keep dependency
+lockfiles and implementation docs current. Split crates only for working components.
+Status: v0.1 foundation implementation; future capabilities below are design proposals.
+Mongolia is an English/Mongolian programming language with one semantic model. The first
+release establishes a small, statically checked scalar and rank-2 tensor language. It does
+not claim Rust-like borrowing, native compilation, automatic differentiation, GPU support,
+or competitive performance. The roadmap is conditional on verification evidence.
+argument processing, localization and process exit status. Core never terminates the process.
+There are no cyclic crate dependencies and no empty backend crates. ASTs own strings and
+children; source bytes remain owned by the caller for diagnostic rendering. Types are
+structural; tensor shape is part of the type. Function names are resolved across the whole
+program before execution. Local environments are function-scoped and immutable.
+For repeated execution use `let checked = engine::validate(&program)?;` followed by
+table built during validation. Each execution starts with fresh work and output budgets.
+The CLI uses this interface for both check and run. The simpler check and run functions
+remain available for clients that hold an AST.
+Output collection makes tests deterministic but imposes a memory limit requirement for
+untrusted inputs. This interpreter is not a security sandbox.
+Introduce HIR when modules require stable symbol IDs; introduce typed IR before AD.
+Every new representation requires a verifier and a source-origin map. No backend may
+reinterpret arithmetic, error order, or shape requirements independently.
+Only create each crate when it owns working functionality. `std/`, `editors/`, `fuzz/`,
+and backend integration directories grow with implemented milestones, not empty scaffolds.
+HIR: globally unique symbols, explicit binding scopes, original source spans.
+Typed Tensor IR: every value has element type, rank, dimensions, device and effect;
+operations carry constraints and resolved overloads. A dynamic guard dominates every
+operation whose safety requires it. Memory identity is distinct from value identity.
+SSA: one definition per value, dominance of uses, complete phi/block arguments,
+explicit terminators, structurally valid CFG, effect tokens ordering observable actions.
+Buffer IR: ownership and alias facts, checked sizes, layouts and asynchronous dependencies.
+AD precedes destructive buffer reuse. CSE and DCE preserve effects and trapping operations.
+Constant folding uses language overflow semantics. Reassociation, contraction and approximate
+math require explicit fast-math policy. Each pass declares preserved analyses; otherwise
+invalidate alias, dominance, liveness and shape caches it could affect. Verify after every
+pass in debug/CI and at external backend boundaries in release builds.
+A register VM is the proposed v0.2 execution engine: typed registers reduce dispatch and
+make SSA lowering direct. A stack VM is easier to encode but adds stack movement and
+obscures tensor lifetimes. Compare code size, dispatch cost, startup and debug quality before
+freezing bytecode. Bytecode is private and versioned, never a stable package ABI.
+Native CPU uses MLIR structured tensor/loop abstractions and LLVM lowering, with optional
+BLAS adapters selected by shape/layout/capability. CUDA, Vulkan and WebGPU remain separate
+capability-checked lowering paths. Unsupported targets fail explicitly; silently switching
+devices could change latency, numerical behavior and allocation failure behavior.
+Every implementation change updates the specification and negative tests. Promotion from
+proposal to implemented requires runnable examples and recorded checks. Public release
+requires Unicode security review, resource-limit tests, dependency audit, licenses, naming
+checks and passing cross-platform CI. BUILD_REPORT.md is evidence; this design is not.
+Submission acquires strong references to allocations and pinned staging buffers.
+A write waits for preceding readers and the preceding writer. A read waits for
+the preceding writer. Publication and host reuse require successful completion.
+On failed event query, quarantine the entire context until teardown. Device IDs
+are part of every handle. Peer copies require explicit peer capability; otherwise
+a future implementation must stage through bounded host memory. Current workers
+synchronize one launch before copying to the host. Streams and peer copies are pending.
+Implemented on the worker path: explicit nonblocking stream, event recorded after launch,
+and host event synchronization before download. A context barrier orders pageable uploads
+before the nonblocking stream. Explicit MN_CUDA_DEVICE selects an ordinal per transaction.
+Concurrent host-visible futures, pinned async copies, peer access and stream overlap are pending.
+python3 benchmarks/phase18_kernel.py --isa-trials --blas "$OPENBLAS_LIB" --seed 18001
+python3 benchmarks/phase18_kernel.py --isa-trials --blas "$OPENBLAS_LIB" --seed 18002
+python3 benchmarks/phase18_programs.py "$PARENT_MN" target/release/mn "$MN_MLIR_TOOLS"
+python3 scripts/phase17_native.py target/release/mn "$MN_MLIR_TOOLS" --all-levels
+python3 scripts/phase18_kernel_check.py
+Stage 0 (Rust, trusted)
+Stage 1 (.mn compiler built by Stage 0)
+Stage 2 (.mn compiler built by Stage 1 executable)
+Stage 3 (built by Stage 2, fixed‑point check)
+Commands: `mn build`, `mn run`, `mn check`, `mn test`, `mn version`.
+- Stage 2 binary compiles its own source without `rustc`/`cargo` on PATH.
+- Stage 2 + Stage 3 produce equivalent compiler behavior (differential test passes).
+- Reproducible artifact hash under deterministic build conditions.
+- Full v0.1 conformance suite passes with Stage 2.
+- `build.rs` removed from mn-core after Stage 2 (no build scripts).
+- No mandatory Rust runtime linkage in Stage 2+ binary.
+The package input was mongolia-lang-v0.1.0-phase5.zip, SHA-256
+The archive carries the complete source workspace, the locked dependencies' metadata,
+test fixtures, examples, fuzz harnesses and seed inputs, license texts, architecture and
+specification documents. The per-file SHA256SUMS inventory covers the extracted contents.
+Runtime and compiler sources match the Phase 5 input byte for byte.
+A clean source export on Linux x86_64 passed the locked debug build, 49 tests, formatting,
+Clippy and all 11 example checks. A release-mode Cargo install into a temporary prefix
+succeeded with Rust 1.100.0. Verification invoked the installed binary by absolute path.
+Version, help, init, check and run succeeded on the generated project. Both check and run
+the two intentional errors. Rust and dependency downloads were available in the host cache.
+The transcripts from the package candidate are in verification/phase6/workspace.log and
+verification/phase6/install.log. The delivered source ZIP was then extracted again and
+its checksums and installed CLI verified independently. Use scripts/verify_install.py
+to repeat the installed CLI checks. Phase 5 release-profile tests and fuzz records are
+retained under verification/phase5/. Windows/macOS execution and leak checking remain open.
+python3 scripts/verify.py
+cargo test --workspace --release --locked
+cargo build --workspace --release --locked
+python3 scripts/check_matmul.py target/debug/mn target/release/mn
+Date: 2026-11-17. Status: verified foundation candidate; public release gates remain open.
+Rust was initially absent. It was installed successfully, and all results below are actual
+executions against the packaged source. Toolchain: rustc 1.100.0 (0ef1bc386 2026-11-09).
+Host: Linux x86_64. Exact version/platform output and command transcripts are in `verification/`.
+The 35 tests comprise 25 core unit tests, 7 CLI integration tests and 3 stress/golden tests.
+Generated cases include 2,048 Unicode inputs, 2,048 valid-source mutations, 1,024 scalar
+reference comparisons, 100 matrix dot products and matrix identity properties. These are
+bounded deterministic tests; they do not establish absence of bugs or replace sustained fuzzing.
+Acceptance A/B produce `[[19.0, 22.0], [43.0, 50.0]]`; C produces `30`; E produces `42`.
+D rejects `[2, 3] @ [2, 2]`, identifies incompatible inner dimensions 3 and 2, highlights
+All 9 executable `.mn` examples ran successfully. Both negative shape examples failed as
+expected. Full stdout/stderr captured in `verification/examples.json`. Future `.mn.proposal`
+files are intentionally not executable and were not tested as implemented features.
+No native CPU, VM, GPU, AD, package registry or LSP verification occurred: those implementations
+do not exist. No throughput, latency, comparative speed or training convergence claims are made.
+Cross-platform CI configuration is supplied but its remote jobs were not run in this session.
+Coverage-guided fuzz campaigns, official Unicode conformance suites, sanitizers, dependency audits,
+external security review and independent Mongolian terminology review remain release work.
+Cargo.lock is generated by Cargo and records registry checksums. A locked build still requires
+access to missing dependencies on a fresh machine. The archive does not include build outputs
+or vendored third-party source. This report is evidence for this snapshot, not future revisions.
+C01: ACCEPTED FOR BASELINE
+C02–C04: ACCEPTED FOR BOUNDED DEVELOPMENT SUBSETS
+RELEASE QUALIFICATION: BLOCKED / HOLD
+The following prevent a release acceptance decision:
+- Artifact signing/provenance key and authorized signature are absent.
+- Physical GPU/NPU and broader OpenVINO service semantics are not qualified.
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+/tmp/mn-openvino-venv313/bin/python scripts/phase8_benchmark.py \
+The current release recommendation remains `RELEASE GATE: HOLD`.
+cargo metadata --locked
+cargo build --workspace --locked
+cargo build --workspace --release --locked
+cargo test --workspace --locked
+cargo test --workspace --release --locked
+- `mn-cli` unit tests: 1 passed.
+- `mn-cli` integration tests: 15 passed.
+- `mn-cli` phase12 tests: 1 passed.
+- `mn-cli` phase13 tests: 2 passed.
+- `mn-core` unit tests: 50 passed, 3 ignored.
+- `mn-core` checked-program tests: 3 passed.
+- `mn-core` phase11 tests: 5 passed.
+- `mn-core` phase12 tests: 4 passed.
+- `mn-core` stress tests: 3 passed.
+- `mn-lsp` tests: 4 passed.
+- `mn-train` tests: 13 passed.
+- Documentation tests: 1 passed.
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --all-features --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+OPENVINO_ROOT=/path/to/OpenVINO-2025.4.0-SDK
+The observed diagnostic was:
+set OPENVINO_ROOT to the OpenVINO 2025.4.0 SDK directory
+This is an explicit optional SDK prerequisite, not a default-workspace source failure.
+env -i \
+HOME=/tmp/mn-clean-home \
+CARGO_HOME=/tmp/mn-clean-cargo \
+RUSTUP_HOME=/home/arajim/.rustup \
+PATH=/home/arajim/.cargo/bin:/usr/bin:/bin \
+CARGO_BUILD_RUSTC_WRAPPER= \
+RUSTFLAGS=-Cdebuginfo=0 \
+OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/openvino \
+LD_LIBRARY_PATH=/tmp/mn-openvino-2025.4.0/openvino/libs \
+cargo test --locked -p mn-backend-openvino --features sdk
+cargo build --locked --release -p mn-cli --features mlir
+python3 scripts/phase18_kernel_check.py
+And the ignored runner differential was executed with its explicit runner environment:
+rustc --edition=2021 --crate-type=cdylib -O \
+tools/mlir/runner.rs -o target/libmn16_runner.so
+MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin \
+MN_MLIR_RUNNER_LIB=/tmp/mn16_runner.so \
+cargo test --locked -p mn-core --features mlir \
+mlir_cfg_runner_differential -- --ignored
+Recorded results:
+- Phase 16: 23 deterministic modules verified, converted, and executed against MNVM.
+- Phase 17: 27 cases across four profiles matched MNVM.
+- Phase 18: 3,322 shape/input cases passed per optimization/dispatch lane.
+- MLIR CFG runner differential: 1 passed.
+These results qualify the documented bounded Linux x86-64 subset only.
+The following completed successfully in the current local baseline:
+python3 scripts/verify.py
+python3 scripts/verify_install.py
+python3 scripts/security/check_workflows.py
+python3 scripts/release/check_sbom.py
+Observed outcomes:
+- Recorded English/Mongolian examples and negative cases passed.
+- Installation, version, help, init, check, run, and example checks passed.
+- SBOM production identities and archive digests agreed.
+/tmp/mn-audit-root/bin/cargo-audit audit --file Cargo.lock
+/tmp/mn-audit-root/bin/cargo-audit audit --file fuzz/Cargo.lock
+The corrected benchmark command completed successfully:
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+/tmp/mn-openvino-venv313/bin/python scripts/phase8_benchmark.py \
+C02 should not attempt to implement the whole table. The bounded next phase should address only:
+1. Normative evaluation order and control-flow semantics.
+2. General statement/block representation, if approved.
+3. A clearly scoped loop form and its bilingual aliases.
+6. Reference-interpreter behavior first, followed by MNVM differential coverage.
+The following are release blockers or qualification gaps, not C02 implementation tasks:
+- Artifact signing/provenance key and authorized signature are absent.
+- Hosted GitHub Actions evidence is unavailable for this baseline.
+- Artifact signing/provenance key and authorized signature are absent.
+The source implements a bounded compiler/runtime foundation:
+- Static scalar and positive rank-2 tensor checking.
+- Immutable bindings and direct function calls.
+- Checked reference execution with fuel, depth, output, and allocation policies.
+- Bounded MNVM/MNBC codec, verifier, and execution path.
+- Local project/module behavior and bounded generic/nominal/data paths.
+- First-order AD subset.
+- Optional bounded MLIR/native CPU paths.
+- Optional OpenVINO C SDK integration.
+- Bounded LSP/debug and CPU training paths.
+Current qualified SDK root was extracted from the hash-verified wheel:
+/tmp/mn-openvino-2025.4.0/openvino
+Current qualified tool path:
+/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin
+- Default debug/release workspace builds: PASS.
+- Default debug/release workspace tests: PASS.
+- Formatting and strict Clippy: PASS.
+- Workflow and SBOM local checks: PASS.
+- `cargo-audit 0.22.1` root/fuzz scans: PASS, zero findings.
+2. OpenVINO and MLIR are external optional toolchains, not repository-contained dependencies.
+5. Artifact signing/provenance authorization is absent.
+6. Historical documentation has conflicting status snapshots.
+These blockers are recorded, not hidden. None required a destructive recovery action.
+RELEASE GATE: HOLD
+- `crates/mn-core`
+- `crates/mn-cli`
+- `crates/mn-train`
+- `crates/mn-backend-openvino`
+- `crates/mn-lsp`
+Default members are:
+- `crates/mn-core`
+- `crates/mn-cli`
+- `crates/mn-train`
+The live dependency direction is:
+The implemented responsibilities are:
+- Lexer: `crates/mn-core/src/frontend/lexer.rs`
+- Parser: `crates/mn-core/src/frontend/parser.rs`
+- Project/module source handling: `crates/mn-core/src/frontend/project.rs`
+- Checker: `crates/mn-core/src/engine/checker.rs`
+- HIR: `crates/mn-core/src/engine/hir.rs`
+- Reference runtime: `crates/mn-core/src/engine/runtime.rs`
+- Tensor operations: `crates/mn-core/src/engine/tensor.rs`
+- Values and builtins: `crates/mn-core/src/engine/values.rs`, `builtins.rs`
+- OpenVINO: `crates/mn-backend-openvino/`
+- UTF-8 source, NFC identifiers, Unicode XID rules, and bilingual keyword aliases.
+- `i64`, `f64`, `bool`, `string`, `unit`, and static rank-2 `Tensor<f64,[M,N]>`.
+- Checked integer arithmetic and bounded execution/allocation/output budgets.
+- Stable CLI commands `run`, `check`, `init`, `help`, and `version`.
+The current qualified SDK root was extracted from the hash-verified OpenVINO 2025.4.0 wheel to:
+OPENVINO_ROOT=/tmp/mn-openvino-2025.4.0/openvino
+Required files:
+$OPENVINO_ROOT/include/openvino/c/openvino.h
+$OPENVINO_ROOT/libs/libopenvino_c.so.2540
+$OPENVINO_ROOT/libs/libopenvino.so.2540
+The current qualified tools are:
+MN_MLIR_TOOLS=/home/arajim/mn-toolchains/LLVM-19.1.7-Linux-X64/bin
+The following documents contain historical snapshots or claims that do not fully describe HEAD:
+- `Cargo.toml` parsed and workspace metadata succeeded under `--locked`.
+- `Cargo.lock` is usable for locked builds; no blind lockfile regeneration was performed.
+- No missing source module was fabricated and no empty backend crate was created.
+The current release recommendation remains:
+RELEASE GATE: HOLD
+- **Status:** FIXED AND VERIFIED LOCALLY
+- **Status:** EXTERNAL PREREQUISITE; CURRENT LOCAL BOUNDARY PASS
+- **Status:** EXTERNAL PREREQUISITE; CURRENT BOUNDED PASS
+- **Impact:** MLIR/native commands cannot run without a verified `mlir-opt`/LLVM 19.1.7 toolchain.
+- **Status:** FIXED AND VERIFIED LOCALLY; HOSTED REPEAT OPEN
+- **Impact:** Advisory review depends on a current RustSec database and reviewed tool.
+- **Status:** OPEN — RELEASE BLOCKER
+- **Status:** OPEN — QUALIFICATION GAP
+- **Status:** FIXED AND VERIFIED LOCALLY
+- **Status:** PARTIAL
+- **Verification:** Current lexer tests and fuzz evidence cover the implemented subset only.
+- **Status:** DOCUMENTED LIMITATION
+- **Status:** NOT IMPLEMENTED
+- **Verification:** No package registry qualification was attempted.
+- **Status:** DOCUMENTATION INTEGRITY RISK
+- **Verification:** Discrepancies were recorded; historical documents were not rewritten in C01.
+The following defensive controls were observed or inherited from the current verified baseline:
+- Result-based diagnostics and bounded UTF-8 spans in the source path.
+- Checked tensor dimension/allocation arithmetic in the implemented subset.
+- Bounded runtime depth, fuel, output, and tensor work policies.
+- Bytecode versioning, verification, bounds checks, and differential tests for the supported subset.
+- LSP framing/request bounds and process regressions from prior remediation.
+- Root/fuzz `cargo-audit 0.22.1` scans pass with zero findings.
+- Miri, ASan stress, and bounded fuzz campaign evidence recorded by prior security work.
+- SBOM identity/archive digest agreement for the current local release evidence.
+These controls do not close the open findings above or change the release gate.
+RELEASE GATE: HOLD
+- English, Mongolian, and mixed aliases for `if`, `else`, `for`, `in`, `break`, and `continue`.
+- `if/else` statements with boolean conditions and lexical branch scopes.
+- Scalar `==` for `i64`, `f64`, `bool`, and `string` values of the same type.
+- Ordinary `for item in sequence { ... }` bodies over supported integer sequences.
+- Nested loops, loop-local binders, `break`, and `continue`.
+- Direct recursion with existing depth and fuel limits.
+- Reference runtime and MNVM/MNBC execution parity for the accepted subset.
+Executed in an isolated Cargo environment with the repository's locked dependency graph:
+cargo check --locked -p mn-core                                      PASS
+cargo test --locked -p mn-core --test c02 -- --nocapture             PASS: 7 passed, 0 failed
+cargo test --locked -p mn-core                                      PASS
+cargo build --workspace --locked                                    PASS
+cargo build --workspace --release --locked                          PASS
+cargo test --workspace --locked                                     PASS
+cargo clippy --workspace --all-targets --locked -- -D warnings      PASS
+cargo fmt --all -- --check                                           PASS
+git diff --check                                                    PASS
+cargo metadata --locked --no-deps --format-version 1                PASS
+Implementation:
+- `crates/mn-core/src/frontend/ast.rs`
+- `crates/mn-core/src/frontend/parser.rs`
+- `crates/mn-core/src/frontend/project.rs`
+- `crates/mn-core/src/engine/checker.rs`
+- `crates/mn-core/src/engine/hir.rs`
+- `crates/mn-core/src/engine/runtime.rs`
+- `crates/mn-core/src/engine/machine/mod.rs`
+- `crates/mn-core/src/engine/machine/lower.rs`
+- `crates/mn-core/src/engine/machine/execute.rs`
+- `crates/mn-core/src/engine/machine/codec.rs`
+Regression tests and specification:
+- `crates/mn-core/tests/c02.rs`
+- `C02_SEMANTIC_AMENDMENT.md`
+- `C02_EXECUTION_PLAN.md`
+- `SPEC.md`
+- `grammar.ebnf`
+- `while`, `loop`, assignment/mutation, closures, ownership, borrowing, and concurrency.
+- Native and MLIR lowering for new C02 control flow.
+- Control-flow differentiation in AD.
+- Physical GPU/NPU execution and OpenVINO hardware/service qualification.
+- Hosted CI and Windows/macOS/AArch64/WASM runtime qualification.
+- Artifact signing and provenance because release keys are unavailable.
+Resource limits remain language-level limits, not process isolation. Release status remains:
+RELEASE GATE: HOLD
+1. General block/control-flow representation needed for approved constructs.
+2. A narrowly specified conditional statement form.
+3. A narrowly specified loop form with explicit bounds or termination rules.
+6. English/Mongolian aliases for every accepted keyword.
+7. Reference-interpreter tests first, then MNVM/MNBC differential tests for the same subset.
+- Mutable bindings and assignment semantics.
+- Ownership, borrowing, lifetimes, aliasing, or Rust-equivalent memory safety.
+- Full arbitrary structs, enums, ADTs, pattern matching, and trait objects.
+- Package resolver, registry, install scripts, and external dependencies.
+- GPU execution, OpenVINO expansion, JIT, async, threads, and cross-platform native work.
+- General N-dimensional tensors or higher-order AD.
+- Unbounded parser recursion or removal of existing resource limits.
+- Accepted syntax and bilingual aliases.
+- Evaluation order and side-effect order.
+- Scope creation and destruction.
+- Reachability and unreachable statements.
+- Loop entry, iteration, `break`, `continue`, and termination behavior.
+- Recursive call depth and fuel accounting.
+- Return behavior for every function result type.
+- Error behavior for invalid conditions and exhausted budgets.
+- Whether function values/closures are deferred or included.
+- Exact source-span and diagnostic categories.
+1. **AST/parser:** Add only approved nodes; keep parser nesting/entry budgets.
+5. **CLI diagnostics:** Add English and Mongolian messages through the existing diagnostic path.
+6. **Differential tests:** Compare reference runtime and MNVM on valid and invalid programs.
+7. **Documentation:** Update only the canonical spec/grammar and current status evidence.
+C02 acceptance tests were executed. Results:
+- `cargo check --locked -p mn-core` — PASS.
+- `cargo test --locked -p mn-core --test c02 -- --nocapture` — PASS, 7 passed, 0 failed.
+- `cargo build --workspace --locked` — PASS.
+- `cargo build --workspace --release --locked` — PASS.
+- `cargo test --workspace --locked` — PASS.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — PASS.
+- `cargo fmt --all -- --check` — PASS.
+- `git diff --check` — PASS.
+- `cargo metadata --locked --no-deps --format-version 1` — PASS.
+C02 must retain:
+- Parser expression/nesting bounds.
+- Runtime depth and work/fuel budgets.
+- Checked allocation arithmetic.
+- UTF-8-safe source spans.
+- No panic-based user-input handling.
+- Bytecode verification before execution.
+- Explicit rejection of unsupported constructs.
+English and canonical Mongolian aliases are equivalent:
+Supported forms:
+if condition { statements } else { statements }
+for item in integer_sequence { statements }
+break;
+continue;
+a == b
+2. An `if` evaluates exactly one branch. An absent `else` is an empty branch.
+5. `break` exits the nearest loop. `continue` starts the next iteration of the nearest loop.
+7. Existing `let ... ?` propagation still exits the enclosing function on an empty/error value.
+8. Expressions retain existing left-to-right evaluation order and exact-type rules.
+- `if` conditions must be `bool`.
+- `for` sources must be `Array<i64>` or integer vectors.
+- `break` and `continue` require an enclosing `for`.
+- Statements after a path that cannot fall through are `E_UNREACHABLE`.
+- Return expressions must exactly match the declared result type.
+- Control-flow is checked in functions that are not reachable from `main` too.
+- Reference interpreter: implemented and verified for the supported C02 slice.
+- AD: control-flow inside differentiated targets remains rejected with `E_AD`.
+- OpenVINO, GPU/NPU, package, ownership, async, and cross-platform release gates are unaffected.
+C03 adds multi-field immutable generic records with scalar fields while preserving C02 semantics:
+- One scalar generic parameter per record.
+- One to sixteen fields, all using that scalar type.
+- Generated constructor and named field accessors.
+- English and Mongolian source parity.
+- Constructor arity/type diagnostics and field visibility/name checks.
+- Reference runtime, MNVM, optimized MNVM, and MNBC v5 round-trip parity.
+- Existing one-field records and binary enums remain compatible.
+cargo check --locked -p mn-core                                      PASS
+cargo test --locked -p mn-core --test c03 -- --nocapture             PASS: 5 passed, 0 failed
+cargo test --locked -p mn-core --test phase13 -- --nocapture       PASS: 12 passed, 0 failed
+cargo test --locked -p mn-core --lib engine::machine::tests -- --nocapture
+PASS: 10 passed, 0 failed
+cargo metadata --locked --no-deps --format-version 1                       PASS
+cargo build --workspace --locked                                             PASS
+cargo build --workspace --release --locked                                  PASS
+cargo test --workspace --locked                                             PASS
+cargo test --workspace --release --locked                                    PASS
+cargo clippy --workspace --all-targets --locked -- -D warnings              PASS
+cargo fmt --all -- --check                                                   PASS
+C03 tests cover:
+- English and Mongolian two-field records.
+- String scalar specialization.
+- Reference/MNVM optimized and unoptimized execution.
+- Empty, duplicate, unknown, wrong-arity, wrong-type, mismatch, enum-field, and >16-field rejection.
+- Truncated v5 bytecode rejection.
+- MLIR/native lowering does not support multi-field records.
+- Ownership and borrowing are not implemented.
+- Hosted CI and Windows/macOS/AArch64/WASM runtime qualification remain open.
+- Physical GPU/NPU/OpenVINO hardware/service qualification remains open.
+- Release remains blocked.
+C03 extends existing scalar generic records from one field to up to 16 scalar fields.
+Included:
+- `struct Name<T>{first:T,second:T}` declarations.
+- English and Mongolian source forms.
+- Generated `Name::new(a,b,...)` constructor.
+- Generated field accessors through `value.first` and `value.second`.
+- Constructor arity and scalar type checking.
+- Immutable reference-runtime representation containing all fields.
+- MNVM execution and MNBC round-trip parity.
+- Checked field-count and layout arithmetic.
+- Legacy single-field records and binary enums.
+Deferred:
+- Ownership, borrowing, mutable fields, recursive records.
+- Tuple fields, mixed field types, arbitrary enums and general pattern matching.
+- Stable ABI claims for nominal layouts.
+1. Extend nominal layout metadata with checked field count.
+2. Extend AST/HIR data operations to carry multiple operands.
+3. Extend reference runtime and MNVM value representation.
+4. Add MNBC v5 arity encoding while preserving MNBC 1-4 reads.
+5. Add bilingual positive and negative regression tests.
+6. Update specification and completion evidence.
+- `cargo check --locked -p mn-core` passes.
+- Existing phase13 nominal behavior passes.
+- Existing machine verifier and wire tests pass.
+- MNBC v1-v4 legacy images remain decodable; multi-field images require v5.
+- Native/MLIR scope is explicitly marked unqualified.
+struct Point<T>{x:T,y:T}
+let p:Point<i64> = Point::new(3,4)
+Mongolian aliases are equivalent:
+бүтэц Цэг<Т>{нэг:Т,хоёр:Т}
+хувьсагч цэг:Цэг<бүхэл64>=Цэг::new(3,4)
+хэвлэх(цэг.нэг)
+For declaration layout `D<T>` with `n` fields:
+- `D::new(e1,...,en)` requires exactly `n` arguments.
+- Each argument must have the selected scalar type.
+- `p.field` requires `p: D<T>` and a declared field name.
+- Different declarations remain incompatible even when field names and types match.
+- Enum constructors and `tag`/`payload` retain the C02 single-payload contract.
+Reference runtime and MNVM must produce identical output and diagnostics for the accepted subset.
+- One or two independent scalar function parameters.
+- Four admitted scalar types: `i64`, `f64`, `bool`, `string`.
+- Inferred and explicit comma-separated type selection.
+- Deterministic eager specialization, bounded at 16 combinations.
+- Exact ordered argument matching with no implicit numeric conversion.
+- English/Mongolian semantic parity.
+- Existing unary local trait-bound compatibility.
+- Reference runtime, optimized MNVM, unoptimized MNVM, and MNBC decode/execute parity.
+cargo metadata --locked --no-deps --format-version 1
+cargo check --locked -p mn-core
+cargo test --locked -p mn-core --test c04 -- --nocapture

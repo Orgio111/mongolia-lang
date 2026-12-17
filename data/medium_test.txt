@@ -1,0 +1,20 @@
+Expected lines are `6.0`, `12.0`, and `3.0`.
+This repository implements a narrow v0.1 foundation. Read SPEC.md, STATUS.md and BUILD_REPORT.md.
+Use the current source as the implementation evidence. Future design documents are proposals.
+Do not silently change language semantics. Maintain one canonical token and semantic path for
+English and Mongolian. Preserve byte spans and NFC identifier handling. Validate before running.
+Use checked integer/allocation arithmetic, ordinary Result errors and safe Rust. Do not introduce
+panic-based user-input handling, todo! or unimplemented! in supported paths. Test every claimed
+feature and its negative cases. Record actual build/test/fmt/clippy outcomes. Keep dependency
+lockfiles and implementation docs current. Split crates only for working components.
+Status: v0.1 foundation implementation; future capabilities below are design proposals.
+Mongolia is an English/Mongolian programming language with one semantic model. The first
+release establishes a small, statically checked scalar and rank-2 tensor language. It does
+not claim Rust-like borrowing, native compilation, automatic differentiation, GPU support,
+or competitive performance. The roadmap is conditional on verification evidence.
+argument processing, localization and process exit status. Core never terminates the process.
+There are no cyclic crate dependencies and no empty backend crates. ASTs own strings and
+children; source bytes remain owned by the caller for diagnostic rendering. Types are
+structural; tensor shape is part of the type. Function names are resolved across the whole
+program before execution. Local environments are function-scoped and immutable.
+For repeated execution use `let checked = engine::validate(&program)?;` followed by

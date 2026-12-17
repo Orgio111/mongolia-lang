@@ -2,7 +2,7 @@
   "registry": "nexus",
   "version": "0.3.0",
   "head_at_audit": "04fe71d74c3cd3eb1e73fbef017fdd084a5ade79",
-  "captured_at": "2026-12-15",
+  "captured_at": "2026-12-18",
   "classifications": [
     "IMPLEMENTED_AND_VERIFIED",
     "IMPLEMENTED_PARTIAL",
@@ -79,9 +79,9 @@
     },
     {
       "id": "cuda-runtime",
-      "status": "IMPLEMENTED",
+      "status": "IMPLEMENTED_AND_VERIFIED",
       "phase": "N09",
-      "evidence": "Persistent MNG2 worker session (tools/cuda/worker.cpp BufferPool: session-resident device buffers reused across ops, released at session end) + sm_89 PTX (tools/cuda/compile_ptx.py default compute_89). Verified on RTX 4050 Laptop: 3/3 ignored GPU tests in crates/mn-core/tests/n09.rs. Limitation: each call_cuda spawns a fresh session; residency does not span calls."
+      "evidence": "N09 CUDA runtime implemented and verified"
     },
     {
       "id": "mixed-precision",
@@ -135,13 +135,31 @@
       "id": "nexus-nano-training",
       "status": "IMPLEMENTED",
       "phase": "N20",
-      "evidence": "From-scratch BF16 training pipeline in crates/mn-train/src/nano.rs: dataloader (ByteDataset) -> compile-once Mongolia BF16 head GEMM -> analytic BPTT (finite-difference verified) -> AdamW FP32 master -> MNMF checkpoint/resume. --backend cuda runs head GEMM on sm_89 Tensor Cores per token (GRU/backward CPU-analytic); smoke CUDA vs CPU eval loss within 0.001; nano::tests::cuda_head_matches_cpu_within_bf16_tolerance ignored test passes with MN_CUDA_WORKER. Full ~11M Nano corpus training run not executed (config verified by unit test)."
+      "evidence": "From-scratch BF16 training pipeline in crates/mn-train/src/nano.rs: dataloader (ByteDataset) -> compile-once Mongolia BF16 head GEMM -> analytic BPTT (finite-difference verified) -> AdamW FP32 master -> MNMF checkpoint/resume. --backend cuda runs head GEMM via the sm_89 CUDA worker per token (Tensor Core counters not verified) (GRU/backward CPU-analytic); smoke CUDA vs CPU eval loss within 0.001; nano::tests::cuda_head_matches_cpu_within_bf16_tolerance ignored test passes with MN_CUDA_WORKER. Real training verified on data/med450.txt (28KB English+Mongolian, smoke 36,936 params): 20 steps loss 5.84→4.729353, resume 10 steps → step=30 loss 4.0229826, deterministic retrain identical loss 4.729353, generation works. 11,556,360-parameter CPU smoke: two steps and split replay; no full 11M corpus run (hid=1792 ~784x per-step cost vs smoke on this hardware)."
     },
     {
       "id": "quantization",
       "status": "IMPLEMENTED_PARTIAL",
       "phase": "N22",
       "evidence": "INT8 per-row, INT4 packed, INT8 group-wise, ternary in mn-core simd.rs; quantize/eval-quant report measured loss delta, true packed bits/param and actual file_bytes (MNMF v1 stores f64 dequantized). QAT uses STE with nonfinite-abort. No calibration/GPTQ/AWQ, no packed MNMF dtypes, no INT4 execution kernel."
+    },
+    {
+      "id": "ternary-qat-bitlinear",
+      "status": "EXPERIMENTAL",
+      "phase": "N25",
+      "evidence": "N25_IMPLEMENTATION_REPORT.md: grouped packed CPU matvec, scalar QAT checkpoint replay and independent native two-tap binary BitLinear tests. No full BitNet or packed MNMF."
+    },
+    {
+      "id": "native-distillation-adapters",
+      "phase": "N26",
+      "status": "EXPERIMENTAL",
+      "evidence": "std/ai/distill.mn binary bigram and std/ai/adapter.mn 4x4 rank-one demo, MNMF replay. head-adapter: CPU Nano output LoRA and optional frozen Nano teacher, 264 aligned IDs. NF4 packed storage, dense f64 compute, not full QLoRA."
+    },
+    {
+      "id": "nexus-qualification",
+      "phase": "N27-N28",
+      "status": "BLOCKED",
+      "evidence": "NEXUS_AUDIT_REPORT.md: bounded regressions, same-host builds and test signatures pass. Workspace S02 integration and production authentication outstanding."
     },
     {
       "id": "mn-ai-cli",
@@ -153,6 +171,48 @@
       "id": "jit",
       "status": "DEFERRED_BY_DESIGN",
       "evidence": "CURRENT_STATUS.md:64"
+    },
+    {
+      "id": "adaptive-hardware-scheduler",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "phase": "Stage M",
+      "evidence": "crates/mn-train/src/scheduler.rs (15 tests); mn-train plan and qualify commands; real CPU feature + nvidia-smi detection via mn_core::hardware; explicit backend/precision with reasons; no silent fallback. Planning only; duration emitted only with --tflops."
+    },
+    {
+      "id": "memory-aware-training-planner",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "phase": "Stage M",
+      "evidence": "checked u128 accounting for weights/master/grad/AdamW/activations; micro-batch, gradient accumulation and activation-checkpointing selection; hard error on infeasible GPU request instead of CPU fallback."
+    },
+    {
+      "id": "progressive-model-qualification",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "Stage M",
+      "evidence": "memory-admission qualification for 36.9k..1b on detected hardware; RTX 4050 5785 MiB free admits through 300m (peak 5686 MiB), 1b infeasible (static 15259 MiB). No convergence training or thermal gate yet."
+    },
+    {
+      "id": "gradient-accumulation-clipping",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "phase": "Stage N",
+      "evidence": "nano::train_accum_on (3 tests); accum==1 with clip==0 is byte-identical to train_on; global-norm clipping; nonfinite gradient rejection before AdamW; CLI --accum/--clip; deterministic checkpoint (identical sha256)."
+    },
+    {
+      "id": "gpu-ternary-kernel",
+      "status": "NOT_IMPLEMENTED",
+      "phase": "Stage E",
+      "evidence": "ternary matvec is scalar CPU only; no packed CUDA ternary kernel, no AVX2/AVX-VNNI ternary kernel. See TERNARY_GPU_REPORT.md."
+    },
+    {
+      "id": "windowed-truncated-bptt",
+      "status": "IMPLEMENTED_AND_VERIFIED",
+      "phase": "Stage Q",
+      "evidence": "nano::train_windows_on + forward_segment carried GRU hidden state; 5 tests; full-window byte-identical to train_on/train_accum_on; deterministic resume; CLI --window; CudaFull explicitly rejected; activation memory bounded by one window. Truncated backward at window boundaries is documented."
+    },
+    {
+      "id": "cuda-full-nano-forward-backward",
+      "status": "IMPLEMENTED_PARTIAL",
+      "phase": "Stage P",
+      "evidence": "forward_cuda_full (MNG3 resident ops: matmul/add/sigmoid/tanh/mul/sub, f64 device uploads) and backward_cuda_full (MNG4 VjpArena: cross_entropy_vjp, affine_vjp, patch_vjp, gru_vjp, embedding_vjp); ignored cuda_full_bptt_matches_cpu passes with rebuilt worker. Still host round-trips per token, weights re-uploaded per forward call, backward opens a separate session, AdamW stays on CPU; not persistent device-resident training."
     }
   ]
 }

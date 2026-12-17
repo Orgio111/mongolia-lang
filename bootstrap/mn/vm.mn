@@ -1,0 +1,102 @@
+// Stack VM over RPN items produced by parser.mn (MBP-1 subset).
+// Literal >= 0 pushes its value. Operators (negative), mirroring parser.mn:
+// -1 add -2 sub -3 mul -4 div -5 neg -6 not -10 lt -11 le -12 gt -13 ge
+// -14 eq -15 ne -16 and -17 or. Booleans are 1 (true) / 0 (false).
+// Any malformed program yields exactly [-999999].
+// Division by zero yields the same sentinel (documented divergence from
+// the Rust runtime, which raises E_DIV0 as a typed error).
+import std::collections as c;
+import std::error as e;
+
+fn bad() -> Vec<i64> {
+    return c::vector([-999999]);
+}
+fn v_at(v: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(v, i), 0);
+}
+fn pop2(stack: Vec<i64>) -> Vec<i64> {
+    let n = c::len(stack);
+    if n < 2 {
+        return bad();
+    }
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < n - 2 {
+        out = c::push(out, v_at(stack, i));
+        i = i + 1;
+    }
+    return out;
+}
+fn top(stack: Vec<i64>, from_top: i64) -> i64 {
+    return v_at(stack, c::len(stack) - 1 - from_top);
+}
+fn drop_top(stack: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < c::len(stack) - 1 {
+        out = c::push(out, v_at(stack, i));
+        i = i + 1;
+    }
+    return out;
+}
+fn b2i(x: bool) -> i64 {
+    if x { return 1; }
+    return 0;
+}
+pub fn run_rpn(prog: Vec<i64>) -> Vec<i64> {
+    let mut stack: Vec<i64> = c::vector([]);
+    let mut pc = 0;
+    let mut go = true;
+    while go && pc < c::len(prog) {
+        let op = v_at(prog, pc);
+        pc = pc + 1;
+        if op >= 0 {
+            stack = c::push(stack, op);
+        } else if op == -5 {
+            if c::len(stack) < 1 {
+                return bad();
+            }
+            let a = top(stack, 0);
+            stack = drop_top(stack);
+            stack = c::push(stack, -a);
+        } else if op == -6 {
+            if c::len(stack) < 1 {
+                return bad();
+            }
+            let a = top(stack, 0);
+            stack = drop_top(stack);
+            stack = c::push(stack, b2i(a == 0));
+        } else if op >= -17 && op <= -1 {
+            if c::len(stack) < 2 {
+                return bad();
+            }
+            let b = top(stack, 0);
+            let a = top(stack, 1);
+            let mut r = 0;
+            if op == -1 { r = a + b; }
+            else if op == -2 { r = a - b; }
+            else if op == -3 { r = a * b; }
+            else if op == -4 {
+                if b == 0 { return bad(); }
+                r = a / b;
+            }
+            else if op == -10 { r = b2i(a < b); }
+            else if op == -11 { r = b2i(a <= b); }
+            else if op == -12 { r = b2i(a > b); }
+            else if op == -13 { r = b2i(a >= b); }
+            else if op == -14 { r = b2i(a == b); }
+            else if op == -15 { r = b2i(a != b); }
+            else if op == -16 { r = b2i(a != 0 && b != 0); }
+            else if op == -17 { r = b2i(a != 0 || b != 0); }
+            else { return bad(); }
+            stack = pop2(stack);
+            stack = c::push(stack, r);
+        } else {
+            return bad();
+        }
+    }
+    if c::len(stack) != 1 {
+        return bad();
+    }
+    return stack;
+}

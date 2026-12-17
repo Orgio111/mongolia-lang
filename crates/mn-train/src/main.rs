@@ -1,11 +1,18 @@
 #![forbid(unsafe_code)]
+mod adapter;
+mod bitlm;
+mod budget;
 mod dataset;
+mod distill;
+mod head_adapter;
 mod io;
 mod model;
 mod nano;
 mod nexus;
 mod optim;
+mod packed;
 mod posttrain;
+mod scheduler;
 
 use io::Dataset;
 use optim::{Algorithm, State};
@@ -18,7 +25,7 @@ pub(crate) enum Backend {
 }
 
 type Failure = (u8, String);
-const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train nano-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--size smoke|nano|tiny] [--backend cpu|cuda]\nmn-train nano-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend cpu|cuda]\nmn-train nano-eval MODEL DATA [--backend cpu|cuda]\nmn-train nano-generate MODEL PREFIX [--bytes N] [--temperature T] [--top-k K] [--top-p P] [--seed N]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT";
+const HELP: &str = "mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]\nmn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]\nmn-train eval MODEL DATA [--backend interpreter|vm]\nmn-train inspect MODEL\nmn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]\nmn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]\nmn-train nexus-eval MODEL DATA [--backend interpreter|vm]\nmn-train nano-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--size smoke|nano|tiny] [--budget-mib N] [--backend cpu|cuda] [--accum N] [--clip R] [--window N]\nmn-train nano-resume INPUT OUTPUT DATA [--budget-mib N] [--steps N] [--rate R] [--backend cpu|cuda] [--accum N] [--clip R] [--window N]\nmn-train nano-eval MODEL DATA [--backend cpu|cuda]\nmn-train nano-generate MODEL PREFIX [--bytes N] [--temperature T] [--top-k K] [--top-p P] [--seed N]\nmn-train dataset-info PATH [--jsonl]\nmn-train quantize MODEL OUTPUT --scheme int8|int4|int8g|ternary [--group N] [--backend interp|vm]\nmn-train eval-quant MODEL DATA [--scheme S] [--group N] [--backend interp|vm]\nmn-train qat MODEL OUTPUT DATA --scheme int8|int4|int8g|ternary [--steps N] [--rate R] [--warmup N] [--clip R] [--group N] [--backend interp|vm]\nmn-train sft MODEL OUTPUT DATA [--steps N] [--rate R] [--backend interp|vm]\nmn-train nexus-generate MODEL PREFIX [--bytes N] [--patch 1..32] [--backend interp|vm]\nmn-train export MODEL OUTPUT\nmn-train adapter train MODE BASE STEPS OUT | eval MODE BASE IN | resume MODE BASE IN STEPS OUT (MODE=lora|nf4)\nmn-train distill train DATA STEPS OUT | eval DATA IN | resume DATA IN STEPS OUT\nmn-train head-adapter train BASE DATA RANK ALPHA STEPS OUT [--nf4 [--double-quant]] | resume BASE DATA IN STEPS OUT | eval BASE DATA IN [HELDOUT] | generate BASE DATA IN PREFIX [--bytes N] [--teacher NANO]\nmn-train bitlm train DATA STEPS OUT | resume DATA IN STEPS OUT | eval DATA IN\nmn-train packed export INPUT OUTPUT GROUP | verify INPUT | unpack INPUT OUTPUT\nmn-train estimate PROFILE [--sequence N] [--budget-mib N]\nmn-train plan PROFILE [--sequence N] [--batch-tokens N] [--precision auto|fp32|bf16|fp16|ternary] [--backend auto|cpu|gpu] [--budget-mib N] [--tflops R] [--inference]\nmn-train qualify [--sequence N] [--batch-tokens N] [--precision ...] [--backend ...] [--budget-mib N] [--tflops R]";
 
 fn usage(msg: impl Into<String>) -> Failure {
     (2, msg.into())
@@ -82,6 +89,16 @@ fn execute(args: &[String]) -> Result<String, Failure> {
     }
     if cmd == "--version" && rest.is_empty() {
         return Ok(format!("mn-train {}", env!("CARGO_PKG_VERSION")));
+    }
+    match cmd.as_str() {
+        "bitlm" => return bitlm::execute(rest).map_err(failed),
+        "packed" => return packed::execute(rest).map_err(failed),
+        "head-adapter" => return head_adapter::execute(rest).map_err(failed),
+        "adapter" => return adapter::execute(rest).map_err(failed),
+        "distill" => return distill::execute(rest).map_err(failed),
+        "estimate" => return budget::execute(rest).map_err(failed),
+        "plan" | "qualify" => return scheduler::execute(args).map_err(failed),
+        _ => (),
     }
     if cmd == "inspect" {
         let [p] = rest else { return Err(usage(HELP)) };
@@ -199,14 +216,6 @@ fn nexus_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
     // nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]
     // nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]
     // nexus-eval MODEL DATA [--backend interpreter|vm]
-    let scratch = std::env::temp_dir().join("mn-nexus-scratch");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let result = nexus_execute_inner(cmd, rest, &scratch);
-    let _ = nexus::cleanup_scratch(&scratch);
-    result
-}
-
-fn nexus_execute_inner(cmd: &str, rest: &[String], scratch: &Path) -> Result<String, Failure> {
     let (input, output, data_path, flags): (&Path, Option<&Path>, Option<&Path>, &[String]) =
         match cmd {
             "nexus-train" => {
@@ -263,11 +272,48 @@ fn nexus_execute_inner(cmd: &str, rest: &[String], scratch: &Path) -> Result<Str
     if !(1..=32).contains(&cfg.patch) {
         return Err(usage("patch must be in 1..32"));
     }
-    let loss =
-        nexus::train(&mut state, &dataset.documents, &cfg, backend, scratch).map_err(failed)?;
+    let loss = nexus::train(&mut state, &dataset.documents, &cfg, backend).map_err(failed)?;
     let bytes = state.to_mnmf().map_err(failed)?;
-    std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+    save_posttrain(output, &bytes)?;
     Ok(format!("step={} loss={loss}", state.step))
+}
+
+fn train_knobs(opts: &Options<'_>) -> Result<(usize, f32, usize), Failure> {
+    let accum = opts.number::<usize>("--accum", 1)?;
+    let clip = opts.number::<f32>("--clip", 0.0)?;
+    let window = opts.number::<usize>("--window", 0)?;
+    if accum == 0 {
+        return Err(usage("--accum must be positive"));
+    }
+    if !(clip.is_finite() && clip >= 0.0) {
+        return Err(usage("--clip must be finite and non-negative"));
+    }
+    if window == 1 {
+        return Err(usage("--window must be 0 (off) or at least 2"));
+    }
+    Ok((accum, clip, window))
+}
+
+/// Dispatch Nano training to plain / accumulated / windowed truncated BPTT
+/// based on `--accum`, `--clip` and `--window`. Windowed training subsumes
+/// accumulation and clipping; the default path is unchanged.
+fn nano_train(
+    state: &mut nano::NanoState,
+    docs: &[Vec<u8>],
+    steps: usize,
+    rate: f32,
+    backend: &nano::NanoBackend,
+    opts: &Options<'_>,
+) -> Result<f32, Failure> {
+    let (accum, clip, window) = train_knobs(opts)?;
+    if window > 0 {
+        nano::train_windows_on(state, docs, steps, rate, window, accum, clip, backend)
+            .map_err(failed)
+    } else if accum > 1 || clip > 0.0 {
+        nano::train_accum_on(state, docs, steps, rate, accum, clip, backend).map_err(failed)
+    } else {
+        nano::train_on(state, docs, steps, rate, backend).map_err(failed)
+    }
 }
 
 fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
@@ -287,8 +333,26 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
         },
     };
     let allowed: &[&str] = match cmd {
-        "nano-train" => &["--steps", "--seed", "--rate", "--size", "--backend"],
-        "nano-resume" => &["--steps", "--rate", "--backend"],
+        "nano-train" => &[
+            "--steps",
+            "--seed",
+            "--rate",
+            "--size",
+            "--backend",
+            "--budget-mib",
+            "--accum",
+            "--clip",
+            "--window",
+        ],
+        "nano-resume" => &[
+            "--steps",
+            "--rate",
+            "--backend",
+            "--budget-mib",
+            "--accum",
+            "--clip",
+            "--window",
+        ],
         "nano-generate" => &["--bytes", "--temperature", "--top-k", "--top-p", "--seed"],
         _ => &["--backend"],
     };
@@ -311,14 +375,14 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
         let ds = dataset::ByteDataset::load(Path::new(p), None).map_err(failed)?;
         Ok(ds.documents)
     };
-    let write_atomic = |out: &str, bytes: &[u8]| -> Result<(), Failure> {
-        let mut tmp = std::path::PathBuf::from(out);
-        tmp.set_extension("mn.tmp");
-        std::fs::write(&tmp, bytes).map_err(|e| failed(format!("{}: {e}", tmp.display())))?;
-        std::fs::rename(&tmp, out).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            failed(format!("{}: {e}", out))
-        })
+    let budget_mib = opts.number("--budget-mib", 10240usize)?;
+    let admit = |cfg, docs: &[Vec<u8>]| {
+        budget::admit(
+            cfg,
+            docs.iter().map(Vec::len).max().unwrap_or(0),
+            budget_mib,
+        )
+        .map_err(failed)
     };
     match cmd {
         "nano-train" => {
@@ -333,10 +397,11 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
                 "smoke" => nano::NanoConfig::smoke(),
                 other => return Err(usage(format!("unknown --size {other}"))),
             };
+            admit(cfg, &docs)?;
             let mut state = nano::NanoState::new(seed, cfg).map_err(failed)?;
-            let loss = nano::train_on(&mut state, &docs, steps, rate, &backend).map_err(failed)?;
+            let loss = nano_train(&mut state, &docs, steps, rate, &backend, &opts)?;
             let bytes = state.to_mnmf().map_err(failed)?;
-            write_atomic(&paths[1], &bytes)?;
+            save_posttrain(Path::new(&paths[1]), &bytes)?;
             Ok(format!(
                 "step={} loss={loss} params={}",
                 state.step,
@@ -344,13 +409,13 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             ))
         }
         "nano-resume" => {
-            let input =
-                std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
+            let input = budget::read_nano(&paths[0], budget_mib).map_err(failed)?;
             let mut state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
             let docs = load_docs(&paths[2])?;
-            let loss = nano::train_on(&mut state, &docs, steps, rate, &backend).map_err(failed)?;
+            admit(state.cfg, &docs)?;
+            let loss = nano_train(&mut state, &docs, steps, rate, &backend, &opts)?;
             let bytes = state.to_mnmf().map_err(failed)?;
-            write_atomic(&paths[1], &bytes)?;
+            save_posttrain(Path::new(&paths[1]), &bytes)?;
             Ok(format!(
                 "step={} loss={loss} params={}",
                 state.step,
@@ -358,8 +423,7 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             ))
         }
         "nano-generate" => {
-            let input =
-                std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
+            let input = budget::read_nano(&paths[0], budget_mib).map_err(failed)?;
             let state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
             let nbytes = opts.number::<usize>("--bytes", 16)?;
             let cfg = nano::SampleConfig {
@@ -372,10 +436,10 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             Ok(String::from_utf8_lossy(&out).into_owned())
         }
         _ => {
-            let input =
-                std::fs::read(&paths[0]).map_err(|e| failed(format!("{}: {e}", paths[0])))?;
+            let input = budget::read_nano(&paths[0], budget_mib).map_err(failed)?;
             let state = nano::NanoState::from_mnmf(&input).map_err(failed)?;
             let docs = load_docs(&paths[1])?;
+            admit(state.cfg, &docs)?;
             let loss = nano::evaluate_on(&state, &docs, &backend).map_err(failed)?;
             Ok(format!("loss={loss} params={}", state.param_count()))
         }
@@ -385,6 +449,44 @@ fn nano_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
 fn read_state(path: &Path) -> Result<nexus::NexusState, Failure> {
     let bytes = std::fs::read(path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
     nexus::NexusState::from_mnmf(&bytes).map_err(failed)
+}
+
+fn save_posttrain(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    save_checkpoint(path, bytes, true).map_err(failed)
+}
+
+// Publish only a complete synced file. A hard link gives create-only callers
+// an atomic no-replace operation even when another writer races us.
+fn save_checkpoint(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    use std::{
+        fs,
+        io::Write,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp = path.with_file_name(format!(
+        ".mn-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    if temp == path {
+        return Err("reserved checkpoint name".into());
+    }
+    let mut file = fs::File::create_new(&temp).map_err(|e| format!("{}: {e}", temp.display()))?;
+    let result = file
+        .write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .and_then(|_| {
+            if replace {
+                fs::rename(&temp, path)
+            } else {
+                fs::hard_link(&temp, path)
+            }
+        });
+    if result.is_err() || !replace {
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
@@ -412,7 +514,15 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
     };
     let allowed: &[&str] = match cmd {
         "quantize" | "eval-quant" => &["--scheme", "--group", "--backend"],
-        "qat" => &["--scheme", "--group", "--steps", "--rate", "--backend"],
+        "qat" => &[
+            "--scheme",
+            "--group",
+            "--steps",
+            "--rate",
+            "--warmup",
+            "--clip",
+            "--backend",
+        ],
         _ => &["--steps", "--rate", "--seed", "--backend"],
     };
     let opts = Options::parse(flags, allowed)?;
@@ -420,11 +530,19 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
     let scheme = opts.0.get("--scheme").copied().unwrap_or("int8");
     let scheme = posttrain::QuantScheme::parse(scheme)
         .ok_or_else(|| usage("scheme must be int8|int4|int8g|ternary"))?;
-    let group = opts.number::<usize>("--group", 4)?;
+    let group = opts.number::<usize>(
+        "--group",
+        if scheme == posttrain::QuantScheme::Ternary {
+            COLS
+        } else {
+            4
+        },
+    )?;
     if group == 0 {
         return Err(usage("group must be positive"));
     }
-    let mut state = read_state(input)?;
+    let input_bytes = read_state_bytes(input)?;
+    let mut state = nexus::NexusState::from_mnmf(&input_bytes).map_err(failed)?;
     let data_path = match cmd {
         "eval-quant" => {
             let [_, d, ..] = rest else {
@@ -447,10 +565,39 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
         // `quant/bits_per_param` scalar recording the true packed cost.
         let mut out = state.clone();
         out.weights = q.dequantized;
-        let mut model =
-            mn_core::model_format::read_model(&read_state_bytes(input)?, &[nexus::ARCH])
-                .map_err(|e| failed(e.to_string()))?;
-        model.tensors.retain(|t| t.name != "weights");
+        let mut model = mn_core::model_format::read_model(&input_bytes, &[nexus::ARCH])
+            .map_err(|e| failed(e.to_string()))?;
+        model.tensors.retain(|t| {
+            !matches!(
+                t.name.as_str(),
+                "weights"
+                    | "qat/config"
+                    | "quant/bits_per_param"
+                    | "quant/payload_bytes"
+                    | "quant/ternary"
+            )
+        });
+        let mut stats = String::new();
+        if let Some((counts, clipped)) = q.ternary {
+            let n = (ROWS * COLS) as f64;
+            stats = format!(
+                " group={group} zero_ratio={:.6} clipped_ratio={:.6}",
+                counts.zero as f64 / n,
+                clipped as f64 / n
+            );
+            model.tensors.push(mn_core::model_format::TensorRecord {
+                name: "quant/ternary".into(),
+                shape: vec![6],
+                data: vec![
+                    1.,
+                    group.min(ROWS * COLS) as f64,
+                    counts.negative as f64,
+                    counts.zero as f64,
+                    counts.positive as f64,
+                    clipped as f64,
+                ],
+            });
+        }
         model.tensors.push(mn_core::model_format::TensorRecord {
             name: "weights".into(),
             shape: vec![ROWS as u64, COLS as u64],
@@ -469,11 +616,11 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
         let bytes =
             mn_core::model_format::write_model(&model).map_err(|e| failed(e.to_string()))?;
         let output = output.expect("output path");
-        std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+        save_posttrain(output, &bytes)?;
         // Honest accounting: MNMF v1 stores f64 only, so the file holds
         // dequantized weights; payload_bytes is the would-be packed size.
         return Ok(format!(
-            "scheme={} bits_per_param={:.3} payload_bytes={} file_bytes={} (MNMF v1 f64 dequantized; packed payload not stored)",
+            "scheme={} bits_per_param={:.3} payload_bytes={} file_bytes={}{stats} (MNMF v1 f64 dequantized; packed payload not stored)",
             scheme.name(),
             q.bits_per_param,
             q.payload_bytes,
@@ -508,19 +655,17 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
         horizon: 8,
     };
     if cmd == "qat" {
-        let loss = posttrain::train_qat(
-            &mut state,
-            &dataset.documents,
-            &cfg,
-            backend,
+        let qat = posttrain::Qat {
             scheme,
             group,
-            ROWS,
-            COLS,
-        )
-        .map_err(failed)?;
-        let bytes = state.to_mnmf().map_err(failed)?;
-        std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+            warmup: opts.number("--warmup", 0)?,
+            clip: opts.number("--clip", f64::MAX)?,
+        };
+        qat.check(&input_bytes).map_err(failed)?;
+        let loss = posttrain::train_qat(&mut state, &dataset.documents, &cfg, backend, qat)
+            .map_err(failed)?;
+        let bytes = qat.checkpoint(&state).map_err(failed)?;
+        save_posttrain(output, &bytes)?;
         return Ok(format!(
             "scheme={} step={} quantized_loss={loss}",
             scheme.name(),
@@ -560,7 +705,7 @@ fn posttrain_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
     let loss =
         posttrain::train_sft_bilingual(&mut state, &examples, &cfg, backend).map_err(failed)?;
     let bytes = state.to_mnmf().map_err(failed)?;
-    std::fs::write(output, &bytes).map_err(|e| failed(format!("{}: {e}", output.display())))?;
+    save_posttrain(output, &bytes)?;
     Ok(format!("step={} loss={loss}", state.step))
 }
 

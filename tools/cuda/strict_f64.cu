@@ -1,3 +1,155 @@
+// FP32 reverse operations. Each gradient cell has a single writer. Ordered
+// reverse-time sums match the host reference even for repeated token IDs.
+extern "C" __global__ void mn_ce_vjp(unsigned steps, unsigned classes, const float *logits,
+    const unsigned char *targets, float *out) {
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= steps) return;
+    const float *row = logits + t * classes;
+    float mx = row[0];
+    for (unsigned j = 1; j < classes; ++j) mx = fmaxf(mx, row[j]);
+    float sum = 0;
+    for (unsigned j = 0; j < classes; ++j) {
+        const float v = expf(row[j] - mx);
+        out[t * classes + j] = v;
+        sum += v;
+    }
+    for (unsigned j = 0; j < classes; ++j) {
+        float &v = out[t * classes + j];
+        v = (v / sum - float(j == targets[t])) / float(steps);
+    }
+}
+
+// y = x W^T + b
+extern "C" __global__ void mn_affine_vjp(unsigned steps, unsigned h, unsigned classes,
+    const float *x, const float *w, const float *dy, float *dx, float *dw, float *db) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < steps * h) {
+        float v = 0;
+        for (unsigned j = 0; j < classes; ++j) v += w[j*h+i%h] * dy[(i/h)*classes+j];
+        dx[i] = v;
+    }
+    if (i < classes * h) {
+        float v = 0;
+        for (unsigned t = steps; t-- > 0;) v += dy[t*classes+i/h] * x[t*h+i%h];
+        dw[i] = v;
+    }
+    if (i < classes) {
+        float v = 0;
+        for (unsigned t = steps; t-- > 0;) v += dy[t*classes+i];
+        db[i] = v;
+    }
+}
+
+// GRU with reset before the candidate projection. The stream orders these
+// three phases for each reverse step. pre stores [T,3H] in z,r,n order.
+extern "C" __global__ void mn_gru_gates(unsigned t, unsigned steps, unsigned h,
+    const float *hs, const float *z, const float *n, const float *df, float *dh, float *pre) {
+    const unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= h) return;
+    const unsigned i = t*h+j;
+    const float prev = t ? hs[i-h] : 0.f;
+    const float d = df[i] + (t+1 == steps ? 0.f : dh[j]);
+    pre[t*3*h+j] = d * (prev-n[i]) * z[i] * (1.f-z[i]);
+    pre[t*3*h+2*h+j] = d * (1.f-z[i]) * (1.f-n[i]*n[i]);
+    dh[j] = z[i] * d;
+}
+
+extern "C" __global__ void mn_gru_reset(unsigned t, unsigned h, const float *hs,
+    const float *r, const float *wh, float *dh, float *pre) {
+    const unsigned k = blockIdx.x * blockDim.x + threadIdx.x;
+    if (k >= h) return;
+    float s = 0;
+    for (unsigned j = 0; j < h; ++j) s += wh[(2*h+j)*h+k] * pre[t*3*h+2*h+j];
+    const float prev = t ? hs[(t-1)*h+k] : 0.f;
+    const float gate = r[t*h+k];
+    pre[t*3*h+h+k] = prev * s * gate * (1.f-gate);
+    dh[k] += gate * s;
+}
+
+extern "C" __global__ void mn_gru_carry(unsigned t, unsigned h, const float *wh,
+    const float *pre, float *dh) {
+    const unsigned k = blockIdx.x * blockDim.x + threadIdx.x;
+    if (k >= h) return;
+    float d = dh[k];
+    for (unsigned j = 0; j < h; ++j)
+        d += wh[j*h+k] * pre[t*3*h+j] + wh[(h+j)*h+k] * pre[t*3*h+h+j];
+    dh[k] = d;
+}
+
+extern "C" __global__ void mn_gru_inputs(unsigned steps, unsigned e, unsigned h,
+    const float *wi, const float *pre, float *dx) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= steps*e) return;
+    const float *p = pre + (i/e)*3*h;
+    const unsigned k = i%e;
+    float v = 0;
+    for (unsigned j = 0; j < h; ++j)
+        v += wi[j*e+k]*p[j] + wi[(h+j)*e+k]*p[h+j] + wi[(2*h+j)*e+k]*p[2*h+j];
+    dx[i] = v;
+}
+
+extern "C" __global__ void mn_gru_params(unsigned steps, unsigned e, unsigned h,
+    const float *x, const float *hs, const float *r, const float *pre,
+    float *dwi, float *dwh, float *db) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < 3*h*e) {
+        float s = 0;
+        for (unsigned t = steps; t-- > 0;) s += pre[t*3*h+i/e] * x[t*e+i%e];
+        dwi[i] = s;
+    }
+    if (i < 3*h*h) {
+        float s = 0;
+        for (unsigned t = steps; t-- > 0;) {
+            float prev = t ? hs[(t-1)*h+i%h] : 0.f;
+            if (i/h >= 2*h) prev *= r[t*h+i%h];
+            s += pre[t*3*h+i/h] * prev;
+        }
+        dwh[i] = s;
+    }
+    if (i < 3*h) {
+        float s = 0;
+        for (unsigned t = steps; t-- > 0;) s += pre[t*3*h+i];
+        db[i] = s;
+    }
+}
+
+extern "C" __global__ void mn_row_sums(unsigned steps, unsigned h, const float *df, float *sums) {
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= steps) return;
+    float s = 0;
+    for (unsigned j = 0; j < h; ++j) s += df[t*h+j];
+    sums[t] = s;
+}
+
+// Only completed means contribute. The last target-only byte never completes
+// a patch at any prediction step, so the result needs just T entries.
+extern "C" __global__ void mn_patch_vjp(unsigned steps, unsigned width, float decay,
+    const float *sums, float *out) {
+    if (blockIdx.x || threadIdx.x) return;
+    for (unsigned i = 0; i < steps; ++i) out[i] = 0.f;
+    for (unsigned t = steps; t-- > 0;) {
+        float weight = 1.f;
+        for (unsigned p = (t+1)/width; p-- > 0;) {
+            out[p*width] += sums[t] * weight;
+            weight *= decay;
+        }
+    }
+    for (unsigned i = 0; i < steps; i += width) {
+        const float v = out[i] / float(width);
+        for (unsigned j = i; j < steps && j < i+width; ++j) out[j] = v;
+    }
+}
+
+// Scatter two paths in reference order. One lane owns each feature column.
+extern "C" __global__ void mn_embedding_vjp(unsigned steps, unsigned e, unsigned rows,
+    const unsigned char *ids, const float *dx, const float *extra, float *out) {
+    const unsigned k = blockIdx.x * blockDim.x + threadIdx.x;
+    if (k >= e) return;
+    for (unsigned j = 0; j < rows; ++j) out[j*e+k] = 0.f;
+    for (unsigned t = steps; t-- > 0;) out[ids[t]*e+k] += dx[t*e+k];
+    if (k == 0) for (unsigned t = 0; t < steps; ++t) out[ids[t]*e] += extra[t];
+}
+
 // Phase 19+ candidate kernel ABI. Host contract: nonempty contiguous buffers,
 // checked dimensions and distinct output. Compile without contraction or fast math.
 extern "C" __global__ void mn19_element(unsigned op, unsigned count,
@@ -29,6 +181,77 @@ extern "C" __global__ void mn19_sum(unsigned count, const double *input, double 
     double sum = 0.0;
     for (unsigned i = 0; i < count; ++i) sum += input[i];
     *out = sum;
+}
+
+// Y = X W. Read both transposes by index, without materializing either one.
+extern "C" __global__ void mn19_linear_backward(unsigned m, unsigned k, unsigned n,
+    const double *x, const double *w, const double *dy, double *dx, double *dw, unsigned *bad) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < m * k) {
+        double sum = 0.0;
+        for (unsigned j = 0; j < n; ++j)
+            sum += dy[(i / k) * n + j] * w[(i % k) * n + j];
+        if (!isfinite(sum)) atomicExch(bad, 1u);
+        dx[i] = sum;
+    }
+    if (i < k * n) {
+        double sum = 0.0;
+        for (unsigned j = 0; j < m; ++j)
+            sum += x[j * k + i / n] * dy[j * n + i % n];
+        if (!isfinite(sum)) atomicExch(bad, 1u);
+        dw[i] = sum;
+    }
+}
+
+// Never write through the old state: a single invalid lane rejects the whole step.
+extern "C" __global__ void mn19_adamw(unsigned count, double rate, double c1, double c2,
+    const double *weights, const double *grad, const double *first, const double *second,
+    double *next_w, double *next_m, double *next_v, unsigned *bad) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const double g = grad[i];
+    const double m = 0.9 * (first ? first[i] : 0.0) + (1.0 - 0.9) * g;
+    const double v = 0.999 * (second ? second[i] : 0.0) + (1.0 - 0.999) * (g * g);
+    const double mh = m / c1, vh = v / c2;
+    const double w = weights[i] * (1.0 - rate * 0.01) - rate * (mh / (sqrt(vh) + 1e-8));
+    if (!isfinite(mh) || !isfinite(vh) || vh < 0.0 || !isfinite(w)) {
+        atomicExch(bad, 1u);
+        return;
+    }
+    next_w[i] = w;
+    next_m[i] = m;
+    next_v[i] = v;
+}
+
+// One thread per output; preserve left-to-right summation within each slice.
+extern "C" __global__ void mn19_sum_axis(unsigned count, unsigned width, unsigned stride,
+    const double *input, double *out) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const unsigned start = (i / stride) * width * stride + i % stride;
+    double sum = 0.0;
+    for (unsigned j = 0; j < width; ++j) sum += input[start + j * stride];
+    out[i] = sum;
+}
+
+// Four right-aligned extents per operand; singleton dimensions reuse index zero.
+struct BroadcastShape { unsigned dims[4]; };
+extern "C" __global__ void mn19_broadcast_add(unsigned count, BroadcastShape a, BroadcastShape b,
+    const double *lhs, const double *rhs, double *out) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    unsigned rem = i, x = 0, y = 0, sx = 1, sy = 1;
+    for (int axis = 3; axis >= 0; --axis) {
+        const unsigned m = a.dims[axis], n = b.dims[axis];
+        const unsigned dim = m > n ? m : n;
+        const unsigned coord = rem % dim;
+        rem /= dim;
+        if (m != 1) x += coord * sx;
+        if (n != 1) y += coord * sy;
+        sx *= m;
+        sy *= n;
+    }
+    out[i] = lhs[x] + rhs[y];
 }
 
 // ====================================================================
@@ -179,4 +402,72 @@ extern "C" __global__ void mn19_sum_fp16(unsigned count, const half *input, half
     float sum = 0.0f;
     for (unsigned i = 0; i < count; ++i) sum += __half2float(input[i]);
     *out = __float2half_rn(sum);
+}
+
+// F64 Transpose
+extern "C" __global__ void mn19_transpose(unsigned rows, unsigned cols, const double *input, double *out) {
+    unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x < cols && y < rows) {
+        out[x * rows + y] = input[y * cols + x];
+    }
+}
+
+// BF16 Transpose
+extern "C" __global__ void mn19_transpose_bf16(unsigned rows, unsigned cols, const __nv_bfloat16 *input, __nv_bfloat16 *out) {
+    unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x < cols && y < rows) {
+        out[x * rows + y] = input[y * cols + x];
+    }
+}
+
+// FP16 Transpose
+extern "C" __global__ void mn19_transpose_fp16(unsigned rows, unsigned cols, const half *input, half *out) {
+    unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x < cols && y < rows) {
+        out[x * rows + y] = input[y * cols + x];
+    }
+}
+// GPU-native forward kernels for NEXUS Nano training.
+// Compiled into mn19.ptx via compile_ptx.py together with strict_f64.cu.
+
+extern "C" __global__ void mn19_sigmoid(unsigned count, const double *input, double *out) {
+    const unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    out[i] = 1.0 / (1.0 + exp(-input[i]));
+}
+
+extern "C" __global__ void mn19_tanh(unsigned count, const double *input, double *out) {
+    const unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    out[i] = tanh(input[i]);
+}
+
+extern "C" __global__ void mn19_gather(unsigned rows, unsigned cols, const unsigned char *ids,
+    const double *lhs, double *out) {
+    const unsigned long long t = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= (unsigned long long)rows) return;
+    const unsigned row = ids[t];
+    for (unsigned j = 0; j < cols; ++j)
+        out[t * cols + j] = lhs[(unsigned long long)row * cols + j];
+}
+
+extern "C" __global__ void mn19_softmax_ce(unsigned steps, unsigned classes,
+    const double *logits, const unsigned char *targets, double *loss_out, double *probs) {
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= steps) return;
+    const double *row = logits + (unsigned long long)t * classes;
+    double mx = row[0];
+    for (unsigned j = 1; j < classes; ++j) if (row[j] > mx) mx = row[j];
+    double sum = 0.0;
+    for (unsigned j = 0; j < classes; ++j) {
+        const double v = exp(row[j] - mx);
+        probs[(unsigned long long)t * classes + j] = v;
+        sum += v;
+    }
+    double lse = mx + log(sum);
+    double nce = lse - row[(unsigned long long)targets[t]];
+    loss_out[t] = nce;
 }

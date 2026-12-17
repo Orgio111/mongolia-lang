@@ -122,7 +122,8 @@ impl Sources {
             }
             if !units.contains_key(&i.path) {
                 let contents = match i.path.as_str() {
-                    "std::collections" | "std::string" | "std::error" | "std::hardware" => {
+                    "std::collections" | "std::string" | "std::error" | "std::hardware"
+                    | "std::io" | "std::process" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),
@@ -131,11 +132,18 @@ impl Sources {
                     "std::tensor" => include_str!("../../../../std/tensor.mn").into(),
                     "std::ai::byte" => include_str!("../../../../std/ai/byte.mn").into(),
                     "std::ai::reflex" => include_str!("../../../../std/ai/reflex.mn").into(),
+                    "std::ai::bitlm" => include_str!("../../../../std/ai/bitlm.mn").into(),
+                    "std::ai::bitlinear" => include_str!("../../../../std/ai/bitlinear.mn").into(),
+                    "std::ai::adapter" => include_str!("../../../../std/ai/adapter.mn").into(),
+                    "std::ai::distill" => include_str!("../../../../std/ai/distill.mn").into(),
                     "std::ai::global" => include_str!("../../../../std/ai/global.mn").into(),
                     "std::ai::patcher" => include_str!("../../../../std/ai/patcher.mn").into(),
                     "std::ai::router" => include_str!("../../../../std/ai/router.mn").into(),
                     "std::ai::memory" => include_str!("../../../../std/ai/memory.mn").into(),
                     "std::ai::compiler" => include_str!("../../../../std/ai/compiler.mn").into(),
+                    "std::ai::transformer" => {
+                        include_str!("../../../../std/ai/transformer.mn").into()
+                    }
                     p if p == "std" || p.starts_with("std::") => {
                         return Err(error(i.span, "E_MODULE", "unknown standard module"))
                     }

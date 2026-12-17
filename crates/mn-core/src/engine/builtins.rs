@@ -1,4 +1,4 @@
-//! Pure runtime primitives shared by the AST evaluator and bytecode dispatcher.
+//! Runtime primitives shared by the AST evaluator and bytecode dispatcher.
 use super::{
     error, tensor,
     values::{Fuel, Value},
@@ -71,6 +71,76 @@ pub(super) fn apply_on<'a>(
                 v.iter()
                     .try_fold(0i64, |a, b| a.checked_add(*b))
                     .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))?,
+            )
+        }
+        (ByteVec, []) => V::Bytes(Rc::default()),
+        (ToBytes, [V::Seq(v)]) => {
+            fuel.tick(v.len(), span)?;
+            let mut out = buffer(v.len(), span)?;
+            for n in v.iter() {
+                out.push(
+                    u8::try_from(*n).map_err(|_| error(span, "E_TYPE", "byte outside 0..=255"))?,
+                );
+            }
+            V::Bytes(Rc::new(out))
+        }
+        (Push, [V::Bytes(v), V::Int(n)]) => {
+            let byte =
+                u8::try_from(*n).map_err(|_| error(span, "E_TYPE", "byte outside 0..=255"))?;
+            fuel.tick(v.len() + 1, span)?;
+            let mut out = buffer(v.len() + 1, span)?;
+            out.extend_from_slice(v);
+            out.push(byte);
+            V::Bytes(Rc::new(out))
+        }
+        (Get, [V::Bytes(v), V::Int(i)]) => V::Maybe(
+            usize::try_from(*i)
+                .ok()
+                .and_then(|i| v.get(i))
+                .copied()
+                .map(i64::from),
+        ),
+        (Length, [V::Bytes(v)]) => V::Int(v.len() as i64),
+        (FromBytes, [V::Bytes(v)]) => {
+            fuel.tick(v.len(), span)?;
+            V::Str(
+                std::str::from_utf8(v)
+                    .map_err(|_| error(span, "E_TYPE", "invalid UTF-8"))?
+                    .to_owned()
+                    .into(),
+            )
+        }
+        (Args, []) => V::Bytes(super::host::args()),
+        (Exit, [V::Int(code)]) => return Err(error(span, "E_EXIT", code.to_string())),
+        (ReadFile, [V::Str(path)]) => {
+            fuel.tick(COLLECTION_LIMIT, span)?;
+            V::Bytes(Rc::new(super::host::read(path, span)?))
+        }
+        (WriteFile, [V::Str(path), V::Bytes(v)]) => {
+            fuel.tick(COLLECTION_LIMIT, span)?;
+            super::host::write(path, v, span)?;
+            V::Bool(true)
+        }
+        (StrMap, []) => V::StrMap(Rc::default()),
+        (Length, [V::StrMap(v)]) => V::Int(v.len() as i64),
+        (Put, [V::StrMap(v), V::Str(k), V::Int(value)]) => {
+            fuel.tick(k.len(), span)?;
+            fuel.tick(v.len() + 1, span)?;
+            let idx = v.binary_search_by(|p| p.0.as_ref().cmp(k.as_ref()));
+            let mut out = buffer(v.len() + usize::from(idx.is_err()), span)?;
+            out.extend_from_slice(v);
+            match idx {
+                Ok(i) => out[i].1 = *value,
+                Err(i) => out.insert(i, (Rc::from(k.as_ref()), *value)),
+            };
+            V::StrMap(Rc::new(out))
+        }
+        (Lookup, [V::StrMap(v), V::Str(k)]) => {
+            fuel.tick(k.len(), span)?;
+            V::Maybe(
+                v.binary_search_by(|p| p.0.as_ref().cmp(k.as_ref()))
+                    .ok()
+                    .map(|i| v[i].1),
             )
         }
         (MapNew, []) => V::Map(Rc::default()),

@@ -1,0 +1,48 @@
+{
+  "parent": "ca3ab22ffd17aa830c1bc10058282d72ad8c1b4c",
+  "uncommitted": true,
+  "verdict": "PARTIALLY_IMPLEMENTED",
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 4050 Laptop (sm_89, 6 GB)",
+    "cuda": "13.5, driver 620.85.02",
+    "cpu": "Intel Core i5-13420H (AVX2/FMA/AVX-VNNI present)",
+    "os": "Linux 7.3.8-1-cachyos",
+    "rustc": "1.99.0-nightly 73dc9167f",
+    "driver": "620.85.02"
+  },
+  "tests_passed": {
+    "mn-train including GPU": 60,
+    "cuda_session": 1,
+    "n09": 9,
+    "n25_bitlinear": 5,
+    "n26_distill": 6,
+    "n27_audit": 9,
+    "workspace_lib": 85
+  },
+  "ignored_workspace_lib": 3,
+  "workspace_no_run": "FAIL: s02.rs E0425 x5",
+  "libfuzzer_runs": {
+    "lexer": 1000,
+    "parser": 1000
+  },
+  "cpu_nano": {
+    "steps": 2,
+    "parameters": 11556360,
+    "input": "abababab",
+    "eval_loss": 5.0292344,
+    "checkpoint_bytes": 277353192,
+    "sha256": "dfb4df4fdb9682b205be3793a561a972cea4606443f37aaac5d83bef8234a65f",
+    "split_resume_identical": true
+  },
+  "release": {
+    "production_signed": false,
+    "same_host_two_target_dirs_equal": true,
+    "sha256": {
+      "target/n28-c/release/mn-train": "02bdad95ea612fd76a0c578063978f38f980ebb2f7b669f77ec63591c4c24a48",
+      "target/n28-d/release/mn-train": "02bdad95ea612fd76a0c578063978f38f980ebb2f7b669f77ec63591c4c24a48",
+      "release/SBOM.spdx.json": "129edf29c61a03706ca3d09daac78f0d97e187e8918e896c5afaaa871383cca4",
+      "Cargo.lock": "0d7a1a7bf0b7ec6aee8d9deacd808676cd0d153da73786dd6c1a2f87a1c486ba",
+      "fuzz/Cargo.lock": "409f944d3dfab370fdfd302fe6b762b11f78a7e8dadcab9ec892721262a6d10f"
+    }
+  }
+}

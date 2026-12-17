@@ -1,0 +1,100 @@
+Expected lines are `6.0`, `12.0`, and `3.0`.
+This repository implements a narrow v0.1 foundation. Read SPEC.md, STATUS.md and BUILD_REPORT.md.
+Use the current source as the implementation evidence. Future design documents are proposals.
+Do not silently change language semantics. Maintain one canonical token and semantic path for
+English and Mongolian. Preserve byte spans and NFC identifier handling. Validate before running.
+Use checked integer/allocation arithmetic, ordinary Result errors and safe Rust. Do not introduce
+panic-based user-input handling, todo! or unimplemented! in supported paths. Test every claimed
+feature and its negative cases. Record actual build/test/fmt/clippy outcomes. Keep dependency
+lockfiles and implementation docs current. Split crates only for working components.
+Status: v0.1 foundation implementation; future capabilities below are design proposals.
+Mongolia is an English/Mongolian programming language with one semantic model. The first
+release establishes a small, statically checked scalar and rank-2 tensor language. It does
+not claim Rust-like borrowing, native compilation, automatic differentiation, GPU support,
+or competitive performance. The roadmap is conditional on verification evidence.
+argument processing, localization and process exit status. Core never terminates the process.
+There are no cyclic crate dependencies and no empty backend crates. ASTs own strings and
+children; source bytes remain owned by the caller for diagnostic rendering. Types are
+structural; tensor shape is part of the type. Function names are resolved across the whole
+program before execution. Local environments are function-scoped and immutable.
+For repeated execution use `let checked = engine::validate(&program)?;` followed by
+table built during validation. Each execution starts with fresh work and output budgets.
+The CLI uses this interface for both check and run. The simpler check and run functions
+remain available for clients that hold an AST.
+Output collection makes tests deterministic but imposes a memory limit requirement for
+untrusted inputs. This interpreter is not a security sandbox.
+Introduce HIR when modules require stable symbol IDs; introduce typed IR before AD.
+Every new representation requires a verifier and a source-origin map. No backend may
+reinterpret arithmetic, error order, or shape requirements independently.
+Only create each crate when it owns working functionality. `std/`, `editors/`, `fuzz/`,
+and backend integration directories grow with implemented milestones, not empty scaffolds.
+HIR: globally unique symbols, explicit binding scopes, original source spans.
+Typed Tensor IR: every value has element type, rank, dimensions, device and effect;
+operations carry constraints and resolved overloads. A dynamic guard dominates every
+operation whose safety requires it. Memory identity is distinct from value identity.
+SSA: one definition per value, dominance of uses, complete phi/block arguments,
+explicit terminators, structurally valid CFG, effect tokens ordering observable actions.
+Buffer IR: ownership and alias facts, checked sizes, layouts and asynchronous dependencies.
+AD precedes destructive buffer reuse. CSE and DCE preserve effects and trapping operations.
+Constant folding uses language overflow semantics. Reassociation, contraction and approximate
+math require explicit fast-math policy. Each pass declares preserved analyses; otherwise
+invalidate alias, dominance, liveness and shape caches it could affect. Verify after every
+pass in debug/CI and at external backend boundaries in release builds.
+A register VM is the proposed v0.2 execution engine: typed registers reduce dispatch and
+make SSA lowering direct. A stack VM is easier to encode but adds stack movement and
+obscures tensor lifetimes. Compare code size, dispatch cost, startup and debug quality before
+freezing bytecode. Bytecode is private and versioned, never a stable package ABI.
+Native CPU uses MLIR structured tensor/loop abstractions and LLVM lowering, with optional
+BLAS adapters selected by shape/layout/capability. CUDA, Vulkan and WebGPU remain separate
+capability-checked lowering paths. Unsupported targets fail explicitly; silently switching
+devices could change latency, numerical behavior and allocation failure behavior.
+Every implementation change updates the specification and negative tests. Promotion from
+proposal to implemented requires runnable examples and recorded checks. Public release
+requires Unicode security review, resource-limit tests, dependency audit, licenses, naming
+checks and passing cross-platform CI. BUILD_REPORT.md is evidence; this design is not.
+Submission acquires strong references to allocations and pinned staging buffers.
+A write waits for preceding readers and the preceding writer. A read waits for
+the preceding writer. Publication and host reuse require successful completion.
+On failed event query, quarantine the entire context until teardown. Device IDs
+are part of every handle. Peer copies require explicit peer capability; otherwise
+a future implementation must stage through bounded host memory. Current workers
+synchronize one launch before copying to the host. Streams and peer copies are pending.
+Implemented on the worker path: explicit nonblocking stream, event recorded after launch,
+and host event synchronization before download. A context barrier orders pageable uploads
+before the nonblocking stream. Explicit MN_CUDA_DEVICE selects an ordinal per transaction.
+Concurrent host-visible futures, pinned async copies, peer access and stream overlap are pending.
+python3 benchmarks/phase18_kernel.py --isa-trials --blas "$OPENBLAS_LIB" --seed 18001
+python3 benchmarks/phase18_kernel.py --isa-trials --blas "$OPENBLAS_LIB" --seed 18002
+python3 benchmarks/phase18_programs.py "$PARENT_MN" target/release/mn "$MN_MLIR_TOOLS"
+python3 scripts/phase17_native.py target/release/mn "$MN_MLIR_TOOLS" --all-levels
+python3 scripts/phase18_kernel_check.py
+Stage 0 (Rust, trusted)
+Stage 1 (.mn compiler built by Stage 0)
+Stage 2 (.mn compiler built by Stage 1 executable)
+Stage 3 (built by Stage 2, fixed‑point check)
+Commands: `mn build`, `mn run`, `mn check`, `mn test`, `mn version`.
+- Stage 2 binary compiles its own source without `rustc`/`cargo` on PATH.
+- Stage 2 + Stage 3 produce equivalent compiler behavior (differential test passes).
+- Reproducible artifact hash under deterministic build conditions.
+- Full v0.1 conformance suite passes with Stage 2.
+- `build.rs` removed from mn-core after Stage 2 (no build scripts).
+- No mandatory Rust runtime linkage in Stage 2+ binary.
+The package input was mongolia-lang-v0.1.0-phase5.zip, SHA-256
+The archive carries the complete source workspace, the locked dependencies' metadata,
+test fixtures, examples, fuzz harnesses and seed inputs, license texts, architecture and
+specification documents. The per-file SHA256SUMS inventory covers the extracted contents.
+Runtime and compiler sources match the Phase 5 input byte for byte.
+A clean source export on Linux x86_64 passed the locked debug build, 49 tests, formatting,
+Clippy and all 11 example checks. A release-mode Cargo install into a temporary prefix
+succeeded with Rust 1.100.0. Verification invoked the installed binary by absolute path.
+Version, help, init, check and run succeeded on the generated project. Both check and run
+the two intentional errors. Rust and dependency downloads were available in the host cache.
+The transcripts from the package candidate are in verification/phase6/workspace.log and
+verification/phase6/install.log. The delivered source ZIP was then extracted again and
+its checksums and installed CLI verified independently. Use scripts/verify_install.py
+to repeat the installed CLI checks. Phase 5 release-profile tests and fuzz records are
+retained under verification/phase5/. Windows/macOS execution and leak checking remain open.
+python3 scripts/verify.py
+cargo test --workspace --release --locked
+cargo build --workspace --release --locked
+python3 scripts/check_matmul.py target/debug/mn target/release/mn

@@ -3,6 +3,8 @@ use super::{area, checker, error, hir, CheckedProgram, MAX_DEPTH};
 use crate::frontend::{Error, Span, Type, MAX_SOURCE_BYTES};
 use std::{collections::VecDeque, fmt::Write, ops::Range};
 mod codec;
+#[cfg(all(unix, target_endian = "little"))]
+pub(super) mod cuda;
 mod execute;
 mod lower;
 #[cfg(feature = "mlir")]

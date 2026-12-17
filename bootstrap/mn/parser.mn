@@ -1,0 +1,236 @@
+// Self-hosted expression parser (MBP-1 subset) over the encoded token
+// stream produced by lexer.mn: [kind, start, end, len, payload..., ...]
+// kinds: 0=Word 1=Number 2=Str 3=Symbol 4=Arrow 5=Eof
+// Grammar: or -> and -> comparison -> additive -> multiplicative -> unary
+//          -> primary (number literal | '(' expr ')').
+// Output: RPN Vec<i64>. Literal >= 0 pushes its value. Operators (negative):
+// -1 add -2 sub -3 mul -4 div -5 neg -6 not -10 lt -11 le -12 gt -13 ge
+// -14 eq -15 ne -16 and -17 or. Any parse error yields exactly [-1].
+// Subset limits: numeric literals only (no variables/calls), one comparison
+// per level (non-associative), no function declarations yet.
+import std::collections as c;
+import std::error as e;
+
+fn tok_kind(t: Vec<i64>, pos: i64) -> i64 {
+    return e::unwrap_or(c::get(t, pos), 5);
+}
+fn tok_len(t: Vec<i64>, pos: i64) -> i64 {
+    return e::unwrap_or(c::get(t, pos + 3), 0);
+}
+fn tok_byte(t: Vec<i64>, pos: i64, off: i64) -> i64 {
+    return e::unwrap_or(c::get(t, pos + 4 + off), -1);
+}
+fn tok_next(t: Vec<i64>, pos: i64) -> i64 {
+    return pos + 4 + tok_len(t, pos);
+}
+fn is_sym(t: Vec<i64>, pos: i64, b: i64) -> bool {
+    return tok_kind(t, pos) == 3 && tok_byte(t, pos, 0) == b;
+}
+fn tok_num(t: Vec<i64>, pos: i64) -> i64 {
+    let mut v = 0;
+    let mut i = 0;
+    while i < tok_len(t, pos) {
+        v = v * 10 + (tok_byte(t, pos, i) - 48);
+        i = i + 1;
+    }
+    return v;
+}
+fn prepend(pos: i64, items: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([pos]);
+    let mut i = 0;
+    while i < c::len(items) {
+        out = c::push(out, e::unwrap_or(c::get(items, i), 0));
+        i = i + 1;
+    }
+    return out;
+}
+fn err() -> Vec<i64> {
+    return c::vector([-1]);
+}
+fn is_err(r: Vec<i64>) -> bool {
+    return c::len(r) == 1 && e::unwrap_or(c::get(r, 0), 0) == -1;
+}
+fn res_pos(r: Vec<i64>) -> i64 {
+    return e::unwrap_or(c::get(r, 0), -1);
+}
+fn res_items(r: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 1;
+    while i < c::len(r) {
+        out = c::push(out, e::unwrap_or(c::get(r, i), 0));
+        i = i + 1;
+    }
+    return out;
+}
+fn cat3(a: Vec<i64>, b: Vec<i64>, op: i64) -> Vec<i64> {
+    let mut out = a;
+    let mut i = 0;
+    while i < c::len(b) {
+        out = c::push(out, e::unwrap_or(c::get(b, i), 0));
+        i = i + 1;
+    }
+    return c::push(out, op);
+}
+fn parse_primary(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    if tok_kind(t, pos) == 1 {
+        return prepend(tok_next(t, pos), c::vector([tok_num(t, pos)]));
+    }
+    if is_sym(t, pos, 40) {
+        let inner = parse_or(t, tok_next(t, pos));
+        if is_err(inner) {
+            return err();
+        }
+        if !is_sym(t, res_pos(inner), 41) {
+            return err();
+        }
+        return prepend(tok_next(t, res_pos(inner)), res_items(inner));
+    }
+    return err();
+}
+fn parse_unary(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    if is_sym(t, pos, 45) {
+        let r = parse_unary(t, tok_next(t, pos));
+        if is_err(r) {
+            return err();
+        }
+        let mut items = res_items(r);
+        items = c::push(items, -5);
+        return prepend(res_pos(r), items);
+    }
+    if is_sym(t, pos, 33) {
+        let r = parse_unary(t, tok_next(t, pos));
+        if is_err(r) {
+            return err();
+        }
+        let mut items = res_items(r);
+        items = c::push(items, -6);
+        return prepend(res_pos(r), items);
+    }
+    return parse_primary(t, pos);
+}
+fn parse_mul(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    let mut left = parse_unary(t, pos);
+    if is_err(left) {
+        return err();
+    }
+    let mut go = true;
+    while go {
+        let p = res_pos(left);
+        if is_sym(t, p, 42) || is_sym(t, p, 47) {
+            let mut op = -4;
+            if is_sym(t, p, 42) { op = -3; }
+            let right = parse_unary(t, tok_next(t, p));
+            if is_err(right) {
+                return err();
+            }
+            left = prepend(res_pos(right), cat3(res_items(left), res_items(right), op));
+        } else {
+            go = false;
+        }
+    }
+    return left;
+}
+fn parse_add(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    let mut left = parse_mul(t, pos);
+    if is_err(left) {
+        return err();
+    }
+    let mut go = true;
+    while go {
+        let p = res_pos(left);
+        if is_sym(t, p, 43) || is_sym(t, p, 45) {
+            let mut op = -2;
+            if is_sym(t, p, 43) { op = -1; }
+            let right = parse_mul(t, tok_next(t, p));
+            if is_err(right) {
+                return err();
+            }
+            left = prepend(res_pos(right), cat3(res_items(left), res_items(right), op));
+        } else {
+            go = false;
+        }
+    }
+    return left;
+}
+fn parse_cmp(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    let left = parse_add(t, pos);
+    if is_err(left) {
+        return err();
+    }
+    let p = res_pos(left);
+    let mut op = 0;
+    let mut adv = 1;
+    if is_sym(t, p, 60) {
+        if is_sym(t, tok_next(t, p), 61) { op = -11; adv = 2; } else { op = -10; }
+    } else if is_sym(t, p, 62) {
+        if is_sym(t, tok_next(t, p), 61) { op = -13; adv = 2; } else { op = -12; }
+    } else if is_sym(t, p, 61) && is_sym(t, tok_next(t, p), 61) {
+        op = -14; adv = 2;
+    } else if is_sym(t, p, 33) && is_sym(t, tok_next(t, p), 61) {
+        op = -15; adv = 2;
+    }
+    if op == 0 {
+        return left;
+    }
+    let mut rp = p;
+    let mut k = 0;
+    while k < adv {
+        rp = tok_next(t, rp);
+        k = k + 1;
+    }
+    let right = parse_add(t, rp);
+    if is_err(right) {
+        return err();
+    }
+    return prepend(res_pos(right), cat3(res_items(left), res_items(right), op));
+}
+fn parse_and(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    let mut left = parse_cmp(t, pos);
+    if is_err(left) {
+        return err();
+    }
+    let mut go = true;
+    while go {
+        let p = res_pos(left);
+        if is_sym(t, p, 38) && is_sym(t, tok_next(t, p), 38) {
+            let right = parse_cmp(t, tok_next(t, tok_next(t, p)));
+            if is_err(right) {
+                return err();
+            }
+            left = prepend(res_pos(right), cat3(res_items(left), res_items(right), -16));
+        } else {
+            go = false;
+        }
+    }
+    return left;
+}
+fn parse_or(t: Vec<i64>, pos: i64) -> Vec<i64> {
+    let mut left = parse_and(t, pos);
+    if is_err(left) {
+        return err();
+    }
+    let mut go = true;
+    while go {
+        let p = res_pos(left);
+        if is_sym(t, p, 124) && is_sym(t, tok_next(t, p), 124) {
+            let right = parse_and(t, tok_next(t, tok_next(t, p)));
+            if is_err(right) {
+                return err();
+            }
+            left = prepend(res_pos(right), cat3(res_items(left), res_items(right), -17));
+        } else {
+            go = false;
+        }
+    }
+    return left;
+}
+pub fn parse_rpn(t: Vec<i64>) -> Vec<i64> {
+    let r = parse_or(t, 0);
+    if is_err(r) {
+        return err();
+    }
+    if tok_kind(t, res_pos(r)) != 5 {
+        return err();
+    }
+    return res_items(r);
+}

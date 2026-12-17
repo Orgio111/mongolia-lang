@@ -1,0 +1,202 @@
+// Self-hosted lexer (MBP-1 subset, ASCII-first).
+// Mirrors crates/mn-core/src/frontend/lexer.rs for ASCII input.
+// Encoded stream: Vec<i64> = [kind, start, end, payload_len, payload..., ...]
+// kinds: 0=Word 1=Number 2=Str(decoded bytes) 3=Symbol(byte) 4=Arrow 5=Eof 6=Error
+// Error token is terminal: emitted once, stream stops (no EOF after it).
+// Divergences from Rust lexer (documented, bounded):
+// - identifiers: ASCII letters/digits/underscore; bytes >=128 are ident-continue.
+// - no NFC, no confusable/skeleton checks. Block comments: nested /* */ (Rust parity).
+// - string escapes: \n \r \t \" \\ only (same as Rust).
+import std::collections as c;
+import std::error as e;
+
+fn is_ws(b: i64) -> bool {
+    return b == 32 || b == 9 || b == 10 || b == 13;
+}
+fn is_digit(b: i64) -> bool {
+    return b >= 48 && b <= 57;
+}
+fn is_alpha(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+fn is_ident(b: i64) -> bool {
+    return is_alpha(b) || is_digit(b) || b >= 128;
+}
+fn is_symbol(b: i64) -> bool {
+    return b == 40 || b == 41 || b == 123 || b == 125 || b == 91 || b == 93
+        || b == 58 || b == 59 || b == 61 || b == 43 || b == 45 || b == 42
+        || b == 47 || b == 64 || b == 60 || b == 62 || b == 33 || b == 38
+        || b == 124 || b == 63 || b == 46 || b == 44;
+}
+fn byte_at(src: Vec<u8>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(src, i), -1);
+}
+fn emit(out: Vec<i64>, kind: i64, start: i64, end: i64, payload: Vec<u8>) -> Vec<i64> {
+    let o1 = c::push(c::push(c::push(c::push(out, kind), start), end), c::len(payload));
+    let mut o = o1;
+    let mut i = 0;
+    while i < c::len(payload) {
+        o = c::push(o, e::unwrap_or(c::get(payload, i), 0));
+        i = i + 1;
+    }
+    return o;
+}
+fn emit_empty(out: Vec<i64>, kind: i64, start: i64, end: i64) -> Vec<i64> {
+    return emit(out, kind, start, end, c::byte_vec());
+}
+fn slice_bytes(src: Vec<u8>, from: i64, to: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut i = from;
+    while i < to {
+        out = c::push(out, byte_at(src, i));
+        i = i + 1;
+    }
+    return out;
+}
+fn fail(out: Vec<i64>, start: i64, end: i64) -> Vec<i64> {
+    return emit_empty(out, 6, start, end);
+}
+// Returns end index >= 0 on success, or -1-end on error (no digits after '.').
+fn scan_number(src: Vec<u8>, i: i64) -> i64 {
+    let mut j = i + 1;
+    while j < c::len(src) && is_digit(byte_at(src, j)) {
+        j = j + 1;
+    }
+    if j < c::len(src) && byte_at(src, j) == 46 {
+        let digits = j + 1;
+        let mut k = digits;
+        while k < c::len(src) && is_digit(byte_at(src, k)) {
+            k = k + 1;
+        }
+        if k == digits {
+            return -1 - k;
+        }
+        return k;
+    }
+    return j;
+}
+fn scan_word(src: Vec<u8>, i: i64) -> i64 {
+    let mut j = i + 1;
+    while j < c::len(src) && is_ident(byte_at(src, j)) {
+        j = j + 1;
+    }
+    return j;
+}
+fn esc_byte(b: i64) -> i64 {
+    if b == 110 { return 10; }
+    if b == 114 { return 13; }
+    if b == 116 { return 9; }
+    if b == 34 { return 34; }
+    if b == 92 { return 92; }
+    return -1;
+}
+pub fn lex(src: Vec<u8>) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    let mut stopped = false;
+    while !stopped {
+        if i >= c::len(src) {
+            out = emit_empty(out, 5, i, i);
+            stopped = true;
+        } else {
+            let b = byte_at(src, i);
+            if is_ws(b) {
+                i = i + 1;
+            } else if b == 47 && byte_at(src, i + 1) == 47 {
+                let mut j = i + 2;
+                while j < c::len(src) && byte_at(src, j) != 10 {
+                    j = j + 1;
+                }
+                i = j;
+            } else if b == 47 && byte_at(src, i + 1) == 42 {
+                let mut j = i + 2;
+                let mut depth = 1;
+                while j < c::len(src) && depth > 0 {
+                    if byte_at(src, j) == 47 && byte_at(src, j + 1) == 42 {
+                        depth = depth + 1;
+                        j = j + 2;
+                    } else if byte_at(src, j) == 42 && byte_at(src, j + 1) == 47 {
+                        depth = depth - 1;
+                        j = j + 2;
+                    } else {
+                        j = j + 1;
+                    }
+                }
+                if depth > 0 {
+                    out = fail(out, i, c::len(src));
+                    stopped = true;
+                } else {
+                    i = j;
+                }
+            } else if is_alpha(b) {
+                let end = scan_word(src, i);
+                out = emit(out, 0, i, end, slice_bytes(src, i, end));
+                i = end;
+            } else if is_digit(b) {
+                let end = scan_number(src, i);
+                if end < 0 {
+                    out = fail(out, i, -1 - end);
+                    stopped = true;
+                } else {
+                    out = emit(out, 1, i, end, slice_bytes(src, i, end));
+                    i = end;
+                }
+            } else if b == 34 {
+                let start = i;
+                let mut j = i + 1;
+                let mut payload: Vec<u8> = c::byte_vec();
+                let mut closed = false;
+                let mut bad = false;
+                let mut bad_end = j;
+                while j < c::len(src) && !closed && !bad {
+                    let ch = byte_at(src, j);
+                    if ch == 34 {
+                        closed = true;
+                        j = j + 1;
+                    } else if ch == 92 {
+                        if j + 1 >= c::len(src) {
+                            bad = true;
+                            bad_end = j + 1;
+                        } else {
+                            let v = esc_byte(byte_at(src, j + 1));
+                            if v < 0 {
+                                bad = true;
+                                bad_end = j + 2;
+                            } else {
+                                payload = c::push(payload, v);
+                                j = j + 2;
+                            }
+                        }
+                    } else if ch == 10 || ch == 13 {
+                        bad = true;
+                        bad_end = j + 1;
+                    } else {
+                        payload = c::push(payload, ch);
+                        j = j + 1;
+                    }
+                }
+                if bad {
+                    out = fail(out, start, bad_end);
+                    stopped = true;
+                } else if !closed {
+                    out = fail(out, start, j);
+                    stopped = true;
+                } else {
+                    out = emit(out, 2, start, j, payload);
+                    i = j;
+                }
+            } else if b == 45 && byte_at(src, i + 1) == 62 {
+                out = emit_empty(out, 4, i, i + 2);
+                i = i + 2;
+            } else if is_symbol(b) {
+                let one: Vec<u8> = c::push(c::byte_vec(), b);
+                out = emit(out, 3, i, i + 1, one);
+                i = i + 1;
+            } else {
+                out = fail(out, i, i + 1);
+                stopped = true;
+            }
+        }
+    }
+    return out;
+}

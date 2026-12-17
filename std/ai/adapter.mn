@@ -1,0 +1,16 @@
+module std::ai::adapter;
+import std::tensor as t;
+
+// Four basis inputs, rank one, alpha/r = 1. Only a and b are trainable.
+pub fn merge(w: Tensor<f64,[4,4]>, a: Tensor<f64,[4,1]>, b: Tensor<f64,[1,4]>) -> Tensor<f64,[4,4]> {
+    return w + (a @ b);
+}
+
+// Half squared error and simultaneous gradients, before either SGD update.
+pub fn evaluate(w: Tensor<f64,[4,4]>, a: Tensor<f64,[4,1]>, b: Tensor<f64,[1,4]>) {
+    let target = [[1.5,0.0,0.5,0.0],[0.0,1.5,0.0,0.5],[0.5,0.0,1.5,0.0],[0.0,0.5,0.0,1.5]];
+    let residual = merge(w,a,b) - target;
+    print(0.5 * t::sum(residual * residual));
+    print(residual @ t::transpose(b));
+    print(t::transpose(a) @ residual);
+}

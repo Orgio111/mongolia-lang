@@ -1,0 +1,291 @@
+// Semantic checker (MBP-1 subset) over the prefix AST from ast.mn.
+// Symbol tables are Map<i64,i64>: name hash -> arity (functions) or type
+// code (locals). Names are hashed from their byte encoding
+// (h = h*31 + b, wrapping bounded by COLLECTION_LIMIT-sized inputs),
+// because MBP-1 has no string-concat / from-bytes constructor.
+//
+// check_program(ast) -> i64 sentinel:
+//   0  ok
+//  -1  undefined variable
+//  -2  undefined function call
+//  -3  arity mismatch
+//  -4  duplicate function declaration
+//  -5  malformed AST
+//
+// Scope: flat per-function scope (params + lets). No type unification yet:
+// expressions are walked for name/arity errors only. The demo helpers
+// declare/lookup_ty/count (string-key) remain for the unit test.
+import std::collections as c;
+import std::error as e;
+
+pub fn declare_str(syms: Map<string,i64>, name: string, ty: i64) -> Map<string,i64> {
+    return c::put(syms, name, ty);
+}
+pub fn lookup_ty(syms: Map<string,i64>, name: string) -> i64 {
+    return e::unwrap_or(c::lookup(syms, name), -1);
+}
+pub fn count(syms: Map<string,i64>) -> i64 {
+    return c::len(syms);
+}
+fn at(v: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(v, i), 0);
+}
+fn hash_name(v: Vec<i64>, pos: i64) -> i64 {
+    let n = at(v, pos);
+    let mut h = 5381;
+    let mut i = 0;
+    while i < n {
+        h = h * 31 + at(v, pos + 1 + i);
+        if h > 1000000000 { h = h - 1000000000; }
+        i = i + 1;
+    }
+    return h + 1;
+}
+fn fn_lookup(fns: Map<i64,i64>, h: i64) -> i64 {
+    return e::unwrap_or(c::lookup(fns, h), -1);
+}
+// walk_expr returns [next_pos, err]
+fn walk_expr(v: Vec<i64>, p: i64, fns: Map<i64,i64>, locs: Map<i64,i64>) -> Vec<i64> {
+    let tag = at(v, p);
+    if tag == 100 {
+        return c::vector([p + 2, 0]);
+    }
+    if tag == 117 {
+        return c::vector([p + 2, 0]);
+    }
+    if tag == 101 {
+        return c::vector([p + 2 + at(v, p + 1), 0]);
+    }
+    if tag == 102 {
+        let n = at(v, p + 1);
+        let ty = e::unwrap_or(c::lookup(locs, hash_name(v, p + 1)), -1);
+        if ty < 0 {
+            return c::vector([p + 2 + n, -1]);
+        }
+        return c::vector([p + 2 + n, 0]);
+    }
+    if tag == 103 {
+        let n = at(v, p + 1);
+        let arity = fn_lookup(fns, hash_name(v, p + 1));
+        if arity < 0 {
+            return c::vector([p + 2 + n, -2]);
+        }
+        let argc = at(v, p + 2 + n);
+        let mut cur = p + 3 + n;
+        let mut i = 0;
+        let mut err = 0;
+        while i < argc && err == 0 {
+            let r = walk_expr(v, cur, fns, locs);
+            err = at(r, 1);
+            cur = at(r, 0);
+            i = i + 1;
+        }
+        if err == 0 && argc != arity {
+            err = -3;
+        }
+        return c::vector([cur, err]);
+    }
+    if tag == 104 {
+        let l = walk_expr(v, p + 2, fns, locs);
+        if at(l, 1) != 0 {
+            return l;
+        }
+        return walk_expr(v, at(l, 0), fns, locs);
+    }
+    if tag == 105 || tag == 106 {
+        return walk_expr(v, p + 1, fns, locs);
+    }
+    return c::vector([p + 1, -5]);
+}
+fn walk_block(v: Vec<i64>, p: i64, fns: Map<i64,i64>, locs: Map<i64,i64>) -> Vec<i64> {
+    let n = at(v, p + 1);
+    let mut cur = p + 2;
+    let mut i = 0;
+    let mut err = 0;
+    let mut sc = locs;
+    while i < n && err == 0 {
+        let r = walk_stmt(v, cur, fns, sc);
+        err = at(r, 1);
+        cur = at(r, 0);
+        // stmt locals are registered by rescan in check_function; here we
+        // only advance. Block-local lets are handled by a pre-pass.
+        i = i + 1;
+    }
+    return c::vector([cur, err]);
+}
+fn skip_expr(v: Vec<i64>, p: i64) -> i64 {
+    let tag = at(v, p);
+    if tag == 100 || tag == 117 { return p + 2; }
+    if tag == 101 { return p + 2 + at(v, p + 1); }
+    if tag == 102 { return p + 2 + at(v, p + 1); }
+    if tag == 103 {
+        let n = at(v, p + 1);
+        let argc = at(v, p + 2 + n);
+        let mut cur = p + 3 + n;
+        let mut i = 0;
+        while i < argc {
+            cur = skip_expr(v, cur);
+            i = i + 1;
+        }
+        return cur;
+    }
+    if tag == 104 {
+        return skip_expr(v, skip_expr(v, p + 2));
+    }
+    if tag == 105 || tag == 106 {
+        return skip_expr(v, p + 1);
+    }
+    return p + 1;
+}
+fn collect_block_locals(v: Vec<i64>, p: i64, locs: Map<i64,i64>) -> Map<i64,i64> {
+    let n = at(v, p + 1);
+    let mut cur = p + 2;
+    let mut out = locs;
+    let mut i = 0;
+    while i < n {
+        let tag = at(v, cur);
+        if tag == 107 || tag == 108 {
+            let nn = at(v, cur + 1);
+            out = c::put(out, hash_name(v, cur + 1), 0);
+            cur = skip_expr(v, cur + 2 + nn);
+        } else if tag == 110 {
+            let c2 = skip_expr(v, cur + 1);
+            out = collect_block_locals_into(v, c2, out);
+            cur = skip_block(v, c2);
+            out = collect_block_locals_into(v, cur, out);
+            cur = skip_block(v, cur);
+        } else if tag == 111 {
+            let c2 = skip_expr(v, cur + 1);
+            out = collect_block_locals_into(v, c2, out);
+            cur = skip_block(v, c2);
+        } else if tag == 114 {
+            out = collect_block_locals_into(v, cur + 1, out);
+            cur = skip_block(v, cur + 1);
+        } else {
+            cur = skip_stmt(v, cur);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+fn collect_block_locals_into(v: Vec<i64>, p: i64, locs: Map<i64,i64>) -> Map<i64,i64> {
+    return collect_block_locals(v, p, locs);
+}
+fn skip_block(v: Vec<i64>, p: i64) -> i64 {
+    let n = at(v, p + 1);
+    let mut cur = p + 2;
+    let mut i = 0;
+    while i < n {
+        cur = skip_stmt(v, cur);
+        i = i + 1;
+    }
+    return cur;
+}
+fn skip_stmt(v: Vec<i64>, p: i64) -> i64 {
+    let tag = at(v, p);
+    if tag == 107 || tag == 108 || tag == 109 {
+        return skip_expr(v, p + 2 + at(v, p + 1));
+    }
+    if tag == 110 {
+        let c2 = skip_expr(v, p + 1);
+        return skip_block(v, skip_block(v, c2));
+    }
+    if tag == 111 {
+        return skip_block(v, skip_expr(v, p + 1));
+    }
+    if tag == 112 || tag == 113 {
+        return skip_expr(v, p + 1);
+    }
+    if tag == 114 {
+        return skip_block(v, p + 1);
+    }
+    return skip_expr(v, p);
+}
+fn walk_stmt(v: Vec<i64>, p: i64, fns: Map<i64,i64>, locs: Map<i64,i64>) -> Vec<i64> {
+    let tag = at(v, p);
+    if tag == 107 || tag == 108 {
+        return walk_expr(v, p + 2 + at(v, p + 1), fns, locs);
+    }
+    if tag == 109 {
+        let ty = e::unwrap_or(c::lookup(locs, hash_name(v, p + 1)), -1);
+        if ty < 0 {
+            return c::vector([p + 1, -1]);
+        }
+        return walk_expr(v, p + 2 + at(v, p + 1), fns, locs);
+    }
+    if tag == 110 {
+        let c1 = walk_expr(v, p + 1, fns, locs);
+        if at(c1, 1) != 0 { return c1; }
+        let t1 = walk_block(v, at(c1, 0), fns, locs);
+        if at(t1, 1) != 0 { return t1; }
+        return walk_block(v, at(t1, 0), fns, locs);
+    }
+    if tag == 111 {
+        let c1 = walk_expr(v, p + 1, fns, locs);
+        if at(c1, 1) != 0 { return c1; }
+        return walk_block(v, at(c1, 0), fns, locs);
+    }
+    if tag == 112 || tag == 113 {
+        return walk_expr(v, p + 1, fns, locs);
+    }
+    if tag == 114 {
+        return walk_block(v, p + 1, fns, locs);
+    }
+    return walk_expr(v, p, fns, locs);
+}
+pub fn check_program(v: Vec<i64>) -> i64 {
+    if at(v, 0) != 116 {
+        return -5;
+    }
+    let fcount = at(v, 1);
+    let mut fns: Map<i64,i64> = c::map();
+    let mut starts: Vec<i64> = c::vector([]);
+    let mut cur = 2;
+    let mut i = 0;
+    while i < fcount {
+        if at(v, cur) != 115 {
+            return -5;
+        }
+        let n = at(v, cur + 1);
+        let h = hash_name(v, cur + 1);
+        if fn_lookup(fns, h) >= 0 {
+            return -4;
+        }
+        let pcount = at(v, cur + 2 + n);
+        fns = c::put(fns, h, pcount);
+        starts = c::push(starts, cur);
+        let body_pos = cur + 3 + n + pcount * 2;
+        // skip params (each: len+bytes) then rcode(1) then body block start
+        let mut pp = cur + 3 + n;
+        let mut k = 0;
+        while k < pcount {
+            pp = pp + 1 + at(v, pp);
+            k = k + 1;
+        }
+        starts = c::push(starts, pp + 1);
+        cur = skip_block(v, pp + 1);
+        i = i + 1;
+    }
+    let mut idx = 0;
+    while idx < fcount {
+        let body_pos = e::unwrap_or(c::get(starts, idx * 2 + 1), 0);
+        let fn_pos = e::unwrap_or(c::get(starts, idx * 2), 0);
+        let n = at(v, fn_pos + 1);
+        let pcount = at(v, fn_pos + 2 + n);
+        let mut locs: Map<i64,i64> = c::map();
+        let mut pp = fn_pos + 3 + n;
+        let mut k = 0;
+        while k < pcount {
+            locs = c::put(locs, hash_name(v, pp), 0);
+            pp = pp + 1 + at(v, pp);
+            k = k + 1;
+        }
+        locs = collect_block_locals(v, body_pos, locs);
+        let r = walk_block(v, body_pos, fns, locs);
+        if at(r, 1) != 0 {
+            return at(r, 1);
+        }
+        idx = idx + 1;
+    }
+    return 0;
+}

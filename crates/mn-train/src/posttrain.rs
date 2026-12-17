@@ -32,9 +32,9 @@
 use crate::nexus::{Config, NexusModel, NexusState};
 use crate::Backend;
 use mn_core::frontend::project::Sources;
+use mn_core::model_format::{self, TensorRecord};
 use mn_core::simd;
 use std::fmt::Write;
-use std::path::Path;
 
 /// Quantization schemes supported by `mn-train quantize`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,7 @@ pub(crate) struct Quantized {
     /// Actual stored bits per parameter including scales and padding.
     pub bits_per_param: f64,
     pub payload_bytes: usize,
+    pub ternary: Option<(simd::TernaryStats, usize)>,
 }
 
 fn as_f32(weights: &[f64]) -> Result<Vec<f32>, String> {
@@ -107,6 +108,7 @@ pub(crate) fn quantize_weights(
         return Err("quantization weight length mismatch".into());
     }
     let m = as_f32(weights)?;
+    let mut ternary = None;
     let (deq, payload) = match scheme {
         QuantScheme::Int8 => {
             let (q, scales) =
@@ -137,13 +139,22 @@ pub(crate) fn quantize_weights(
         }
         QuantScheme::Ternary => {
             let (packed, scales) =
-                simd::quantize_ternary_packed(&m, rows, cols).map_err(|e| e.to_string())?;
-            let bytes = packed.len() + scales.len() * 4;
-            let codes = simd::unpack_ternary(&packed, expected).map_err(|e| e.to_string())?;
-            let dq: Vec<f32> = codes
+                simd::quantize_ternary_grouped(&m, rows, cols, group, f32::from_bits(1))
+                    .map_err(|e| e.to_string())?;
+            let stats =
+                simd::ternary_stats(&packed, expected, scales.len()).map_err(|e| e.to_string())?;
+            let bytes = stats.packed_bytes + stats.scale_bytes;
+            let clipped = m
                 .iter()
                 .enumerate()
-                .map(|(i, c)| *c as f32 * scales[i / cols.max(1)])
+                .filter(|(i, w)| (w.abs() / scales[i / group]).round() > 1.0)
+                .count();
+            ternary = Some((stats, clipped));
+            let codes = simd::unpack_ternary(&packed, expected).map_err(|e| e.to_string())?;
+            let dq = codes
+                .iter()
+                .enumerate()
+                .map(|(i, c)| *c as f32 * scales[i / group])
                 .collect();
             (dq, bytes)
         }
@@ -158,6 +169,7 @@ pub(crate) fn quantize_weights(
         dequantized: deq.iter().map(|&v| v as f64).collect(),
         bits_per_param: bits,
         payload_bytes: payload,
+        ternary,
     })
 }
 
@@ -166,77 +178,102 @@ pub(crate) fn loss_of(weights: &[f64], model: &NexusModel) -> Result<f64, String
     Ok(model.evaluate(weights, false)?.0)
 }
 
-/// N23/N25 QAT: fine-tune latent weights so the *quantized* forward loss
-/// decreases. Forward = quantize(latent) -> dequantize -> Mongolia loss.
-/// Gradient = central finite difference of the FP32 loss at the
-/// quantized weights (STE through the rounding step); nonfinite
-/// gradients abort. Deterministic; returns final quantized loss.
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct Qat {
+    pub scheme: QuantScheme,
+    pub group: usize,
+    pub warmup: u64,
+    pub clip: f64,
+}
+
+impl Qat {
+    fn record(self) -> Result<TensorRecord, String> {
+        if self.group == 0
+            || self.group > u32::MAX as usize
+            || self.warmup > crate::nexus::MAX_STEPS
+            || !self.clip.is_finite()
+            || self.clip <= 0.0
+        {
+            return Err("invalid QAT group, warmup or gradient clip".into());
+        }
+        let id = match self.scheme {
+            QuantScheme::Int8 => 1.,
+            QuantScheme::Int4 => 2.,
+            QuantScheme::Int8Group => 3.,
+            QuantScheme::Ternary => 4.,
+        };
+        Ok(TensorRecord {
+            name: "qat/config".into(),
+            shape: vec![5],
+            data: vec![1., id, self.group as f64, self.warmup as f64, self.clip],
+        })
+    }
+
+    pub fn check(self, bytes: &[u8]) -> Result<(), String> {
+        let model =
+            model_format::read_model(bytes, &[crate::nexus::ARCH]).map_err(|e| e.to_string())?;
+        let expected = self.record()?;
+        if let Some(t) = model.tensor(&expected.name) {
+            if t.shape != expected.shape || t.data != expected.data {
+                return Err("QAT checkpoint configuration mismatch / QAT тохиргоо зөрүүтэй".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn checkpoint(self, state: &NexusState) -> Result<Vec<u8>, String> {
+        let mut model = model_format::read_model(&state.to_mnmf()?, &[crate::nexus::ARCH])
+            .map_err(|e| e.to_string())?;
+        model.tensors.push(self.record()?);
+        model_format::write_model(&model).map_err(|e| e.to_string())
+    }
+}
+
+/// Identity STE: differentiate the continuous loss at dequantized weights,
+/// not the piecewise constant map from master weights to codes.
 pub(crate) fn train_qat(
     state: &mut NexusState,
     documents: &[Vec<u8>],
     cfg: &Config,
     backend: Backend,
-    scheme: QuantScheme,
-    group: usize,
-    rows: usize,
-    cols: usize,
-) -> Result<f64, String> {
-    let scratch = std::env::temp_dir().join("mn-nexus-qat-scratch");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let run = train_qat_inner(
-        state, documents, cfg, backend, scheme, group, rows, cols, &scratch,
-    );
-    let _ = crate::nexus::cleanup_scratch(&scratch);
-    run
-}
-
-#[allow(clippy::too_many_arguments)]
-fn train_qat_inner(
-    state: &mut NexusState,
-    documents: &[Vec<u8>],
-    cfg: &Config,
-    backend: Backend,
-    scheme: QuantScheme,
-    group: usize,
-    rows: usize,
-    cols: usize,
-    scratch: &Path,
+    qat: Qat,
 ) -> Result<f64, String> {
     state.validate()?;
-    if documents.is_empty() {
-        return Err("qat needs at least one document".into());
+    qat.record()?;
+    if cfg.steps == 0 || cfg.steps as u64 > crate::nexus::MAX_STEPS.saturating_sub(state.step) {
+        return Err("invalid QAT step count".into());
     }
-    let corpus: Vec<u8> = documents.concat();
-    if corpus.is_empty() || corpus.len() > crate::nexus::MAX_BYTES {
+    let size = documents
+        .iter()
+        .try_fold(0usize, |n, d| n.checked_add(d.len()));
+    if !matches!(size, Some(1..=crate::nexus::MAX_BYTES)) {
         return Err("qat corpus size out of bounds".into());
     }
-    std::fs::create_dir_all(scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-    let model = NexusModel::new(&corpus, cfg.patch, backend, false)?;
-    let quantized = |latent: &[f64]| -> Result<Vec<f64>, String> {
-        Ok(quantize_weights(latent, rows, cols, scheme, group)?.dequantized)
+    let model = NexusModel::new(&documents.concat(), cfg.patch, backend, false)?;
+    let quantized = |w: &[f64]| {
+        quantize_weights(w, crate::nexus::PARAMS, 1, qat.scheme, qat.group).map(|q| q.dequantized)
     };
-    let mut loss = f64::NAN;
     for _ in 0..cfg.steps {
-        if state.step >= crate::nexus::MAX_STEPS {
-            return Err("qat step limit reached".into());
+        let w = if state.step < qat.warmup {
+            state.weights.clone()
+        } else {
+            quantized(&state.weights)?
+        };
+        let (loss, mut gradient) = model.evaluate(&w, true)?;
+        let norm = gradient.iter().fold(0.0_f64, |n, g| n.hypot(*g));
+        if !loss.is_finite() || !norm.is_finite() {
+            return Err("QAT nonfinite loss or gradient".into());
         }
-        let wq = quantized(&state.weights)?;
-        let (l, _) = model.evaluate(&wq, false)?;
-        loss = l;
-        // STE: gradient of the FP32 loss at the quantized point.
-        // The quantized forward is piecewise constant in the latent,
-        // so differencing it directly yields zero almost everywhere.
-        let (_, gradient) = model.evaluate(&wq, true)?;
-        if gradient.iter().any(|g| !g.is_finite()) {
-            return Err("qat gradient nonfinite".into());
+        if norm > qat.clip {
+            for g in &mut gradient {
+                *g *= qat.clip / norm;
+            }
         }
-        state.update(&gradient, cfg.rate)?;
+        let mut next = state.clone();
+        next.update(&gradient, cfg.rate)?;
+        *state = next;
     }
-    if !loss.is_finite() {
-        return Err("qat produced no finite loss".into());
-    }
-    Ok(loss)
+    loss_of(&quantized(&state.weights)?, &model)
 }
 
 /// Language of the prompt/response for bilingual SFT.
@@ -374,11 +411,7 @@ pub(crate) fn train_sft_legacy(
     if corpus.len() > crate::nexus::MAX_BYTES {
         return Err("sft corpus exceeds the literal bound".into());
     }
-    let scratch = std::env::temp_dir().join("mn-nexus-sft-scratch");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let run = crate::nexus::train(state, &[corpus], cfg, backend, &scratch);
-    let _ = crate::nexus::cleanup_scratch(&scratch);
-    run
+    crate::nexus::train(state, &[corpus], cfg, backend)
 }
 
 /// N21 bilingual SFT with prompt-conditioned masked loss.
@@ -421,11 +454,7 @@ pub(crate) fn train_sft_bilingual(
         return Err("sft corpus exceeds the literal bound".into());
     }
     let source = source_sft(&corpus, &masks, cfg.patch);
-    let scratch = std::env::temp_dir().join("mn-nexus-sft-bilingual-scratch");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let run = crate::nexus::train_sft(state, source, cfg.patch, backend, cfg, &scratch);
-    let _ = crate::nexus::cleanup_scratch(&scratch);
-    run
+    crate::nexus::train_sft(state, source, cfg.patch, backend, cfg)
 }
 
 #[cfg(test)]
@@ -460,6 +489,50 @@ mod tests {
     }
 
     #[test]
+    fn grouped_ternary_resume() {
+        let docs = tiny_corpus();
+        let mut state = NexusState::new(11);
+        let mut split = state.clone();
+        let qat = Qat {
+            scheme: QuantScheme::Ternary,
+            group: 4,
+            warmup: 2,
+            clip: 0.01,
+        };
+        let run = |s: &mut NexusState, steps| {
+            train_qat(
+                s,
+                &docs,
+                &Config {
+                    steps,
+                    rate: 0.05,
+                    ..Config::default()
+                },
+                Backend::Interpreter,
+                qat,
+            )
+            .unwrap()
+        };
+        let q = quantize_weights(&state.weights, 11, 1, qat.scheme, 4).unwrap();
+        assert_eq!(q.payload_bytes, 15);
+        let model = NexusModel::new(&docs.concat(), 8, Backend::Interpreter, false).unwrap();
+        let before = loss_of(&q.dequantized, &model).unwrap();
+        let after = run(&mut state, 30);
+        eprintln!("grouped QAT {before} -> {after}");
+        assert!(after < before);
+        run(&mut split, 1);
+        let bytes = qat.checkpoint(&split).unwrap();
+        qat.check(&bytes).unwrap();
+        assert!(Qat { group: 3, ..qat }.check(&bytes).is_err());
+        let mut resumed = NexusState::from_mnmf(&bytes).unwrap();
+        assert_eq!(run(&mut resumed, 29), after);
+        assert_eq!(
+            qat.checkpoint(&resumed).unwrap(),
+            qat.checkpoint(&state).unwrap()
+        );
+    }
+
+    #[test]
     fn qat_reduces_quantized_loss() {
         let docs = tiny_corpus();
         let mut state = NexusState::new(11);
@@ -482,10 +555,12 @@ mod tests {
             &docs,
             &cfg,
             Backend::Interpreter,
-            QuantScheme::Int8,
-            4,
-            11,
-            1,
+            Qat {
+                scheme: QuantScheme::Int8,
+                group: 4,
+                warmup: 0,
+                clip: f64::MAX,
+            },
         )
         .unwrap();
         assert!(

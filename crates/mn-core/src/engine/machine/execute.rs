@@ -69,7 +69,12 @@ impl<'a> Frame<'a> {
         self.pc = 0;
     }
 }
-fn charge_tensor(stats: &mut Statistics, n: usize, limits: Limits, s: &Span) -> Result<(), Error> {
+pub(super) fn charge_tensor(
+    stats: &mut Statistics,
+    n: usize,
+    limits: Limits,
+    s: &Span,
+) -> Result<(), Error> {
     stats.tensor_bytes = n
         .checked_mul(8)
         .and_then(|v| stats.tensor_bytes.checked_add(v))
@@ -96,6 +101,10 @@ impl Executable {
             .map(|(s, _)| s)
             .map_err(|t| t.error)
     }
+    /// Run with explicit newline-separated arguments, never the host command line.
+    pub fn run_with_args(&self, args: &[String]) -> Result<String, Error> {
+        crate::engine::host::with_args(args, || self.run())
+    }
     pub fn execute(&self, limits: Limits) -> Result<(String, Statistics), Trap> {
         self.execute_traced(limits, |_, _, _, _| {})
     }
@@ -104,7 +113,13 @@ impl Executable {
         limits: Limits,
         mut trace: impl FnMut(usize, usize, usize, Span),
     ) -> Result<(String, Statistics), Trap> {
-        self.execute_on2(limits, move |f, b, i, s, _| trace(f, b, i, s), None)
+        self.execute_on2(
+            limits,
+            move |f, b, i, s, _| trace(f, b, i, s),
+            None,
+            #[cfg(all(unix, target_endian = "little"))]
+            None,
+        )
     }
     pub fn execute_traced_locals(
         &self,
@@ -113,10 +128,23 @@ impl Executable {
     ) -> Result<(String, Statistics), Trap> {
         self.execute_on2(
             limits,
-            move |f, b, i, s, locals| trace(f, b, i, s, locals),
+            move |f, b, i, s, locals| {
+                let snapshot: Vec<_> = locals
+                    .iter()
+                    .map(|val| {
+                        let mut text = String::new();
+                        let _ = val.print_line(&mut text, &Span::default());
+                        text.trim_end_matches('\n').to_owned()
+                    })
+                    .collect();
+                trace(f, b, i, s, &snapshot)
+            },
+            None,
+            #[cfg(all(unix, target_endian = "little"))]
             None,
         )
     }
+    #[cfg(not(all(unix, target_endian = "little")))]
     pub fn run_cuda(&self, worker: &std::path::Path) -> Result<String, Error> {
         let session = crate::engine::device::Session::new(worker, &Span::default())?;
         let result = self.execute_on2(
@@ -134,15 +162,18 @@ impl Executable {
             Limits::default(),
             |_, _, _, _, _| {},
             Some(crate::engine::device::Worker::WebGpu(worker)),
+            #[cfg(all(unix, target_endian = "little"))]
+            None,
         )
         .map(|(text, _)| text)
         .map_err(|trap| trap.error)
     }
-    fn execute_on2(
+    pub(super) fn execute_on2(
         &self,
         limits: Limits,
-        mut trace: impl FnMut(usize, usize, usize, Span, &[String]),
+        mut trace: impl FnMut(usize, usize, usize, Span, &[Value<'_>]),
         worker: Option<crate::engine::device::Worker<'_>>,
+        #[cfg(all(unix, target_endian = "little"))] mut chain: Option<&mut cuda::Chain>,
     ) -> Result<(String, Statistics), Trap> {
         let m = &self.0;
         let mut frames = vec![Frame::new(m.entry, 0, 0, Vec::new())];
@@ -150,7 +181,9 @@ impl Executable {
         let mut stats = Statistics::default();
         let mut fuel = Fuel(MAX_STEPS - 1);
         let result = (|| -> Result<(), Error> {
-            while let Some(f) = frames.last_mut() {
+            loop {
+                stats.peak_frames = stats.peak_frames.max(frames.len());
+                let Some(f) = frames.last_mut() else { break };
                 let i = {
                     let func = m
                         .functions
@@ -190,16 +223,21 @@ impl Executable {
                     return Err(error(span, "E_LIMIT", "VM instruction budget exceeded"));
                 }
                 stats.instructions += 1;
-                let locals_snap: Vec<String> = {
-                    let mut v = Vec::with_capacity(f.locals.len());
-                    for val in &f.locals {
-                        let mut s = String::new();
-                        let _ = val.print_line(&mut s, &Span::default());
-                        v.push(s.trim_end_matches('\n').to_string());
+                trace(f.id, f.block, f.pc - 1, *span, &f.locals);
+                #[cfg(all(unix, target_endian = "little"))]
+                if let Some(cuda) = chain.as_deref_mut() {
+                    if cuda
+                        .step(i.op, &mut f.stack, &mut fuel, &mut stats, limits, span)
+                        .map_err(|mut e| {
+                            if e.code == "E_CUDA" {
+                                e.span = *span;
+                            }
+                            e
+                        })?
+                    {
+                        continue;
                     }
-                    v
-                };
-                trace(f.id, f.block, f.pc - 1, *span, &locals_snap);
+                }
                 if let Op::Enter(d) | Op::EnterConst(d, _) = i.op {
                     if f.depth + 1 + d > MAX_DEPTH {
                         return Err(error(span, "E_LIMIT", "evaluation depth exceeded"));
@@ -219,16 +257,23 @@ impl Executable {
                         if f.moved.get(k).copied().unwrap_or(false) {
                             return Err(error(span, "E_MOVE", "a moved binding cannot be read"));
                         }
-                        let v: &Value<'_> = f
+                        let v = f
                             .locals
-                            .as_slice()
-                            .get(k)
+                            .get_mut(k)
                             .ok_or_else(|| invalid("invalid local slot"))?;
                         if let Value::Tensor { data, .. } = v {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
                         }
                         if let Value::Dyn(t) = v {
                             charge_tensor(&mut stats, t.elements(), limits, span)?;
+                        }
+                        #[cfg(all(unix, target_endian = "little"))]
+                        if chain.is_some() {
+                            if let Value::Cuda(buf, _) = v {
+                                charge_tensor(&mut stats, buf.len(), limits, span)?;
+                            }
+                            f.stack.push(cuda::Chain::read(v, &mut fuel, span)?);
+                            continue;
                         }
                         f.stack.push(values::read(v, &mut fuel, span)?);
                     }
@@ -244,7 +289,13 @@ impl Executable {
                             .locals
                             .get_mut(k)
                             .ok_or_else(|| invalid("invalid local slot"))?;
-                        if !matches!(value, Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_)) {
+                        let movable = match value {
+                            Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_) => true,
+                            #[cfg(all(unix, target_endian = "little"))]
+                            Value::Cuda(..) => true,
+                            _ => false,
+                        };
+                        if !movable {
                             return Err(error(
                                 span,
                                 "E_MOVE",
@@ -414,8 +465,12 @@ impl Executable {
                             }
                             _ => {}
                         }
-                        let value =
-                            crate::engine::builtins::apply_on(op, args, &mut fuel, span, worker)?;
+                        let value = match crate::engine::builtins::apply_on(
+                            op, args, &mut fuel, span, worker,
+                        ) {
+                            Err(e) if e.code == "E_EXIT" => return Ok(()),
+                            result => result?,
+                        };
                         f.stack.truncate(start);
                         f.stack.push(value);
                     }
@@ -593,7 +648,6 @@ impl Executable {
                         }
                     }
                 }
-                stats.peak_frames = stats.peak_frames.max(frames.len()).max(1);
             }
             Ok(())
         })();

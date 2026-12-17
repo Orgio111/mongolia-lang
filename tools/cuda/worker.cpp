@@ -3,7 +3,9 @@
 // context, module, stream and event alive for all requests in one session.
 // Buffer pooling: device buffers are cached and reused across operations.
 // Data types: F64 (base ops 1-6), BF16 (ops 9-14), FP16 (ops 17-22)
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -19,6 +21,10 @@
 #include <deque>
 #include <cuda_fp16.h>
 #include <cuda_bf16.h>
+#ifdef MN_USE_CUBLAS
+#include <cublas_v2.h>
+#include <string>
+#endif
 
 using DevicePtr = std::uint64_t;
 static void *driver;
@@ -54,6 +60,12 @@ static constexpr unsigned OP_MUL_FP16 = 19;
 static constexpr unsigned OP_DIV_FP16 = 20;
 static constexpr unsigned OP_MATMUL_FP16 = 21;
 static constexpr unsigned OP_SUM_FP16 = 22;
+// Resident f64 activation / elementwise ops (see nano_kernels.cu mn19_sigmoid / mn19_tanh).
+// Op 15 is transpose; 30/31 are free and unused by the resident wire protocol.
+static constexpr unsigned OP_SIGMOID = 30;
+static constexpr unsigned OP_TANH = 31;
+static constexpr unsigned OP_ELEM_SUB = 24;
+static constexpr unsigned OP_ELEM_MUL = 25;
 
 // Detect data type from opcode
 static inline int dtype_from_op(unsigned op) {
@@ -67,6 +79,11 @@ static inline unsigned base_op(unsigned op) {
     if (op >= 9 && op <= 14) return op - 8;
     return op;
 }
+
+// Data type tag shared by DeviceSession and ResidentPool. DeviceSession is
+// defined before ResidentPool, so Dtype must live at file scope so that
+// DeviceSession::run_transpose can reference it.
+enum class Dtype { F64, BF16, FP16 };
 
 // The symbol is resolved for every call so the fake driver in check_host can
 // stand in for libcuda without a separate worker build.
@@ -277,6 +294,15 @@ class DeviceSession {
     void *element_f64 = nullptr;
     void *matmul_f64 = nullptr;
     void *sum_f64 = nullptr;
+    void *sum_axis = nullptr;
+    void *broadcast_add = nullptr;
+    void *transpose_f64 = nullptr;
+    void *transpose_bf16 = nullptr;
+    void *transpose_fp16 = nullptr;
+    void *linear_backward = nullptr;
+    void *adamw = nullptr;
+    void *sigmoid_f64 = nullptr;
+    void *tanh_f64 = nullptr;
     // BF16 kernels
     void *element_bf16 = nullptr;
     void *matmul_bf16 = nullptr;
@@ -288,6 +314,34 @@ class DeviceSession {
 
     // Buffer pool for persistent device memory across operations
     BufferPool buffer_pool;
+#ifdef MN_USE_CUBLAS
+    cublasHandle_t blas = nullptr;
+    static void check_blas(cublasStatus_t status, const char *operation) {
+        if (status != CUBLAS_STATUS_SUCCESS)
+            throw std::runtime_error(std::string(operation) + " status " + std::to_string(status));
+    }
+#endif
+
+    void mixed_gemm(bool bf16, unsigned m, unsigned k, unsigned n,
+                    DevicePtr a, DevicePtr b, DevicePtr c) {
+#ifdef MN_USE_CUBLAS
+        if (!blas) {
+            check_blas(cublasCreate(&blas), "cublasCreate");
+            check_blas(cublasSetStream(blas, static_cast<cudaStream_t>(stream)), "cublasSetStream");
+        }
+        const auto type = bf16 ? CUDA_R_16BF : CUDA_R_16F;
+        const float alpha = 1, beta = 0;
+        // Row-major C = A B is column-major C^T = B^T A^T, without copies.
+        check_blas(cublasGemmEx(blas, CUBLAS_OP_N, CUBLAS_OP_N, n, m, k,
+            &alpha, reinterpret_cast<const void*>(b), type, n,
+            reinterpret_cast<const void*>(a), type, k,
+            &beta, reinterpret_cast<void*>(c), type, n,
+            CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT), "cublasGemmEx");
+#else
+        void *args[]{&m, &k, &n, &a, &b, &c};
+        launch_wmma_kernel(bf16 ? matmul_bf16 : matmul_fp16, args, m, n);
+#endif
+    }
 
     // Get or create a buffer of the given byte size
     DeviceBuffer& get_buffer(std::size_t bytes, unsigned slot) {
@@ -312,9 +366,19 @@ public:
         call("cuModuleGetFunction", &element_fp16, module.handle_value(), "mn19_element_fp16");
         call("cuModuleGetFunction", &matmul_fp16, module.handle_value(), "mn19_matmul_fp16");
         call("cuModuleGetFunction", &sum_fp16, module.handle_value(), "mn19_sum_fp16");
+        call("cuModuleGetFunction", &sigmoid_f64, module.handle_value(), "mn19_sigmoid");
+        call("cuModuleGetFunction", &tanh_f64, module.handle_value(), "mn19_tanh");
     }
 
+#ifdef MN_USE_CUBLAS
+    ~DeviceSession() noexcept {
+        if (blas) cublasDestroy(blas);
+    }
+#endif
     void close() {
+#ifdef MN_USE_CUBLAS
+        if (blas) check_blas(cublasDestroy(std::exchange(blas, nullptr)), "cublasDestroy");
+#endif
         release_all_buffers();
         module.close();
         context.close();
@@ -354,11 +418,15 @@ public:
                  b.size() * sizeof(double));
         call("cuCtxSynchronize");
 
-        DevicePtr da = left.handle_value();
-        DevicePtr db = right.handle_value();
-        DevicePtr out = output.handle_value();
+        run_f64(op, m, k, n, left.handle_value(), right.handle_value(), output.handle_value());
+        call("cuMemcpyDtoH_v2", static_cast<void*>(result.data()), output.handle_value(),
+             result.size() * sizeof(double));
+    }
 
-        unsigned length = static_cast<unsigned>(a.size());
+    void run_f64(unsigned op, unsigned m, unsigned k, unsigned n,
+                 DevicePtr da, DevicePtr db, DevicePtr out) {
+        unsigned length = m * k;
+        const unsigned count = op == OP_SUM ? 1 : m * n;
         void *element_args[]{&op, &length, &da, &db, &out};
         void *matrix_args[]{&m, &k, &n, &da, &db, &out};
         void *sum_args[]{&length, &da, &out};
@@ -367,17 +435,126 @@ public:
         if (op == 5) {
             // Simple 1-thread-per-output for f64 matmul
             unsigned block_x = 128;
-            unsigned grid_x = (static_cast<unsigned>(result.size()) + block_x - 1) / block_x;
+            unsigned grid_x = (static_cast<unsigned>(count) + block_x - 1) / block_x;
             launch_simple_kernel(kernel, matrix_args, grid_x, block_x);
         } else {
             unsigned lanes = op == 6 ? 1 : 128;
             launch_simple_kernel(kernel, op == 6 ? sum_args : element_args,
-                                 static_cast<unsigned>((result.size() + lanes - 1) / lanes), lanes);
+                                 static_cast<unsigned>((count + lanes - 1) / lanes), lanes);
         }
         call("cuEventRecord", event, stream);
         call("cuEventSynchronize", event);
-        call("cuMemcpyDtoH_v2", static_cast<void*>(result.data()), out,
-             result.size() * sizeof(double));
+    }
+
+    void run_mixed(bool bf16, unsigned op, unsigned m, unsigned k, unsigned n,
+                   DevicePtr a, DevicePtr b, DevicePtr out) {
+        if (op == OP_MATMUL) {
+            mixed_gemm(bf16, m, k, n, a, b, out);
+        } else {
+            unsigned count = m * k;
+            void *args[]{&op, &count, &a, &b, &out};
+            launch_simple_kernel(bf16 ? element_bf16 : element_fp16, args, (count + 127) / 128, 128);
+        }
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    // Resolve MNG3-only symbols lazily so older PTX remains usable for MNG1/2.
+    void run_reduction(unsigned count, unsigned width, unsigned stride, DevicePtr a, DevicePtr out) {
+        if (count == 1) {
+            run_f64(OP_SUM, 1, width, 1, a, a, out);
+            return;
+        }
+        if (!sum_axis) call("cuModuleGetFunction", &sum_axis, module.handle_value(), "mn19_sum_axis");
+        void *args[]{&count, &width, &stride, &a, &out};
+        launch_simple_kernel(sum_axis, args, (count + 127) / 128, 128);
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    void run_broadcast(unsigned count, unsigned *dims, DevicePtr a, DevicePtr b, DevicePtr out) {
+        if (!broadcast_add)
+            call("cuModuleGetFunction", &broadcast_add, module.handle_value(), "mn19_broadcast_add");
+        void *args[]{&count, dims, dims + 4, &a, &b, &out};
+        launch_simple_kernel(broadcast_add, args, (count + 127) / 128, 128);
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    void run_transpose(unsigned rows, unsigned cols, DevicePtr a, DevicePtr out, Dtype dtype) {
+        dim3 block(16, 16);
+        dim3 grid((cols + 15) / 16, (rows + 15) / 16);
+        if (dtype == Dtype::F64) {
+            if (!transpose_f64) call("cuModuleGetFunction", &transpose_f64, module.handle_value(), "mn19_transpose");
+            void *args[]{&rows, &cols, &a, &out};
+            launch_simple_kernel(transpose_f64, args, grid.x * grid.y, 256);
+        } else if (dtype == Dtype::BF16) {
+            if (!transpose_bf16) call("cuModuleGetFunction", &transpose_bf16, module.handle_value(), "mn19_transpose_bf16");
+            void *args[]{&rows, &cols, &a, &out};
+            launch_simple_kernel(transpose_bf16, args, grid.x * grid.y, 256);
+        } else {
+            if (!transpose_fp16) call("cuModuleGetFunction", &transpose_fp16, module.handle_value(), "mn19_transpose_fp16");
+            void *args[]{&rows, &cols, &a, &out};
+            launch_simple_kernel(transpose_fp16, args, grid.x * grid.y, 256);
+        }
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    void run_sigmoid(DevicePtr a, DevicePtr out, unsigned count) {
+        if (!sigmoid_f64) call("cuModuleGetFunction", &sigmoid_f64, module.handle_value(), "mn19_sigmoid");
+        void *args[]{&count, &a, &out};
+        launch_simple_kernel(sigmoid_f64, args, (count + 127) / 128, 128);
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    void run_tanh(DevicePtr a, DevicePtr out, unsigned count) {
+        if (!tanh_f64) call("cuModuleGetFunction", &tanh_f64, module.handle_value(), "mn19_tanh");
+        void *args[]{&count, &a, &out};
+        launch_simple_kernel(tanh_f64, args, (count + 127) / 128, 128);
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    // element_f64 base ops: 1 add, 2 sub, 3 mul, 4 div.
+    void run_elem_binary(unsigned base_op, DevicePtr a, DevicePtr b, DevicePtr out, unsigned count) {
+        void *args[]{&base_op, &count, &a, &b, &out};
+        launch_simple_kernel(element_f64, args, (count + 127) / 128, 128);
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+    }
+
+    template<typename... Args>
+    void vjp_launch(const char *name, unsigned count, Args... params) {
+        void *kernel = nullptr;
+        call("cuModuleGetFunction", &kernel, module.handle_value(), name);
+        void *args[]{&params...};
+        launch_simple_kernel(kernel, args, (count + 127) / 128, 128);
+    }
+
+    bool checked_launch(void *&kernel, const char *name, unsigned count, void **args, DevicePtr bad) {
+        if (!kernel) call("cuModuleGetFunction", &kernel, module.handle_value(), name);
+        call("cuMemsetD32Async", bad, 0u, std::size_t(1), stream);
+        launch_simple_kernel(kernel, args, (count + 127) / 128, 128);
+        call("cuEventRecord", event, stream);
+        call("cuEventSynchronize", event);
+        unsigned status = 0;
+        call("cuMemcpyDtoH_v2", static_cast<void*>(&status), bad, sizeof status);
+        return status == 0;
+    }
+
+    bool backward(unsigned m, unsigned k, unsigned n, DevicePtr x, DevicePtr w, DevicePtr dy,
+                  DevicePtr dx, DevicePtr dw, DevicePtr bad) {
+        void *args[]{&m, &k, &n, &x, &w, &dy, &dx, &dw, &bad};
+        return checked_launch(linear_backward, "mn19_linear_backward", (m > n ? m : n) * k, args, bad);
+    }
+
+    bool update(unsigned count, unsigned step, double rate, DevicePtr w, DevicePtr g,
+                DevicePtr m, DevicePtr v, DevicePtr nw, DevicePtr nm, DevicePtr nv, DevicePtr bad) {
+        double c1 = 1.0 - std::pow(0.9, step), c2 = 1.0 - std::pow(0.999, step);
+        void *args[]{&count, &rate, &c1, &c2, &w, &g, &m, &v, &nw, &nm, &nv, &bad};
+        return checked_launch(adamw, "mn19_adamw", count, args, bad);
     }
 
     void execute_bf16(unsigned op, unsigned m, unsigned k, unsigned n,
@@ -401,12 +578,11 @@ public:
 
         unsigned length = static_cast<unsigned>(a.size());
         void *element_args[]{&base_op, &length, &da, &db, &out};
-        void *matrix_args[]{&m, &k, &n, &da, &db, &out};
         void *sum_args[]{&length, &da, &out};
-        void *kernel = base_op == 5 ? matmul_bf16 : base_op == 6 ? sum_bf16 : element_bf16;
+        void *kernel = base_op == 6 ? sum_bf16 : element_bf16;
 
         if (base_op == 5) {
-            launch_wmma_kernel(kernel, matrix_args, m, n);
+            mixed_gemm(true, m, k, n, da, db, out);
         } else {
             unsigned lanes = base_op == 6 ? 1 : 128;
             launch_simple_kernel(kernel, base_op == 6 ? sum_args : element_args,
@@ -439,12 +615,11 @@ public:
 
         unsigned length = static_cast<unsigned>(a.size());
         void *element_args[]{&base_op, &length, &da, &db, &out};
-        void *matrix_args[]{&m, &k, &n, &da, &db, &out};
         void *sum_args[]{&length, &da, &out};
-        void *kernel = base_op == 5 ? matmul_fp16 : base_op == 6 ? sum_fp16 : element_fp16;
+        void *kernel = base_op == 6 ? sum_fp16 : element_fp16;
 
         if (base_op == 5) {
-            launch_wmma_kernel(kernel, matrix_args, m, n);
+            mixed_gemm(false, m, k, n, da, db, out);
         } else {
             unsigned lanes = base_op == 6 ? 1 : 128;
             launch_simple_kernel(kernel, base_op == 6 ? sum_args : element_args,
@@ -519,6 +694,583 @@ static void execute_mng1() {
     if (std::fflush(stdout)) throw std::runtime_error("output failure");
 }
 
+// MNG3 is isolated from the legacy scratch pool. Zero denotes a free slot;
+// increasing IDs prevent stale handles from aliasing recycled storage.
+class ResidentPool {
+    static std::size_t bytes_per_cell(Dtype dtype) {
+        return dtype == Dtype::F64 ? sizeof(double) : sizeof(std::uint16_t);
+    }
+    struct Slot {
+        Dtype dtype = Dtype::F64;
+        DeviceBuffer buffer;
+        unsigned id = 0, rows = 0, cols = 0;
+        // slots[] never moves. Moment slots are private to their owning weight.
+        Slot *first = nullptr, *second = nullptr;
+        unsigned step = 0;
+        bool internal = false;
+        DevicePtr ptr() const { return buffer.handle_value(); }
+
+        DevicePtr batch_ptr(unsigned index, std::size_t cells) const {
+            // layout() bounds cells; verify the entire slice before forming its address.
+            const auto stride = cells * sizeof(double);
+            if (!stride || index >= buffer.size() / stride)
+                throw std::runtime_error("resident batch outside allocation");
+            const auto offset = index * stride;
+            if (offset > std::numeric_limits<DevicePtr>::max() - ptr())
+                throw std::runtime_error("resident device offset overflow");
+            return ptr() + offset;
+        }
+    } slots[64];
+    unsigned last = 0;
+    const std::uint64_t budget = setting("MN_CUDA_BUDGET_BYTES", 24000000);
+    std::uint64_t live = 0, reserved = 0, peak = 0, allocations = 0, hits = 0;
+    std::uint64_t uploaded = 0, downloaded = 0, launches = 0, work = 0;
+
+    Slot &lookup(unsigned id) {
+        for (auto &s : slots) if (id && s.id == id && !s.internal) return s;
+        throw std::runtime_error("unknown resident handle");
+    }
+
+    void recycle(Slot &s) {
+        live -= s.buffer.size();
+        s.id = 0;
+        s.internal = false;
+        s.step = 0;
+        s.first = s.second = nullptr;
+    }
+
+    Slot &create(unsigned rows, unsigned cols, Dtype dtype = Dtype::F64) {
+        const auto bytes = area(rows, cols) * bytes_per_cell(dtype);
+        if (last == std::numeric_limits<unsigned>::max() || bytes > budget - live)
+            throw std::runtime_error("resident handle or byte budget exhausted");
+        Slot *slot = nullptr;
+        for (auto &s : slots) {
+            if (s.id) continue;
+            slot = &s;
+            if (s.buffer.size() == bytes) break;
+        }
+        if (!slot) throw std::runtime_error("resident slot limit");
+        if (slot->buffer.size() == bytes) {
+            ++hits;
+        } else {
+            for (auto &s : slots) {
+                if (!s.id && (&s == slot || bytes > budget - reserved)) {
+                    reserved -= s.buffer.size();
+                    s.buffer.close();
+                }
+            }
+            slot->buffer.allocate(bytes);
+            reserved += bytes;
+            if (reserved > peak) peak = reserved;
+            ++allocations;
+        }
+        live += bytes;
+        slot->dtype = dtype;
+        slot->rows = rows;
+        slot->cols = cols;
+        slot->id = ++last;
+        return *slot;
+    }
+
+public:
+    void request(DeviceSession &session, unsigned length) {
+        if (length < HEADER_BYTES || length > REQUEST_MAX_BYTES)
+            throw std::runtime_error("invalid resident frame");
+        unsigned fields[4];
+        read_exact(fields, sizeof fields);
+        const auto [op, a, b, pad] = fields;
+        const bool upload = op == 1 || op == 8 || op == 9;
+        const auto expected = HEADER_BYTES + (op == 7 ? 16 : op == 10 ? 12 : op == 11 ? 32 :
+                                              op == 12 ? 4 : op == 13 ? 8 : 0);
+        if (pad || (!upload && length != expected) || ((op >= 4 && op <= 6) && b) || (op == 6 && a))
+            throw std::runtime_error("invalid resident header");
+        switch (op) {
+        case 1: case 8: case 9: {
+            const auto dtype = op == 1 ? Dtype::F64 : op == 8 ? Dtype::BF16 : Dtype::FP16;
+            const auto bytes = area(a, b) * bytes_per_cell(dtype);
+            if (length != HEADER_BYTES + bytes)
+                throw std::runtime_error("resident upload length mismatch");
+            auto &out = create(a, b, dtype);
+            std::vector<unsigned char> data(bytes);
+            read_exact(data.data(), out.buffer.size());
+            call("cuMemcpyHtoD_v2", out.ptr(), static_cast<const void*>(data.data()), out.buffer.size());
+            call("cuCtxSynchronize");
+            uploaded += out.buffer.size();
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case 2: case 3: {
+            auto &x = lookup(a);
+            auto &y = lookup(b);
+            if (x.dtype != y.dtype) throw std::runtime_error("resident dtype mismatch");
+            if (op == 2 ? (x.rows != y.rows || x.cols != y.cols) : x.cols != y.rows)
+                throw std::runtime_error("resident shape mismatch");
+            const auto kernel = op == 2 ? OP_ADD : OP_MATMUL;
+            const auto sizes = layout(kernel, x.rows, x.cols, y.cols);
+            const auto cost = sizes.count * (op == 2 ? 1 : x.cols);
+            if (cost > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            auto &out = create(x.rows, y.cols, x.dtype);
+            if (x.dtype == Dtype::F64)
+                session.run_f64(kernel, x.rows, x.cols, y.cols, x.ptr(), y.ptr(), out.ptr());
+            else
+                session.run_mixed(x.dtype == Dtype::BF16, kernel, x.rows, x.cols, y.cols,
+                                  x.ptr(), y.ptr(), out.ptr());
+            work += cost;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case 4: {
+            auto &x = lookup(a);
+            std::vector<unsigned char> data(x.buffer.size());
+            call("cuMemcpyDtoH_v2", static_cast<void*>(data.data()), x.ptr(), x.buffer.size());
+            downloaded += x.buffer.size();
+            write_success_typed(data);
+            break;
+        }
+        case 5: {
+            auto &x = lookup(a);
+            if (x.first) recycle(*x.first);
+            if (x.second) recycle(*x.second);
+            recycle(x);
+            write_success({});
+            break;
+        }
+        case 6:
+            write_success_typed(std::vector<std::uint64_t>{live, reserved, peak, allocations, hits,
+                                                           uploaded, downloaded, launches, work});
+            break;
+        case 7: {
+            unsigned dims[4];
+            read_exact(dims, sizeof dims);
+            const auto [batches, m, k, n] = dims;
+            const auto sizes = layout(OP_MATMUL, m, k, n);
+            auto &x = lookup(a);
+            auto &y = lookup(b);
+            if (x.dtype != Dtype::F64 || y.dtype != Dtype::F64 ||
+                x.rows != 1 || y.rows != 1 || x.cols != area(batches, sizes.left) ||
+                y.cols != area(batches, sizes.right))
+                throw std::runtime_error("resident matmul storage mismatch");
+            const auto count = area(batches, sizes.count);
+            if (count > (MAX_WORK - work) / k)
+                throw std::runtime_error("CUDA session work limit");
+            auto &out = create(1, count);
+            for (unsigned i = 0; i < batches; ++i) {
+                session.run_f64(OP_MATMUL, m, k, n, x.batch_ptr(i, sizes.left),
+                                y.batch_ptr(i, sizes.right), out.batch_ptr(i, sizes.count));
+            }
+            work += count * k;
+            launches += batches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case 10: {
+            unsigned dims[3];
+            read_exact(dims, sizeof dims);
+            const auto [outer, width, stride] = dims;
+            auto &x = lookup(a);
+            const auto count = area(outer, stride);
+            const auto cells = area(count, width);
+            if (x.dtype != Dtype::F64 || cells != area(x.rows, x.cols) || !b || count % b)
+                throw std::runtime_error("invalid resident reduction");
+            if (cells > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            auto &out = create(b, count / b);
+            session.run_reduction(count, width, stride, x.ptr(), out.ptr());
+            work += cells;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case 11: {
+            unsigned dims[8];
+            read_exact(dims, sizeof dims);
+            auto &x = lookup(a);
+            auto &y = lookup(b);
+            unsigned left = 1, right = 1, count = 1;
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto m = dims[i], n = dims[i + 4];
+                if (m != n && m != 1 && n != 1) throw std::runtime_error("invalid broadcast shape");
+                left = area(left, m);
+                right = area(right, n);
+                count = area(count, m > n ? m : n);
+            }
+            if (x.dtype != Dtype::F64 || y.dtype != Dtype::F64 ||
+                left != area(x.rows, x.cols) || right != area(y.rows, y.cols))
+                throw std::runtime_error("invalid broadcast storage");
+            if (count > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            const unsigned rows = x.rows > y.rows ? x.rows : y.rows;
+            if (count % rows) throw std::runtime_error("invalid broadcast output");
+            auto &out = create(rows, count / rows);
+            session.run_broadcast(count, dims, x.ptr(), y.ptr(), out.ptr());
+            work += count;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case 12: {
+            auto &x = lookup(a);
+            auto &w = lookup(b);
+            auto &dy = lookup(read_u32());
+            if (x.dtype != Dtype::F64 || w.dtype != Dtype::F64 || dy.dtype != Dtype::F64 ||
+                x.cols != w.rows || x.rows != dy.rows || w.cols != dy.cols)
+                throw std::runtime_error("invalid linear backward operands");
+            const auto cells = area(x.rows, w.cols);
+            if (cells > (MAX_WORK - work) / 2 / x.cols)
+                throw std::runtime_error("CUDA session work limit");
+            auto &dx = create(x.rows, x.cols);
+            auto &dw = create(w.rows, w.cols);
+            auto &bad = create(1, 1);
+            const bool ok = session.backward(x.rows, x.cols, w.cols, x.ptr(), w.ptr(), dy.ptr(),
+                                             dx.ptr(), dw.ptr(), bad.ptr());
+            work += 2 * cells * x.cols;
+            ++launches;
+            recycle(bad);
+            if (!ok) {
+                recycle(dx);
+                recycle(dw);
+            }
+            write_success_typed(std::vector<unsigned>{dx.id, dw.id});
+            break;
+        }
+        case 13: {
+            double rate;
+            read_exact(&rate, sizeof rate);
+            auto &w = lookup(a);
+            auto &g = lookup(b);
+            if (a == b || w.dtype != Dtype::F64 || g.dtype != Dtype::F64 ||
+                w.rows != g.rows || w.cols != g.cols || !(rate > 0 && rate <= 1))
+                throw std::runtime_error("invalid AdamW operands or rate");
+            const auto count = area(w.rows, w.cols);
+            if (count > MAX_WORK - work || w.step >= MAX_WORK)
+                throw std::runtime_error("CUDA session work limit");
+            auto &nw = create(w.rows, w.cols);
+            auto &nm = create(w.rows, w.cols);
+            auto &nv = create(w.rows, w.cols);
+            auto &bad = create(1, 1);
+            const bool ok = session.update(count, w.step + 1, rate, w.ptr(), g.ptr(),
+                w.first ? w.first->ptr() : 0, w.second ? w.second->ptr() : 0,
+                nw.ptr(), nm.ptr(), nv.ptr(), bad.ptr());
+            work += count;
+            ++launches;
+            recycle(bad);
+            if (ok) {
+                std::swap(w.buffer, nw.buffer);
+                if (w.first) recycle(*w.first);
+                if (w.second) recycle(*w.second);
+                nm.internal = nv.internal = true;
+                w.first = &nm;
+                w.second = &nv;
+                ++w.step;
+            } else {
+                recycle(nm);
+                recycle(nv);
+            }
+            recycle(nw);
+            write_success_typed(std::vector<unsigned>{ok ? w.step : 0u});
+            break;
+        }
+        case 14: {
+            auto &w = lookup(a);
+            if (!w.first || (b != 1 && b != 2)) throw std::runtime_error("invalid AdamW moment");
+            auto &moment = b == 1 ? *w.first : *w.second;
+            std::vector<double> data(area(w.rows, w.cols));
+            call("cuMemcpyDtoH_v2", static_cast<void*>(data.data()), moment.ptr(), moment.buffer.size());
+            downloaded += moment.buffer.size();
+            write_success(data);
+            break;
+        }
+        case 15: {
+            auto &x = lookup(a);
+            const auto rows = x.rows;
+            const auto cols = x.cols;
+            const auto cells = area(rows, cols);
+            if (cells > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            auto &out = create(cols, rows, x.dtype);
+            session.run_transpose(rows, cols, x.ptr(), out.ptr(), x.dtype);
+            work += cells;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case OP_SIGMOID: {
+            auto &x = lookup(a);
+            if (x.dtype != Dtype::F64) throw std::runtime_error("sigmoid requires f64");
+            const auto cells = area(x.rows, x.cols);
+            if (cells > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            auto &out = create(x.rows, x.cols, x.dtype);
+            session.run_sigmoid(x.ptr(), out.ptr(), cells);
+            work += cells;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case OP_TANH: {
+            auto &x = lookup(a);
+            if (x.dtype != Dtype::F64) throw std::runtime_error("tanh requires f64");
+            const auto cells = area(x.rows, x.cols);
+            if (cells > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            auto &out = create(x.rows, x.cols, x.dtype);
+            session.run_tanh(x.ptr(), out.ptr(), cells);
+            work += cells;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        case 24: case 25: {
+            auto &x = lookup(a);
+            auto &y = lookup(b);
+            if (x.dtype != Dtype::F64 || y.dtype != Dtype::F64) throw std::runtime_error("elementwise op requires f64");
+            if (x.rows != y.rows || x.cols != y.cols) throw std::runtime_error("elementwise shape mismatch");
+            const auto cells = area(x.rows, x.cols);
+            if (cells > MAX_WORK - work) throw std::runtime_error("CUDA session work limit");
+            auto &out = create(x.rows, x.cols, x.dtype);
+            const unsigned base_op = op == 24 ? 2u : 3u;
+            session.run_elem_binary(base_op, x.ptr(), y.ptr(), out.ptr(), cells);
+            work += cells;
+            ++launches;
+            write_success_typed(std::vector<unsigned>{out.id});
+            break;
+        }
+        default: throw std::runtime_error("invalid resident operation");
+        }
+    }
+    void close() { for (auto &s : slots) s.buffer.close(); }
+};
+
+
+// MNG4: one bounded FP32 reverse pass per arena. The trainer chooses which
+// primitives to compose. MNG3's element, payload and work limits do not change.
+class ReverseArena {
+    static constexpr unsigned H = 2048, T = 1024, E = 512, C = 1024;
+    static constexpr std::size_t max_bytes = 3 * H * H * sizeof(float);
+    static constexpr std::uint64_t arena_limit = 192ull << 20;
+    std::uint64_t remaining = std::min(arena_limit, setting("MN_CUDA_BUDGET_BYTES", arena_limit));
+    std::uint64_t work = 2000000000;
+    struct Matrix {
+        DeviceBuffer buf;
+        unsigned id = 0, rows = 0, cols = 0;
+        DevicePtr ptr() const { return buf.handle_value(); }
+        void require(unsigned r, unsigned c) const {
+            if (r != rows || c != cols) throw std::runtime_error("VJP shape mismatch");
+        }
+    } slots[32];
+    unsigned used = 0;
+    DeviceSession &gpu;
+
+    static std::size_t bytes(unsigned rows, unsigned cols) {
+        if (!rows || rows > 3*H || !cols || cols > H) throw std::runtime_error("VJP extent limit");
+        return std::size_t(rows) * cols * sizeof(float);
+    }
+    Matrix &allocate(unsigned rows, unsigned cols, bool scratch = false) {
+        const auto size = bytes(rows, cols);
+        if (used == 32 || size > remaining) throw std::runtime_error("VJP slot or byte limit");
+        remaining -= size;
+        auto &s = slots[used++];
+        s.id = scratch ? 0 : used;
+        s.rows = rows;
+        s.cols = cols;
+        s.buf.allocate(size);
+        return s;
+    }
+    const Matrix &get(unsigned id) const {
+        if (!id || id > used || !slots[id-1].id) throw std::runtime_error("invalid VJP handle");
+        return slots[id-1];
+    }
+    void charge(std::uint64_t cost) {
+        if (cost > work) throw std::runtime_error("VJP work limit");
+        work -= cost;
+    }
+    static void copy_in(const Matrix &dst, const void *src, std::size_t size) {
+        call("cuMemcpyHtoD_v2", dst.ptr(), src, size);
+        call("cuCtxSynchronize");
+    }
+    DevicePtr indices(unsigned steps, unsigned classes) {
+        std::vector<unsigned char> ids(steps);
+        read_exact(ids.data(), steps);
+        for (auto i : ids) if (i >= classes) throw std::runtime_error("VJP index out of range");
+        auto &s = allocate(steps, 1, true);
+        copy_in(s, ids.data(), steps);
+        return s.ptr();
+    }
+    void done(std::vector<unsigned> ids) {
+        call("cuCtxSynchronize");
+        write_success_typed(ids);
+    }
+public:
+    explicit ReverseArena(DeviceSession &session) : gpu(session) {}
+    void close() { for (auto &s : slots) s.buf.close(); }
+    void request(unsigned length) {
+        if (length < HEADER_BYTES || length > HEADER_BYTES + max_bytes)
+            throw std::runtime_error("VJP frame limit");
+        unsigned fields[4];
+        read_exact(fields, sizeof fields);
+        const auto [op, a, b, c] = fields;
+        const auto extra = length - HEADER_BYTES;
+        if (op == 1) {
+            if (c || extra != bytes(a,b)) throw std::runtime_error("invalid VJP upload");
+            auto &s = allocate(a,b);
+            std::vector<float> data(extra / sizeof(float));
+            read_exact(data.data(), extra);
+            for (float v : data) if (!std::isfinite(v)) throw std::runtime_error("nonfinite VJP input");
+            copy_in(s, data.data(), extra);
+            write_success_typed(std::vector<unsigned>{s.id});
+            return;
+        }
+        const auto &x = get(a);
+        const unsigned t = x.rows;
+        if (op == 2) {
+            if (extra || b || c) throw std::runtime_error("invalid VJP download");
+            const auto size = x.buf.size();
+            std::vector<float> data(size / sizeof(float));
+            call("cuMemcpyDtoH_v2", static_cast<void*>(data.data()), x.ptr(), size);
+            for (float v : data) if (!std::isfinite(v)) throw std::runtime_error("nonfinite VJP output");
+            write_u32(static_cast<unsigned>(1 + size));
+            write_status(STATUS_OK);
+            write_exact(data.data(), size);
+            if (std::fflush(stdout)) throw std::runtime_error("output failure");
+            return;
+        }
+        if (t > T) throw std::runtime_error("VJP sequence limit");
+        switch (op) {
+        case 3: {
+            if (extra != t || b || c || x.cols > C) throw std::runtime_error("invalid CE VJP");
+            charge(4ull*t*x.cols);
+            auto ids = indices(t, x.cols);
+            auto &dy = allocate(t, x.cols);
+            gpu.vjp_launch("mn_ce_vjp", t, t, x.cols, x.ptr(), ids, dy.ptr());
+            done({dy.id});
+            break;
+        }
+        case 4: {
+            const auto &w = get(b), &dy = get(c);
+            if (extra || w.rows > C) throw std::runtime_error("invalid affine VJP");
+            w.require(dy.cols, x.cols);
+            dy.require(t, w.rows);
+            charge(std::uint64_t(t)*w.rows*(2*x.cols+1));
+            auto &dx = allocate(t,x.cols), &dw = allocate(w.rows,w.cols), &db = allocate(1,w.rows);
+            gpu.vjp_launch("mn_affine_vjp", std::max(t,w.rows)*x.cols, t, x.cols, w.rows,
+                           x.ptr(), w.ptr(), dy.ptr(), dx.ptr(), dw.ptr(), db.ptr());
+            done({dx.id,dw.id,db.id});
+            break;
+        }
+        case 5: {
+            if (extra != 5*sizeof(unsigned) || x.cols > E) throw std::runtime_error("invalid GRU VJP");
+            unsigned ids[5];
+            read_exact(ids, sizeof ids);
+            const auto &hs = get(b), &df = get(c);
+            const auto &z = get(ids[0]), &r = get(ids[1]), &n = get(ids[2]);
+            const auto &wi = get(ids[3]), &wh = get(ids[4]);
+            const unsigned h = hs.cols, e = x.cols;
+            for (auto s : {&hs,&df,&z,&r,&n}) s->require(t,h);
+            wi.require(3*h,e);
+            wh.require(3*h,h);
+            charge(std::uint64_t(t)*h*(6*(e+h)+32));
+            auto &pre = allocate(t*3,h,true), &dh = allocate(1,h,true);
+            auto &dx = allocate(t,e), &dwi = allocate(3*h,e), &dwh = allocate(3*h,h), &db = allocate(1, 3*h > H ? h : 3*h);
+            for (unsigned i = t; i-- > 0;) {
+                gpu.vjp_launch("mn_gru_gates", h, i,t,h,hs.ptr(),z.ptr(),n.ptr(),df.ptr(),dh.ptr(),pre.ptr());
+                gpu.vjp_launch("mn_gru_reset", h, i,h,hs.ptr(),r.ptr(),wh.ptr(),dh.ptr(),pre.ptr());
+                gpu.vjp_launch("mn_gru_carry", h, i,h,wh.ptr(),pre.ptr(),dh.ptr());
+            }
+            gpu.vjp_launch("mn_gru_inputs", t*e, t,e,h,wi.ptr(),pre.ptr(),dx.ptr());
+            gpu.vjp_launch("mn_gru_params", 3*h*std::max(h,e), t,e,h,x.ptr(),hs.ptr(),r.ptr(),pre.ptr(),
+                           dwi.ptr(),dwh.ptr(),db.ptr());
+            done({dx.id,dwi.id,dwh.id,db.id});
+            break;
+        }
+        case 6: {
+            float decay;
+            std::memcpy(&decay, &c, sizeof decay);
+            if (extra || !b || b > T || !(decay >= 0 && decay <= 1))
+                throw std::runtime_error("invalid patch VJP");
+            const unsigned npatch = (t + b - 1) / b;
+            charge(std::uint64_t(t)*(x.cols+npatch+1));
+            auto &sums = allocate(t,1,true), &out = allocate(npatch,1);
+            gpu.vjp_launch("mn_row_sums", t, t,x.cols,x.ptr(),sums.ptr());
+            gpu.vjp_launch("mn_patch_vjp", 1, t,b,decay,sums.ptr(),out.ptr());
+            done({out.id});
+            break;
+        }
+        case 7: {
+            if (extra != t || !c || c > C || x.cols > E) throw std::runtime_error("invalid embedding VJP");
+            const auto &path = get(b);
+            path.require(t,1);
+            charge((t+c)*x.cols+t);
+            auto ids = indices(t,c);
+            auto &out = allocate(c,x.cols);
+            gpu.vjp_launch("mn_embedding_vjp", x.cols, t,x.cols,c,ids,x.ptr(),path.ptr(),out.ptr());
+            done({out.id});
+            break;
+        }
+        default: throw std::runtime_error("invalid VJP opcode");
+        }
+    }
+};
+
+
+static void execute_mng3() {
+    DeviceSession session(device_ordinal(), ptx_path());
+    ResidentPool pool;
+    write_success({});
+    
+    // Buffer for peeking at potential MNG4 magic
+    unsigned char peek_buf[4];
+    
+    while (true) {
+        // Read 4 bytes - could be length or MNG4 magic
+        size_t amount = std::fread(peek_buf, 1, 4, stdin);
+        if (amount == 0) {
+            if (std::feof(stdin)) break;
+            throw std::runtime_error("device input failure");
+        }
+        if (amount != 4) throw std::runtime_error("truncated session frame");
+        
+        // Check if it's MNG4 magic (protocol switch to VJP mode)
+        if (!std::memcmp(peek_buf, "MNG4", 4)) {
+            // Switch to VJP mode
+            ReverseArena arena(session);
+            write_success({});
+            unsigned length;
+            while (read_u32_allow_eof(length)) {
+                if (!length) {
+                    arena.close();
+                    session.close();
+                    write_success({});
+                    return;
+                }
+                arena.request(length);
+            }
+            return;
+        }
+        
+        // Not MNG4, treat as length
+        unsigned length = le32(peek_buf);
+        if (!length) {
+            pool.close();
+            session.close();
+            write_success({});
+            return;
+        }
+        pool.request(session, length);
+    }
+}
+
+static void execute_mng4() {
+    DeviceSession session(device_ordinal(), ptx_path());
+    ReverseArena arena(session);
+    write_success({});
+    unsigned length;
+    while (read_u32_allow_eof(length)) {
+        if (!length) {
+            arena.close();
+            session.close();
+            write_success({});
+            return;
+        }
+        arena.request(length);
+    }
+}
+
 static void execute_mng2() {
     const auto length = read_u32();
     if (length != HEADER_BYTES) throw std::runtime_error("invalid session handshake");
@@ -587,6 +1339,16 @@ int main() {
         read_exact(magic, sizeof magic);
         if (!std::memcmp(magic, "MNG1", 4)) {
             execute_mng1();
+            return 0;
+        }
+        if (!std::memcmp(magic, "MNG3", 4)) {
+            session = true;
+            execute_mng3();
+            return 0;
+        }
+        if (!std::memcmp(magic, "MNG4", 4)) {
+            session = true;
+            execute_mng4();
             return 0;
         }
         if (std::memcmp(magic, "MNG2", 4)) throw std::runtime_error("invalid request");

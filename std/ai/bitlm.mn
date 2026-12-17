@@ -1,0 +1,15 @@
+module std::ai::bitlm;
+import std::tensor as t;
+
+// Rows are output classes. Each activation is two signed byte bit planes
+// (exact symmetric int8 endpoints after division by 127). Pad unused examples
+// with zero activations and zero residuals, never extra training targets.
+pub fn logits(w: Tensor<f64,[264,16]>, x: Tensor<f64,[16,16]>) -> Tensor<f64,[264,16]> {
+    return w @ t::transpose(x);
+}
+
+// Identity STE: differentiate the effective weights as if they were the
+// masters. residual contains (softmax - one_hot) / active_count, SGD rate 1.
+pub fn update(master: Tensor<f64,[264,16]>, residual: Tensor<f64,[264,16]>, x: Tensor<f64,[16,16]>) -> Tensor<f64,[264,16]> {
+    return master - (residual @ x);
+}

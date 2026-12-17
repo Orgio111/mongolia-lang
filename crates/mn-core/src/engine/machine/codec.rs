@@ -229,6 +229,16 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
             version = version.max(15);
         }
         for inst in f.blocks.iter().flatten() {
+            if let Op::Builtin(id, _) = inst.op {
+                use crate::frontend::Builtin::*;
+                version = version.max(match crate::frontend::Builtin::from_id(id) {
+                    Some(StrMap) => 14,
+                    Some(ByteVec | ToBytes | FromBytes) => 15,
+                    Some(Args | Exit) => 16,
+                    Some(ReadFile | WriteFile) => 17,
+                    _ => 1,
+                });
+            }
             match inst.op {
                 Op::Builtin(id, _)
                     if matches!(

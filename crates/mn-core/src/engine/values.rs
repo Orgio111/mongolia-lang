@@ -22,6 +22,8 @@ pub(super) enum Value<'ast> {
     Bool(bool),
     Str(Cow<'ast, str>),
     Seq(std::rc::Rc<Vec<i64>>),
+    Bytes(std::rc::Rc<Vec<u8>>),
+    StrMap(std::rc::Rc<Vec<(std::rc::Rc<str>, i64)>>),
     Set(std::rc::Rc<Vec<i64>>),
     Map(std::rc::Rc<Vec<(i64, i64)>>),
     Maybe(Option<i64>),
@@ -47,6 +49,8 @@ pub(super) enum Value<'ast> {
     },
     /// N02/N03 runtime-shaped tensor (rank 1..=4) with shared-buffer views.
     Dyn(tensor::TensorData),
+    #[cfg(all(unix, target_endian = "little"))]
+    Cuda(std::rc::Rc<super::machine::cuda::Buffer>, bool),
 }
 /// Append only the bytes that fit the documented output budget. The machine and
 /// its partial output are dropped if a print or any later instruction fails.
@@ -68,6 +72,8 @@ impl Value<'_> {
     fn write_value(&self, out: &mut String, span: &Span) -> Result<(), Error> {
         let mut append = |s: &str| append_output(out, s, span);
         match self {
+            #[cfg(all(unix, target_endian = "little"))]
+            Self::Cuda(..) => return Err(error(span, "E_CUDA", "tensor requires materialization")),
             Self::Int(v) => append(&v.to_string())?,
             Self::I8(v) => append(&v.to_string())?,
             Self::I16(v) => append(&v.to_string())?,
@@ -104,6 +110,17 @@ impl Value<'_> {
                 } else {
                     "]"
                 })?;
+            }
+            Self::Bytes(v) => append(&format!("{v:?}"))?,
+            Self::StrMap(v) => {
+                append("{")?;
+                for (i, (k, x)) in v.iter().enumerate() {
+                    if i > 0 {
+                        append(", ")?;
+                    }
+                    append(&format!("{k:?}: {x}"))?;
+                }
+                append("}")?;
             }
             Self::Map(v) => {
                 append("{")?;

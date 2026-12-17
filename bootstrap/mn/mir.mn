@@ -1,0 +1,643 @@
+// AST -> stack bytecode compiler (MBP-1) + bytecode VM.
+// Bytecode: flat Vec<i64>, each instruction [op, operands...].
+//   1 CONST v | 10 ADD 11 SUB 12 MUL 13 DIV | 14 NEG 15 NOT
+//   16 LT 17 LE 18 GT 19 GE 20 EQ 21 NE | 22 AND 23 OR
+//   30 LOAD slot | 31 STORE slot
+//   40 JMP t | 41 JZ t | 42 JNZ t        (t = absolute code index)
+//   50 CALL fidx, argc | 60 RET | 61 PRINT | 70 HALT
+// compile_program(ast) -> [code..., -777, fn_table_len, table..., entry, err]
+//   fn_table is appended after code: [start, arity] per fn; entry = index of main.
+//   Jump operands are emitted fragment-relative and relocated (cat_code_m)
+//   by the absolute offset at every embed step.
+// Locals: params 0.. then lets in first-appearance order (max 64 slots).
+// VM: run_bytecode(code_with_table) -> Vec<i64> output values printed.
+// Errors (bad pop/div0/depth>256/steps>1e6) -> [-999999].
+import std::collections as c;
+import std::error as e;
+
+fn at_m(v: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(v, i), 0);
+}
+fn cat_m(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> {
+    let mut out = a;
+    let mut i = 0;
+    while i < c::len(b) {
+        out = c::push(out, at_m(b, i));
+        i = i + 1;
+    }
+    return out;
+}
+// Append the code part of an emit result ([code..., -777, next, err]) to dst,
+// relocating jump operands (ops 40/41/42) by off. Fragment-relative targets
+// are only valid at offset 0, so every embed step must shift them.
+fn cat_code_m(dst: Vec<i64>, r: Vec<i64>, off: i64) -> Vec<i64> {
+    let mut out = dst;
+    let end = c::len(r) - 3;
+    let mut j = 0;
+    while j < end {
+        let op = at_m(r, j);
+        out = c::push(out, op);
+        if op == 40 || op == 41 || op == 42 {
+            out = c::push(out, at_m(r, j + 1) + off);
+            j = j + 2;
+        } else if op == 1 || op == 30 || op == 31 {
+            out = c::push(out, at_m(r, j + 1));
+            j = j + 2;
+        } else if op == 50 {
+            out = c::push(out, at_m(r, j + 1));
+            out = c::push(out, at_m(r, j + 2));
+            j = j + 3;
+        } else {
+            j = j + 1;
+        }
+    }
+    return out;
+}
+fn ins(code: Vec<i64>, op: i64, a: i64, b: i64) -> Vec<i64> {
+    if op == 1 || op == 30 || op == 31 || op == 40 || op == 41 || op == 42 {
+        return c::push(c::push(code, op), a);
+    }
+    if op == 50 {
+        return c::push(c::push(code, op), a);
+    }
+    return c::push(code, op);
+}
+fn ins2(code: Vec<i64>, op: i64, a: i64, b: i64) -> Vec<i64> {
+    return c::push(c::push(c::push(code, op), a), b);
+}
+fn hash_name_m(v: Vec<i64>, pos: i64) -> i64 {
+    let n = at_m(v, pos);
+    let mut h = 5381;
+    let mut i = 0;
+    while i < n {
+        h = h * 31 + at_m(v, pos + 1 + i);
+        if h > 1000000000 { h = h - 1000000000; }
+        i = i + 1;
+    }
+    return h + 1;
+}
+fn skip_expr_m(v: Vec<i64>, p: i64) -> i64 {
+    let tag = at_m(v, p);
+    if tag == 100 || tag == 117 { return p + 2; }
+    if tag == 101 { return p + 2 + at_m(v, p + 1); }
+    if tag == 102 { return p + 2 + at_m(v, p + 1); }
+    if tag == 103 {
+        let n = at_m(v, p + 1);
+        let argc = at_m(v, p + 2 + n);
+        let mut cur = p + 3 + n;
+        let mut i = 0;
+        while i < argc { cur = skip_expr_m(v, cur); i = i + 1; }
+        return cur;
+    }
+    if tag == 104 { return skip_expr_m(v, skip_expr_m(v, p + 2)); }
+    if tag == 105 || tag == 106 { return skip_expr_m(v, p + 1); }
+    return p + 1;
+}
+fn skip_block_m(v: Vec<i64>, p: i64) -> i64 {
+    let n = at_m(v, p + 1);
+    let mut cur = p + 2;
+    let mut i = 0;
+    while i < n { cur = skip_stmt_m(v, cur); i = i + 1; }
+    return cur;
+}
+fn skip_stmt_m(v: Vec<i64>, p: i64) -> i64 {
+    let tag = at_m(v, p);
+    if tag == 107 || tag == 108 || tag == 109 {
+        return skip_expr_m(v, p + 2 + at_m(v, p + 1));
+    }
+    if tag == 110 {
+        let c2 = skip_expr_m(v, p + 1);
+        return skip_block_m(v, skip_block_m(v, c2));
+    }
+    if tag == 111 { return skip_block_m(v, skip_expr_m(v, p + 1)); }
+    if tag == 112 || tag == 113 { return skip_expr_m(v, p + 1); }
+    if tag == 114 { return skip_block_m(v, p + 1); }
+    return skip_expr_m(v, p);
+}
+fn slot_of(names: Vec<i64>, h: i64) -> i64 {
+    let mut i = 0;
+    while i < c::len(names) {
+        if at_m(names, i) == h { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+fn collect_block(v: Vec<i64>, p: i64, names: Vec<i64>) -> Vec<i64> {
+    let n = at_m(v, p + 1);
+    let mut cur = p + 2;
+    let mut out = names;
+    let mut i = 0;
+    while i < n {
+        let tag = at_m(v, cur);
+        if tag == 107 || tag == 108 {
+            let h = hash_name_m(v, cur + 1);
+            if slot_of(out, h) < 0 { out = c::push(out, h); }
+            cur = skip_expr_m(v, cur + 2 + at_m(v, cur + 1));
+        } else if tag == 110 {
+            let c2 = skip_expr_m(v, cur + 1);
+            out = collect_block(v, c2, out);
+            let e2 = skip_block_m(v, c2);
+            out = collect_block(v, e2, out);
+            cur = skip_block_m(v, e2);
+        } else if tag == 111 {
+            let c2 = skip_expr_m(v, cur + 1);
+            out = collect_block(v, c2, out);
+            cur = skip_block_m(v, c2);
+        } else if tag == 114 {
+            out = collect_block(v, cur + 1, out);
+            cur = skip_block_m(v, cur + 1);
+        } else {
+            cur = skip_stmt_m(v, cur);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+fn bin_opcode(op: i64) -> i64 {
+    if op == -1 { return 10; }
+    if op == -2 { return 11; }
+    if op == -3 { return 12; }
+    if op == -4 { return 13; }
+    if op == -10 { return 16; }
+    if op == -11 { return 17; }
+    if op == -12 { return 18; }
+    if op == -13 { return 19; }
+    if op == -14 { return 20; }
+    if op == -15 { return 21; }
+    if op == -16 { return 22; }
+    if op == -17 { return 23; }
+    return -1;
+}
+// Returns [code..., -777, next_ast, err]. err: 0 ok, -1 undef var,
+// -2 undef fn, -3 arity, -5 malformed. Jump targets (40/41/42 operands)
+// are fragment-relative; embedders must relocate via cat_code_m.
+fn emit_expr(v: Vec<i64>, p: i64, fns: Map<i64,i64>, fnames: Vec<i64>, slots: Vec<i64>) -> Vec<i64> {
+    let tag = at_m(v, p);
+    if tag == 100 || tag == 117 {
+        return c::vector([1, at_m(v, p + 1), -777, p + 2, 0]);
+    }
+    if tag == 101 {
+        if at_m(v, p + 1) == 0 {
+            return c::vector([1, 0, -777, p + 2, 0]);
+        }
+        return c::vector([1, at_m(v, p + 2), -777, p + 2 + at_m(v, p + 1), 0]);
+    }
+    if tag == 102 {
+        let slot = slot_of(slots, hash_name_m(v, p + 1));
+        if slot < 0 { return c::vector([-777, p + 2 + at_m(v, p + 1), -1]); }
+        return c::vector([30, slot, -777, p + 2 + at_m(v, p + 1), 0]);
+    }
+    if tag == 103 {
+        let n = at_m(v, p + 1);
+        let h = hash_name_m(v, p + 1);
+        let fidx = slot_of(fnames, h);
+        if fidx < 0 { return c::vector([-777, p + 2 + n, -2]); }
+        let argc = at_m(v, p + 2 + n);
+        let arity = e::unwrap_or(c::lookup(fns, h), -1);
+        let mut cur = p + 3 + n;
+        if argc != arity {
+            let mut k = 0;
+            while k < argc { cur = skip_expr_m(v, cur); k = k + 1; }
+            return c::vector([-777, cur, -3]);
+        }
+        let mut code: Vec<i64> = c::vector([]);
+        let mut i = 0;
+        let mut err = 0;
+        while i < argc && err == 0 {
+            let r = emit_expr(v, cur, fns, fnames, slots);
+            err = at_m(r, c::len(r) - 1);
+            if err == 0 {
+                code = cat_code_m(code, r, c::len(code));
+                cur = at_m(r, c::len(r) - 2);
+            }
+            i = i + 1;
+        }
+        if err != 0 { return c::vector([-777, cur, err]); }
+        code = ins2(code, 50, fidx, argc);
+        code = c::push(code, -777);
+        code = c::push(code, cur);
+        code = c::push(code, 0);
+        return code;
+    }
+    if tag == 104 {
+        let op = bin_opcode(at_m(v, p + 1));
+        if op < 0 { return c::vector([-777, p + 1, -5]); }
+        let l = emit_expr(v, p + 2, fns, fnames, slots);
+        if at_m(l, c::len(l) - 1) != 0 { return c::vector([-777, p + 1, at_m(l, c::len(l) - 1)]); }
+        let r = emit_expr(v, at_m(l, c::len(l) - 2), fns, fnames, slots);
+        if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, l, 0);
+        code = cat_code_m(code, r, c::len(code));
+        code = c::push(code, op);
+        code = c::push(code, -777);
+        code = c::push(code, at_m(r, c::len(r) - 2));
+        code = c::push(code, 0);
+        return code;
+    }
+    if tag == 105 || tag == 106 {
+        let r = emit_expr(v, p + 1, fns, fnames, slots);
+        if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, r, 0);
+        if tag == 105 { code = c::push(code, 14); } else { code = c::push(code, 15); }
+        code = c::push(code, -777);
+        code = c::push(code, at_m(r, c::len(r) - 2));
+        code = c::push(code, 0);
+        return code;
+    }
+    return c::vector([-777, p + 1, -5]);
+}
+fn emit_block(v: Vec<i64>, p: i64, fns: Map<i64,i64>, fnames: Vec<i64>, slots: Vec<i64>) -> Vec<i64> {
+    let n = at_m(v, p + 1);
+    let mut cur = p + 2;
+    let mut code: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    let mut err = 0;
+    while i < n && err == 0 {
+        let r = emit_stmt(v, cur, fns, fnames, slots);
+        err = at_m(r, c::len(r) - 1);
+        if err == 0 {
+            code = cat_code_m(code, r, c::len(code));
+            cur = at_m(r, c::len(r) - 2);
+        }
+        i = i + 1;
+    }
+    code = c::push(code, -777);
+    code = c::push(code, cur);
+    code = c::push(code, err);
+    return code;
+}
+fn emit_stmt(v: Vec<i64>, p: i64, fns: Map<i64,i64>, fnames: Vec<i64>, slots: Vec<i64>) -> Vec<i64> {
+    let tag = at_m(v, p);
+    if tag == 107 || tag == 108 {
+        let slot = slot_of(slots, hash_name_m(v, p + 1));
+        if slot < 0 { return c::vector([-777, p + 1, -1]); }
+        let r = emit_expr(v, p + 2 + at_m(v, p + 1), fns, fnames, slots);
+        if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, r, 0);
+        code = ins(code, 31, slot, 0);
+        code = c::push(code, -777);
+        code = c::push(code, at_m(r, c::len(r) - 2));
+        code = c::push(code, 0);
+        return code;
+    }
+    if tag == 109 {
+        let slot = slot_of(slots, hash_name_m(v, p + 1));
+        if slot < 0 { return c::vector([-777, p + 1, -1]); }
+        let r = emit_expr(v, p + 2 + at_m(v, p + 1), fns, fnames, slots);
+        if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, r, 0);
+        code = ins(code, 31, slot, 0);
+        code = c::push(code, -777);
+        code = c::push(code, at_m(r, c::len(r) - 2));
+        code = c::push(code, 0);
+        return code;
+    }
+    if tag == 110 {
+        let cond = emit_expr(v, p + 1, fns, fnames, slots);
+        if at_m(cond, c::len(cond) - 1) != 0 { return c::vector([-777, p + 1, at_m(cond, c::len(cond) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, cond, 0);
+        let jz_at = c::len(code);
+        code = c::push(code, 41);
+        code = c::push(code, 0);
+        let then_b = emit_block(v, at_m(cond, c::len(cond) - 2), fns, fnames, slots);
+        if at_m(then_b, c::len(then_b) - 1) != 0 { return c::vector([-777, p + 1, at_m(then_b, c::len(then_b) - 1)]); }
+        code = cat_code_m(code, then_b, c::len(code));
+        let jmp_at = c::len(code);
+        code = c::push(code, 40);
+        code = c::push(code, 0);
+        let else_start = c::len(code);
+        let else_b = emit_block(v, at_m(then_b, c::len(then_b) - 2), fns, fnames, slots);
+        if at_m(else_b, c::len(else_b) - 1) != 0 { return c::vector([-777, p + 1, at_m(else_b, c::len(else_b) - 1)]); }
+        code = cat_code_m(code, else_b, c::len(code));
+        let end_pos = c::len(code);
+        // patch: jz -> else_start, jmp -> end_pos
+        let mut patched: Vec<i64> = c::vector([]);
+        let mut k = 0;
+        while k < c::len(code) {
+            let mut x = at_m(code, k);
+            if k == jz_at + 1 { x = else_start; }
+            if k == jmp_at + 1 { x = end_pos; }
+            patched = c::push(patched, x);
+            k = k + 1;
+        }
+        patched = c::push(patched, -777);
+        patched = c::push(patched, at_m(else_b, c::len(else_b) - 2));
+        patched = c::push(patched, 0);
+        return patched;
+    }
+    if tag == 111 {
+        let top = 0;
+        let cond = emit_expr(v, p + 1, fns, fnames, slots);
+        if at_m(cond, c::len(cond) - 1) != 0 { return c::vector([-777, p + 1, at_m(cond, c::len(cond) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, cond, 0);
+        let jz_at = c::len(code);
+        code = c::push(code, 41);
+        code = c::push(code, 0);
+        let body = emit_block(v, at_m(cond, c::len(cond) - 2), fns, fnames, slots);
+        if at_m(body, c::len(body) - 1) != 0 { return c::vector([-777, p + 1, at_m(body, c::len(body) - 1)]); }
+        code = cat_code_m(code, body, c::len(code));
+        let back_pos = c::len(code);
+        code = c::push(code, 40);
+        code = c::push(code, top);
+        let end_pos = c::len(code);
+        let mut patched: Vec<i64> = c::vector([]);
+        let mut k = 0;
+        while k < c::len(code) {
+            let mut x = at_m(code, k);
+            if k == jz_at + 1 { x = end_pos; }
+            patched = c::push(patched, x);
+            k = k + 1;
+        }
+        patched = c::push(patched, -777);
+        patched = c::push(patched, at_m(body, c::len(body) - 2));
+        patched = c::push(patched, 0);
+        return patched;
+    }
+    if tag == 112 {
+        let r = emit_expr(v, p + 1, fns, fnames, slots);
+        if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, r, 0);
+        code = c::push(code, 60);
+        code = c::push(code, -777);
+        code = c::push(code, at_m(r, c::len(r) - 2));
+        code = c::push(code, 0);
+        return code;
+    }
+    if tag == 113 {
+        let r = emit_expr(v, p + 1, fns, fnames, slots);
+        if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+        let mut code: Vec<i64> = c::vector([]);
+        code = cat_code_m(code, r, 0);
+        code = c::push(code, 61);
+        code = c::push(code, -777);
+        code = c::push(code, at_m(r, c::len(r) - 2));
+        code = c::push(code, 0);
+        return code;
+    }
+    if tag == 114 {
+        let b = emit_block(v, p + 1, fns, fnames, slots);
+        return b;
+    }
+    let r = emit_expr(v, p, fns, fnames, slots);
+    if at_m(r, c::len(r) - 1) != 0 { return c::vector([-777, p + 1, at_m(r, c::len(r) - 1)]); }
+    let mut code: Vec<i64> = c::vector([]);
+    code = cat_code_m(code, r, 0);
+    code = c::push(code, -777);
+    code = c::push(code, at_m(r, c::len(r) - 2));
+    code = c::push(code, 0);
+    return code;
+}
+pub fn compile_program(v: Vec<i64>) -> Vec<i64> {
+    if at_m(v, 0) != 116 { return c::vector([-777, 0, -5]); }
+    let fcount = at_m(v, 1);
+    if fcount == 0 { return c::vector([-777, 0, -5]); }
+    let mut fns: Map<i64,i64> = c::map();
+    let mut fnames: Vec<i64> = c::vector([]);
+    let mut entry = -1;
+    let mut cursor = 2;
+    let mut i = 0;
+    while i < fcount {
+        if at_m(v, cursor) != 115 { return c::vector([-777, 0, -5]); }
+        let n = at_m(v, cursor + 1);
+        let h = hash_name_m(v, cursor + 1);
+        if slot_of(fnames, h) >= 0 { return c::vector([-777, 0, -4]); }
+        let pcount = at_m(v, cursor + 2 + n);
+        if is_main_m(v, cursor + 1) == 1 { entry = i; }
+        fns = c::put(fns, h, pcount);
+        fnames = c::push(fnames, h);
+        let mut pp = cursor + 3 + n;
+        let mut k = 0;
+        while k < pcount { pp = pp + 1 + at_m(v, pp); k = k + 1; }
+        cursor = skip_block_m(v, pp + 1);
+        i = i + 1;
+    }
+    let mut code: Vec<i64> = c::vector([]);
+    let mut table: Vec<i64> = c::vector([]);
+    cursor = 2;
+    i = 0;
+    while i < fcount {
+        let start = c::len(code);
+        let n = at_m(v, cursor + 1);
+        let pcount = at_m(v, cursor + 2 + n);
+        let mut slots: Vec<i64> = c::vector([]);
+        let mut pp = cursor + 3 + n;
+        let mut k = 0;
+        while k < pcount {
+            slots = c::push(slots, hash_name_m(v, pp));
+            pp = pp + 1 + at_m(v, pp);
+            k = k + 1;
+        }
+        let body_pos = pp + 1;
+        slots = collect_block(v, body_pos, slots);
+        if c::len(slots) > 64 { return c::vector([-777, 0, -5]); }
+        table = c::push(table, start);
+        table = c::push(table, pcount);
+        table = c::push(table, c::len(slots));
+        let body = emit_block(v, body_pos, fns, fnames, slots);
+        if at_m(body, c::len(body) - 1) != 0 { return c::vector([-777, 0, at_m(body, c::len(body) - 1)]); }
+        code = cat_code_m(code, body, start);
+        code = c::push(code, 1);
+        code = c::push(code, 0);
+        code = c::push(code, 60);
+        cursor = at_m(body, c::len(body) - 2);
+        i = i + 1;
+    }
+    if entry < 0 { return c::vector([-777, 0, -5]); }
+    code = c::push(code, 70);
+    code = c::push(code, -777);
+    code = c::push(code, c::len(table));
+    code = cat_m(code, table);
+    code = c::push(code, entry);
+    code = c::push(code, 0);
+    return code;
+}
+// VM execution over compile_program output.
+// Layout: [code..., 70, -777, table_len, table..., entry, 0]
+// Table per fn: [start, arity, nslots].
+// Returns printed values, or [-999999] on fault.
+fn popv(s: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < c::len(s) - 1 { out = c::push(out, at_m(s, i)); i = i + 1; }
+    return out;
+}
+fn topv(s: Vec<i64>) -> i64 {
+    return at_m(s, c::len(s) - 1);
+}
+fn set_slot(locals: Vec<i64>, idx: i64, val: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < idx { out = c::push(out, at_m(locals, i)); i = i + 1; }
+    out = c::push(out, val);
+    i = idx + 1;
+    while i < c::len(locals) { out = c::push(out, at_m(locals, i)); i = i + 1; }
+    return out;
+}
+fn ensure_locals(locals: Vec<i64>, need: i64) -> Vec<i64> {
+    let mut out = locals;
+    while c::len(out) < need { out = c::push(out, 0); }
+    return out;
+}
+fn is_main_m(v: Vec<i64>, pos: i64) -> i64 {
+    let n = at_m(v, pos);
+    if n != 4 { return 0; }
+    if at_m(v, pos + 1) != 109 { return 0; }
+    if at_m(v, pos + 2) != 97 { return 0; }
+    if at_m(v, pos + 3) != 105 { return 0; }
+    if at_m(v, pos + 4) != 110 { return 0; }
+    return 1;
+}
+pub fn run_bytecode(prog: Vec<i64>) -> Vec<i64> {
+    let n = c::len(prog);
+    if n < 5 || at_m(prog, n - 1) != 0 { return c::vector([-999999]); }
+    let mut marker = -1;
+    let mut i = n - 1;
+    while i >= 0 && marker < 0 {
+        if at_m(prog, i) == -777 { marker = i; }
+        i = i - 1;
+    }
+    if marker < 0 { return c::vector([-999999]); }
+    let table_len = at_m(prog, marker + 1);
+    if table_len <= 0 || table_len - (table_len / 3) * 3 != 0 { return c::vector([-999999]); }
+    if marker + 2 + table_len != n - 2 { return c::vector([-999999]); }
+    let entry = at_m(prog, n - 2);
+    let code_len = marker;
+    let fcount = table_len / 3;
+    if entry < 0 || entry >= fcount { return c::vector([-999999]); }
+    let mut starts: Vec<i64> = c::vector([]);
+    let mut arities: Vec<i64> = c::vector([]);
+    let mut slotcounts: Vec<i64> = c::vector([]);
+    let mut k = 0;
+    while k < fcount {
+        starts = c::push(starts, at_m(prog, marker + 2 + k * 3));
+        arities = c::push(arities, at_m(prog, marker + 3 + k * 3));
+        slotcounts = c::push(slotcounts, at_m(prog, marker + 4 + k * 3));
+        k = k + 1;
+    }
+    let mut out: Vec<i64> = c::vector([]);
+    let mut stack: Vec<i64> = c::vector([]);
+    let mut frames: Vec<i64> = c::vector([]);
+    let mut locals: Vec<i64> = c::vector([]);
+    let mut pc = at_m(starts, entry);
+    locals = ensure_locals(locals, at_m(slotcounts, entry));
+    let mut base = 0;
+    let mut steps = 0;
+    let mut halted = false;
+    let mut bad = false;
+    while !halted && !bad {
+        steps = steps + 1;
+        if steps > 1000000 { bad = true; }
+        else if pc < 0 || pc >= code_len { bad = true; }
+        else {
+            let op = at_m(prog, pc);
+            if op == 70 {
+                halted = true;
+            } else if op == 61 {
+                out = c::push(out, topv(stack));
+                pc = pc + 1;
+            } else if op == 1 {
+                stack = c::push(stack, at_m(prog, pc + 1));
+                pc = pc + 2;
+            } else if op == 30 {
+                stack = c::push(stack, at_m(locals, base + at_m(prog, pc + 1)));
+                pc = pc + 2;
+            } else if op == 31 {
+                let val = topv(stack);
+                stack = popv(stack);
+                locals = ensure_locals(locals, base + at_m(prog, pc + 1) + 1);
+                locals = set_slot(locals, base + at_m(prog, pc + 1), val);
+                pc = pc + 2;
+            } else if op == 14 {
+                let a = topv(stack);
+                stack = popv(stack);
+                stack = c::push(stack, 0 - a);
+                pc = pc + 1;
+            } else if op == 15 {
+                let a = topv(stack);
+                stack = popv(stack);
+                if a == 0 { stack = c::push(stack, 1); } else { stack = c::push(stack, 0); }
+                pc = pc + 1;
+            } else if op >= 10 && op <= 13 || op >= 16 && op <= 23 {
+                let b = topv(stack);
+                stack = popv(stack);
+                let a = topv(stack);
+                stack = popv(stack);
+                let mut r = 0;
+                if op == 10 { r = a + b; }
+                if op == 11 { r = a - b; }
+                if op == 12 { r = a * b; }
+                if op == 13 {
+                    if b == 0 { bad = true; } else { r = a / b; }
+                }
+                if op == 16 { if a < b { r = 1; } }
+                if op == 17 { if a <= b { r = 1; } }
+                if op == 18 { if a > b { r = 1; } }
+                if op == 19 { if a >= b { r = 1; } }
+                if op == 20 { if a == b { r = 1; } }
+                if op == 21 { if a != b { r = 1; } }
+                if op == 22 { if a != 0 && b != 0 { r = 1; } }
+                if op == 23 { if a != 0 || b != 0 { r = 1; } }
+                stack = c::push(stack, r);
+                pc = pc + 1;
+            } else if op == 40 {
+                pc = at_m(prog, pc + 1);
+            } else if op == 41 || op == 42 {
+                let cond = topv(stack);
+                stack = popv(stack);
+                if op == 41 && cond == 0 { pc = at_m(prog, pc + 1); }
+                else if op == 42 && cond != 0 { pc = at_m(prog, pc + 1); }
+                else { pc = pc + 2; }
+            } else if op == 50 {
+                let fidx = at_m(prog, pc + 1);
+                let argc = at_m(prog, pc + 2);
+                if fidx < 0 || fidx >= fcount || argc != at_m(arities, fidx) { bad = true; }
+                else if c::len(frames) / 3 >= 256 { bad = true; }
+                else {
+                    frames = c::push(frames, pc + 3);
+                    frames = c::push(frames, base);
+                    frames = c::push(frames, c::len(stack) - argc);
+                    let nbase = c::len(stack) - argc;
+                    locals = ensure_locals(locals, nbase + at_m(slotcounts, fidx));
+                    let mut a_i = 0;
+                    while a_i < argc {
+                        locals = set_slot(locals, nbase + a_i, at_m(stack, nbase + a_i));
+                        a_i = a_i + 1;
+                    }
+                    base = nbase;
+                    pc = at_m(starts, fidx);
+                }
+            } else if op == 60 {
+                if c::len(frames) == 0 {
+                    halted = true;
+                } else {
+                    let ret = topv(stack);
+                    let fb = c::len(frames) - 3;
+                    let rpc = at_m(frames, fb);
+                    let rbase = at_m(frames, fb + 1);
+                    let rargc = at_m(frames, fb + 2);
+                    let mut nf: Vec<i64> = c::vector([]);
+                    let mut j = 0;
+                    while j < fb { nf = c::push(nf, at_m(frames, j)); j = j + 1; }
+                    frames = nf;
+                    let mut ns: Vec<i64> = c::vector([]);
+                    j = 0;
+                    while j < rargc { ns = c::push(ns, at_m(stack, j)); j = j + 1; }
+                    stack = c::push(ns, ret);
+                    pc = rpc;
+                    base = rbase;
+                }
+            } else {
+                bad = true;
+            }
+        }
+    }
+    if bad { return c::vector([-999999]); }
+    return out;
+}

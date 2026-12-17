@@ -1,0 +1,261 @@
+{
+  "baseline_commit": "aad38da",
+  "current_branch": "main",
+  "head_sha": "ca3ab22ffd17aa830c1bc10058282d72ad8c1b4c",
+  "ahead_of_origin": 2,
+  "last_updated": "2026-12-18",
+  "phases": {
+    "stage_a": {
+      "name": "Repository Discovery & Baseline Validation",
+      "status": "COMPLETED",
+      "notes": "Verified HEAD, branch, working tree. Protected concurrent work identified (s02.rs, bootstrap/, S01_*.md)."
+    },
+    "stage_b": {
+      "name": "Dynamic GPU Tensors / N09-N10-N20 CUDA backend",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "n09 9/9, n09_resident 17/17, cuda_session 1/1 pass. Persistent MNG2/MNG3/MNG4 session, device buffer pool, VJP arena, cuBLAS BF16/FP16 GEMM FP32 accumulation."
+    },
+    "stage_c": {
+      "name": "Persistent Device Storage",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "PersistentCudaSession keeps MNG2 worker alive across run_cuda calls; session-resident buffer pool reused across ops; no per-op alloc/free in steady state."
+    },
+    "stage_d": {
+      "name": "cuBLAS + Training Primitives",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "cuBLAS BF16/FP16 GEMM FP32 accumulation, linear SGD, Nano forward head session reuse, TRANSPOSE, linear backward (dX/dW), AdamW on GPU. All CUDA tests pass."
+    },
+    "stage_e": {
+      "name": "N25 Ternary QAT and BitNet",
+      "status": "EXPERIMENTAL",
+      "notes": "CPU reference; grouped packing, scalar QAT, native binary BitLinear. n25_bitlinear 5/5. No GPU ternary kernel; ternary matvec is scalar (no AVX2/AVX-VNNI ternary kernel). See TERNARY_GPU_REPORT.md.",
+      "subtasks": {
+        "bitlm_multidoc": {
+          "status": "COMPLETED_VERIFIED",
+          "notes": "Multi-document causal byte BitLM via ByteDataset (newline split, dedup, CRC-32 checksum). MNMF checkpoint stores step, data/cursor, data/offset, corpus/checksum, config/rate, tokens, master. Resume enforces corpus+rate binding; eval on held-out data allowed. Replay-from-zero reproduces weights and cursor/offset. Documents isolated (windows never cross boundaries); cursor/offset advance across corpus each step. bitlm 6/6."
+        }
+      }
+    },
+    "stage_f": {
+      "name": "N26 Distillation, LoRA, QLoRA",
+      "status": "EXPERIMENTAL",
+      "notes": "Nano head LoRA + optional frozen teacher (CPU). n26_distill 6/6. No full QLoRA; no full-model LoRA; no GPU-resident adapters."
+    },
+    "stage_g": {
+      "name": "Unified Native .mn Training Engine",
+      "status": "IMPLEMENTED_AND_VERIFIED_SMOKE",
+      "notes": "Nano trainer: from-scratch BF16 training pipeline (ByteDataset dataloader -> analytic BPTT -> AdamW FP32 master -> MNMF checkpoint/resume). Backward/GRU stay on CPU-analytic; head GEMM offloads to CUDA per token via --backend cuda. End-to-end GPU forward+backward NOT claimed (forward_cuda_full delegates to CPU). No unified typed graph; Nano/BitLM/nexus remain separate engines."
+    },
+    "stage_h": {
+      "name": "N27 Full Audit",
+      "status": "PARTIALLY_IMPLEMENTED",
+      "notes": "n27_audit 9/9, fuzz 1000+1000, causality prefix-invariance + future-perturbation tests pass. No extended thermal/sustained audit."
+    },
+    "stage_i": {
+      "name": "Fix Regressions",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "Pre-existing bitlm test failures and clippy map_flatten fixed in earlier session. Full workspace --include-ignored is green; clippy workspace -D warnings clean."
+    },
+    "stage_j": {
+      "name": "N28 Release Qualification",
+      "status": "BLOCKED",
+      "notes": "Same-host binary reproducibility verified; no production signing identity, no remote CI, no push (requires user authorization)."
+    },
+    "stage_k": {
+      "name": "Final Validation",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "cargo fmt --all -- --check PASS. cargo clippy --workspace --all-targets --locked -- -D warnings clean. cargo test --workspace --locked -- --include-ignored all green (0 failures). mn-train 96/96."
+    },
+    "stage_l": {
+      "name": "Final Report",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "Section K addendum (Mongolian) appended to NEXUS_FINAL_ENGINEERING_REPORT.md for scheduler/planner/qualification/accumulation; supersedes stale earlier numbers. KNOWN_LIMITATIONS.md and NEXUS_FEATURE_REGISTRY.json updated. Final verification re-run 2026-12-18: fmt PASS, clippy clean, workspace --include-ignored all green, mn-train 96/96."
+    },
+    "stage_m": {
+      "name": "Adaptive hardware scheduler + memory planner + progressive qualification",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "crates/mn-train/src/scheduler.rs: real capability detection via mn_core::hardware (CPU features + nvidia-smi GPU), checked u128 memory accounting (weights/master/grad/AdamW/activations), explicit backend+precision+micro-batch+accumulation+checkpointing decisions with reasons, no silent fallback. `mn-train plan` and `mn-train qualify` commands. 15 unit tests. Planning only: no training executed; duration emitted only when caller supplies --tflops.",
+      "subtasks": {
+        "plan_command": {
+          "status": "COMPLETED_VERIFIED",
+          "notes": "plan PROFILE with --sequence/--batch-tokens/--precision/--backend/--budget-mib/--tflops/--inference. Emits single-line JSON with memory breakdown, decision reason and warnings."
+        },
+        "qualify_command": {
+          "status": "COMPLETED_VERIFIED",
+          "notes": "Progressive admission for 36.9k/100k/500k/1m/3m/11.6m/50m/100m/300m/1b on detected hardware. Memory-admission only (not convergence). Real run: RTX 4050 5785 MiB free, 4827 MiB host available; targets through 300m feasible (peak 5686 MiB), 1b infeasible (static 15259 MiB exceeds CPU budget)."
+        }
+      }
+    },
+    "stage_n": {
+      "name": "Gradient accumulation + global-norm clipping + NaN/Inf detection (Nano)",
+      "status": "COMPLETED_VERIFIED",
+      "notes": "crates/mn-train/src/nano.rs train_accum_on: accumulates `accum` documents per optimizer step, averages, optional global-norm clip, rejects nonfinite gradients before AdamW. accum==1,clip==0 is byte-identical to train_on (tested). CLI --accum/--clip on nano-train/nano-resume; default path unchanged. 3 unit tests + deterministic CLI smoke."
+    },
+    "stage_o": {
+      "name": "Unified typed training graph",
+      "status": "NOT_IMPLEMENTED",
+      "notes": "No shared typed graph IR; Nano, BitLM and nexus remain separate model-specific loops. Windowed BPTT reuses the Nano forward/backward only."
+    },
+    "stage_p": {
+      "name": "GPU-resident forward/backward (CudaFull)",
+      "status": "IMPLEMENTED_PARTIAL",
+      "notes": "forward_cuda_full runs MNG3 resident matmul/add/sigmoid/tanh/mul/sub with f64 device uploads; backward_cuda_full uses the MNG4 VjpArena (cross_entropy_vjp, affine_vjp, patch_vjp, gru_vjp, embedding_vjp). Ignored cuda_full_bptt_matches_cpu passes after rebuilding the worker. NOT persistent: activations round-trip to host per token, weights re-upload per forward, backward opens a separate session, AdamW stays on CPU. No silent CPU fallback."
+    },
+    "stage_q": {
+      "name": "Executable low-VRAM engine (windowed truncated BPTT)",
+      "status": "IMPLEMENTED_PARTIAL",
+      "notes": "Real windowed stateful truncated BPTT added to the Nano CPU/head-CUDA trainer: carried GRU hidden state, document-boundary reset, window-weighted gradients, bounded activation memory, deterministic resume. Activation checkpointing/recompute, multi-sequence micro-batching, CPU optimizer offload and adaptive OOM recovery remain unimplemented.",
+      "subtasks": {
+        "windowed_bptt": {
+          "status": "COMPLETED_VERIFIED",
+          "notes": "nano::train_windows_on + forward_segment(h0); 5 tests; full window byte-identical to train_on/train_accum_on; small window trains, deterministic, differs from full BPTT; invalid window/CudaFull rejected; resume equals uninterrupted. CLI --window (0 off, >=2 on). Deterministic CLI sha256 d6d068c9... across two runs."
+        }
+      }
+    },
+    "stage_r": {
+      "name": "GPU packed ternary engine",
+      "status": "NOT_IMPLEMENTED",
+      "notes": "Ternary matvec remains scalar CPU only; no packed CUDA ternary kernel and no AVX2/AVX-VNNI ternary kernel. See TERNARY_GPU_REPORT.md."
+    },
+    "stage_s": {
+      "name": "Full LoRA and QLoRA",
+      "status": "NOT_IMPLEMENTED",
+      "notes": "Only the Nano head LoRA + NF4 demo exists (EXPERIMENTAL). No multi-layer LoRA, GPU-resident adapters, blockwise 4-bit QLoRA training or quantized-base inference."
+    },
+    "stage_t": {
+      "name": "Runtime adaptive scheduler",
+      "status": "NOT_IMPLEMENTED",
+      "notes": "scheduler.rs remains a static planner; no closed-loop runtime controller with latency/thermal/OOM feedback or hysteresis."
+    },
+    "stage_u": {
+      "name": "Progressive real model training levels",
+      "status": "IMPLEMENTED_PARTIAL",
+      "notes": "Smoke (36,936 params) has real CPU training, resume and held-out evaluation. Larger profiles (100k..1b) have memory admission only; no LEVEL 2+ execution. 300M is the BF16 admission ceiling; 1B infeasible."
+    },
+    "stage_v": {
+      "name": "Native performance qualification",
+      "status": "NOT_IMPLEMENTED",
+      "notes": "No release-build cross-backend latency/throughput/transfer-byte benchmark for the new windowed path. External cuBLAS/OpenVINO numbers remain hardware qualification, not .mn runtime claims."
+    },
+    "stage_w": {
+      "name": "N28 final qualification",
+      "status": "IMPLEMENTED_PARTIAL",
+      "notes": "Feature registry, state ledger, limitations and reports updated for Stage O-W; release signing/push remain blocked (no authorization)."
+    }
+  },
+  "last_verified_operation": "Added windowed stateful truncated BPTT (nano::train_windows_on, 5 tests) and --window CLI; completed the concurrent f32->f64 device-upload conversion in forward_cuda_full and rebuilt the stale CUDA worker; full workspace --include-ignored green with mn-train 101/101; fmt PASS; clippy clean.",
+  "completed_tasks": [
+    "Fresh baseline reconciliation: full workspace --include-ignored green before edits.",
+    "Implemented crates/mn-train/src/scheduler.rs: Caps from mn_core::hardware, checked u128 memory accounting, explicit backend/precision/micro-batch/accumulation/checkpointing plan, JSON rendering.",
+    "Implemented `mn-train plan PROFILE` and `mn-train qualify` with 10 progressive targets; 15 unit tests.",
+    "Precision and backend resolved together (CPU target cannot inherit GPU BF16; requested-but-infeasible GPU is a hard error, never a silent fallback).",
+    "Real qualification on RTX 4050 (5785 MiB free): 36.9k..300m feasible memory admission, 1b infeasible with explicit required-size error.",
+    "Implemented nano::train_accum_on (gradient accumulation + global-norm clipping + NaN/Inf detection); accum==1 reproduces train_on byte-identically.",
+    "Added --accum/--clip CLI flags; deterministic accumulation checkpoint (identical sha256 across two runs).",
+    "cargo fmt --all -- --check PASS; cargo clippy --workspace --all-targets --locked -- -D warnings clean.",
+    "cargo test --workspace --locked -- --include-ignored: all green, 0 failures; mn-train 96/96.",
+    "Implemented windowed stateful truncated BPTT (nano::train_windows_on + forward_segment h0): carried GRU hidden state, document-boundary reset, window-weighted gradients, bounded activation memory, deterministic resume; 5 tests; CLI --window.",
+    "Completed the concurrent f32->f64 device-upload conversion in forward_cuda_full (hb_h ?, h0/x/ctx f64) and rebuilt the stale tools/cuda/mn-cuda-worker binary from current worker.cpp; cuda_full_bptt_matches_cpu passes.",
+    "Verified full workspace --include-ignored green with mn-train 101/101; cargo fmt and clippy -D warnings clean."
+  ],
+  "pending_tasks": [
+    "GPU packed-ternary matmul kernel (Stage E) — not implemented; scalar CPU only.",
+    "Full QLoRA / full-model LoRA / GPU-resident adapters (Stage F) — not implemented.",
+    "Unified typed training graph across Nano/BitLM/nexus (Stage G) — not implemented.",
+    "Wire planner decisions into an executable microbatch loop that actually executes multiple sequences per optimizer step (current accumulation is one document per micro-step).",
+    "Extended thermal/sustained audit and real convergence training for 10M+ configs (admission only so far).",
+    "Production signing / remote CI / push (requires user authorization).",
+    "Executable activation checkpointing/recompute, multi-sequence micro-batching, CPU optimizer offload and adaptive OOM recovery (Stage Q remainder).",
+    "Persistent device-resident Nano training (weights/optimizer/activations stay on GPU across steps) to replace per-token host round-trips (Stage P remainder)."
+  ],
+  "blocked_tasks": [
+    "Production signing identity not supplied",
+    "ncu/nsight-compute not installed -> Tensor Core utilization unverified (IMPLEMENTED_UNVERIFIED)",
+    "git commit/push requires user authorization",
+    "1B full training not feasible on this hardware (needs ~15.3 GiB static state at FP32; 300M is the memory-admission ceiling at BF16)"
+  ],
+  "failed_tasks": [],
+  "hardware_verified": {
+    "gpu": "NVIDIA GeForce RTX 4050 Laptop (sm_89, 6141 MiB total, ~5785 MiB free at plan time)",
+    "cuda": "13.5, driver 620.85.02",
+    "cpu": "Intel Core i5-13420H (AVX2/FMA/AVX-VNNI present)",
+    "os": "Linux 7.3.8-1-cachyos",
+    "rustc": "1.99.0-nightly",
+    "ram": "16 GiB total, ~4827 MiB available at plan time",
+    "swap": "20 GiB",
+    "ssd_free": "~133 GiB"
+  },
+  "next_task": "Pick one: (a) GPU packed-ternary matmul kernel with CPU/GPU parity test, (b) full QLoRA adapter framework, (c) unified graph, (d) executable multi-sequence microbatch loop driven by the planner.",
+  "unverified_tasks": [
+    "Tensor Core profiler counters (no ncu/nsight)",
+    "End-to-end GPU training (forward_cuda_full delegates to CPU)",
+    "Cross-host builds",
+    "Generalization on held-out data",
+    "11M/50M/100M/300M actual convergence training (only memory admission computed)",
+    "CudaFull end-to-end training throughput and transfer bytes (per-token host round-trips; no persistent handles).",
+    "Windowed BPTT throughput versus full BPTT on real data (correctness only so far)."
+  ],
+  "resume_evidence": {
+    "mn_train_release_sha256": "9cd08531de379b3694ed5a3be045043fb5aa67bd19ed9ea26c347be557a3eec3",
+    "scheduler": {
+      "tests": 15,
+      "plan_smoke_gpu": "bf16, 86 MiB peak, micro_batch 4, accum 1",
+      "plan_nano_gpu": "bf16, 561 MiB peak",
+      "plan_nano_cpu": "fp32, 539 MiB peak",
+      "plan_1b_gpu_requested": "hard error: static 17167 MiB + reserve > 5785 MiB free",
+      "qualify": {
+        "host_available_mib": 4827,
+        "gpu_free_mib": 5785,
+        "sequence": 1024,
+        "batch_tokens": 4096,
+        "feasible_through": "300m (peak 5686 MiB, micro_batch 1, accum 4)",
+        "infeasible": "1b (static 15259 MiB > CPU budget 3621 MiB)"
+      }
+    },
+    "accumulation": {
+      "tests": 3,
+      "accum1_equals_train_on": "byte-identical MNMF",
+      "cli_smoke": "nano-train data/two_docs.txt --size tiny --steps 6 --seed 1 --accum 2 --clip 1.0 -> step=6 loss=5.5787354",
+      "determinism_sha256": "13082d0f480931ace9cdefb94e6492f9b7345cf1625e3ad9212270c6002ecc0b (two runs identical)",
+      "invalid_accum": "--accum 0 -> exit 2, no file written"
+    },
+    "real_training_earlier": {
+      "dataset": "data/med450.txt (28158 bytes, 1 document, English+Mongolian)",
+      "config": "smoke (emb=16, hid=64, VOCAB=264, 36,936 params)",
+      "steps_20_loss": "4.729353 (start ~5.84)",
+      "resume_10_steps_loss": "4.0229826 at step=30"
+    },
+    "passed": {
+      "workspace": "all green",
+      "mn-train": 101,
+      "scheduler": 15,
+      "accumulation": 3,
+      "bitlm": 6,
+      "n09": 9,
+      "cuda_session": 1,
+      "n09_resident": 17,
+      "n09_vm_resident": 12,
+      "n25_bitlinear": 5,
+      "n26_distill": 6,
+      "n27_audit": 9,
+      "s02": 28,
+      "windowed_bptt": 5
+    },
+    "windowed_bptt": {
+      "tests": 5,
+      "full_window_equals_train_on": "byte-identical MNMF",
+      "full_window_equals_accum": "byte-identical MNMF (accum=2)",
+      "small_window_deterministic": "identical MNMF across two runs",
+      "resume_equals_uninterrupted": "identical MNMF",
+      "cuda_full_rejected": "explicit error, no CPU fallback",
+      "cli_smoke": "nano-train data/two_docs.txt --size tiny --steps 4 --seed 1 --window 8 --accum 2 --clip 1.0 -> step=4 loss=5.5749593",
+      "determinism_sha256": "d6d068c9d8d94649b282196c8297de216d4c51f9f2ebaacd74cd14383db40357 (two runs identical)",
+      "invalid_window": "--window 1 -> exit 2, no file"
+    },
+    "cuda_full": {
+      "test": "nano::tests::cuda_full_bptt_matches_cpu (ignored) passes",
+      "worker_rebuilt": "g++ -std=c++17 -O2 -Wall -Wextra -Werror -I/opt/cuda/include tools/cuda/worker.cpp -ldl -o tools/cuda/mn-cuda-worker",
+      "note": "stale worker lacked the sigmoid resident op; rebuilt binary loads current tools/cuda/mn19.ptx"
+    }
+  }
+}
