@@ -78,7 +78,7 @@ See `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, and `verification/c
     adaptive OOM recovery, thermal/power-aware scheduling, and convergence training for
     10M+ configs (only memory admission was computed; 300M is the BF16 admission ceiling on
     the 6 GiB GPU, 1B is infeasible).
-  - Tensor Core profiler counters remain unverified (no `ncu`/`nsight-compute`).
+  - Tensor Core profiler counters remain unverified (`ncu` installed; driver denies counter access).
 
 - **Stage O–W (2026-12-18): windowed BPTT + CudaFull fix.**
   - `nano::train_windows_on` adds windowed stateful truncated BPTT (carried GRU
@@ -86,12 +86,7 @@ See `TARGET_SUPPORT_MATRIX.md`, `C15_BUILD_VERIFICATION.md`, and `verification/c
     truncated at window boundaries, so `window < doc_len` intentionally differs from
     full BPTT. `window >= max doc len` is byte-identical to `train_on`/`train_accum_on`.
     Activation memory is bounded by one window. CudaFull is explicitly rejected.
-  - The concurrent f32→f64 device-upload conversion in `forward_cuda_full` was
-    completed and the stale `tools/cuda/mn-cuda-worker` rebuilt from current
-    `worker.cpp`; the ignored `cuda_full_bptt_matches_cpu` now passes. CudaFull still
-    round-trips activations per token, re-uploads weights per forward, opens a
-    separate backward session, and keeps AdamW on CPU — it is **not** persistent
-    device-resident training and is not claimed as full GPU training.
+  - MNG4 persistent Nano: device forward, reverse, accumulation, clipping, FP32 AdamW, deterministic replay. Optional BF16/FP16 WMMA forward with FP32 accumulation; backward is FP32. Explicit 512 MiB budget requires 1 GiB extra free. 11,556,360 parameters: two BF16 fixture updates across restart, not corpus training. ncu 2026.4.1 ERR_NVGPUCTRPERM: runtime utilization unverified.
   - Still `NOT_IMPLEMENTED`: unified typed training graph, GPU packed-ternary kernel,
     full QLoRA/multi-layer LoRA, runtime adaptive scheduler, executable activation
     checkpointing/recompute, multi-sequence micro-batching, CPU optimizer offload,

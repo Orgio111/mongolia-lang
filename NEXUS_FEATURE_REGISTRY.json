@@ -85,7 +85,7 @@
     },
     {
       "id": "mixed-precision",
-      "status": "IMPLEMENTED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N10",
       "evidence": "BF16/FP16 WMMA Tensor-Core matmul in tools/cuda/strict_f64.cu (mn19_matmul_bf16/fp16, f32 accumulation) matching CPU simd::dot_bf16/matvec_bf16 within tolerance; verified on RTX 4050 Laptop (n09 bf16/fp16 ignored tests, 3/3 pass). CPU contract dot_bf16/dot_fp16 remains the portable fallback."
     },
@@ -133,7 +133,7 @@
     },
     {
       "id": "nexus-nano-training",
-      "status": "IMPLEMENTED",
+      "status": "IMPLEMENTED_PARTIAL",
       "phase": "N20",
       "evidence": "From-scratch BF16 training pipeline in crates/mn-train/src/nano.rs: dataloader (ByteDataset) -> compile-once Mongolia BF16 head GEMM -> analytic BPTT (finite-difference verified) -> AdamW FP32 master -> MNMF checkpoint/resume. --backend cuda runs head GEMM via the sm_89 CUDA worker per token (Tensor Core counters not verified) (GRU/backward CPU-analytic); smoke CUDA vs CPU eval loss within 0.001; nano::tests::cuda_head_matches_cpu_within_bf16_tolerance ignored test passes with MN_CUDA_WORKER. Real training verified on data/med450.txt (28KB English+Mongolian, smoke 36,936 params): 20 steps loss 5.84→4.729353, resume 10 steps → step=30 loss 4.0229826, deterministic retrain identical loss 4.729353, generation works. 11,556,360-parameter CPU smoke: two steps and split replay; no full 11M corpus run (hid=1792 ~784x per-step cost vs smoke on this hardware)."
     },
@@ -210,9 +210,9 @@
     },
     {
       "id": "cuda-full-nano-forward-backward",
-      "status": "IMPLEMENTED_PARTIAL",
+      "status": "IMPLEMENTED_AND_VERIFIED",
       "phase": "Stage P",
-      "evidence": "forward_cuda_full (MNG3 resident ops: matmul/add/sigmoid/tanh/mul/sub, f64 device uploads) and backward_cuda_full (MNG4 VjpArena: cross_entropy_vjp, affine_vjp, patch_vjp, gru_vjp, embedding_vjp); ignored cuda_full_bptt_matches_cpu passes with rebuilt worker. Still host round-trips per token, weights re-uploaded per forward call, backward opens a separate session, AdamW stays on CPU; not persistent device-resident training."
+      "evidence": "MNG4 persistent Nano: device forward, reverse, accumulation, clipping, FP32 AdamW, deterministic replay. Optional BF16/FP16 WMMA forward with FP32 accumulation; backward is FP32. Explicit 512 MiB budget requires 1 GiB extra free. 11,556,360 parameters: two BF16 fixture updates across restart, not corpus training. ncu 2026.4.1 ERR_NVGPUCTRPERM: runtime utilization unverified."
     }
   ]
 }

@@ -105,6 +105,12 @@ pub fn quantize_bf16(xs: &[f32]) -> Vec<u16> {
         .collect()
 }
 
+/// Round through binary16 for CPU staging of FP16 compute weights.
+pub fn round_fp16(value: f32) -> f32 {
+    use crate::engine::values::{f16_from_f32, f32_from_f16};
+    f32_from_f16(f16_from_f32(value))
+}
+
 /// Quantize f32 slice to FP16 bits (round-to-nearest-even, N01 conversion).
 pub fn quantize_fp16(xs: &[f32]) -> Vec<u16> {
     xs.iter()

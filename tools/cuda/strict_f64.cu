@@ -471,3 +471,222 @@ extern "C" __global__ void mn19_softmax_ce(unsigned steps, unsigned classes,
     double nce = lse - row[(unsigned long long)targets[t]];
     loss_out[t] = nce;
 }
+
+// X * W^T. Each warp owns aligned tiles, including the single-row recurrent
+// projections. Reset multiplication, bias and all accumulated values are FP32.
+template<class T>
+__device__ void mn_nano_project(unsigned m, unsigned k, unsigned n, const float *x,
+    const float *w, const float *bias, float *out, const float *reset, unsigned *bad) {
+    unsigned warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    unsigned tile = blockIdx.x * 4 + warp, cols = (n+15)/16;
+    unsigned row = tile/cols*16, col = tile%cols*16;
+    if (row >= m) return;
+    __shared__ __align__(32) T a[4][256], b[4][256];
+    __shared__ __align__(32) float c[4][256];
+    wmma::fragment<wmma::accumulator,16,16,16,float> sum;
+    wmma::fill_fragment(sum,0.0f);
+    for (unsigned base = 0; base < k; base += 16) {
+        for (unsigned p = lane; p < 256; p += 32) {
+            unsigned i = row+p/16, j = col+p/16, d = base+p%16;
+            float v = i < m && d < k ? x[i*k+d] : 0.0f;
+            if (reset && i < m && d < k) v *= reset[d];
+            T lhs(v), rhs(j < n && d < k ? w[j*k+d] : 0.0f);
+            if (!isfinite(float(lhs)) || !isfinite(float(rhs))) atomicExch(bad,1u);
+            a[warp][p] = lhs;
+            b[warp][p] = rhs;
+        }
+        __syncwarp();
+        wmma::fragment<wmma::matrix_a,16,16,16,T,wmma::row_major> af;
+        wmma::fragment<wmma::matrix_b,16,16,16,T,wmma::col_major> bf;
+        wmma::load_matrix_sync(af,a[warp],16);
+        wmma::load_matrix_sync(bf,b[warp],16);
+        wmma::mma_sync(sum,af,bf,sum);
+        __syncwarp();
+    }
+    wmma::store_matrix_sync(c[warp],sum,16,wmma::mem_row_major);
+    __syncwarp();
+    for (unsigned p = lane; p < 256; p += 32) {
+        unsigned i = row+p/16, j = col+p%16;
+        if (i < m && j < n) {
+            float v = c[warp][p] + (bias ? bias[j] : 0.0f);
+            if (!isfinite(v)) atomicExch(bad,1u);
+            out[i*n+j] = v;
+        }
+    }
+}
+
+extern "C" __global__ void mn_nano_gemm_fp16(unsigned m, unsigned k, unsigned n,
+    const float *x, const float *w, const float *bias, float *out, const float *reset, unsigned *bad) {
+    mn_nano_project<half>(m,k,n,x,w,bias,out,reset,bad);
+}
+extern "C" __global__ void mn_nano_gemm_bf16(unsigned m, unsigned k, unsigned n,
+    const float *x, const float *w, const float *bias, float *out, const float *reset, unsigned *bad) {
+    mn_nano_project<__nv_bfloat16>(m,k,n,x,w,bias,out,reset,bad);
+}
+
+extern "C" __global__ void mn_nano_gates(unsigned t, unsigned h, const float *pre,
+    const float *rec, float *z, float *r, unsigned *bad) {
+    unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= 2*h) return;
+    float a = pre[t*3*h+j] + (t ? rec[j] : 0.0f);
+    if (!isfinite(a)) atomicExch(bad,1u);
+    float v = expf(-fabsf(a));
+    (j < h ? z : r)[t*h+j%h] = (a < 0 ? v : 1.0f)/(1.0f+v);
+}
+extern "C" __global__ void mn_nano_state(unsigned t, unsigned h, const float *pre,
+    const float *rec, const float *z, float *n, float *hs, unsigned *bad) {
+    unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= h) return;
+    unsigned i = t*h+j;
+    float a = pre[(3*t+2)*h+j] + (t ? rec[j] : 0.0f);
+    if (!isfinite(a)) atomicExch(bad,1u);
+    n[i] = tanhf(a);
+    hs[i] = (1.0f-z[i])*n[i] + z[i]*(t ? hs[i-h] : 0.0f);
+}
+
+extern "C" __global__ void mn_nano_finite(unsigned count, const float *x, unsigned *bad) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < count && !isfinite(x[i])) atomicExch(bad,1u);
+}
+
+// Preserve legacy BF16-rounded compute copies in default FP32 mode. Neither
+// VJPs nor gradient storage narrow to half, so no loss scaling is needed.
+__device__ float mn_round_compute(float x, unsigned fp16) {
+    if (fp16) return __half2float(__float2half_rn(x));
+    unsigned bits = __float_as_uint(x);
+    return __uint_as_float((bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u);
+}
+
+extern "C" __global__ void mn_train_init(unsigned count, const float *w, const float *v,
+    float *compute, float *acc, unsigned *bad, unsigned fp16) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    compute[i] = mn_round_compute(w[i],fp16);
+    acc[i] = 0.0f;
+    if (v[i] < 0 || !isfinite(compute[i])) atomicExch(bad, 1u);
+}
+
+extern "C" __global__ void mn_train_add(unsigned count, const float *grad, float *acc, unsigned *bad) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    acc[i] += grad[i];
+    if (!isfinite(acc[i])) atomicExch(bad, 1u);
+}
+
+// Chain the six blocks in flat Nano order, preserving Rust's sequential FP32 sum.
+extern "C" __global__ void mn_train_norm(unsigned block, unsigned count, const float *acc,
+    float inv, float *norm) {
+    if (threadIdx.x) return;
+    float sum = block ? *norm : 0.0f;
+    for (unsigned i = 0; i < count; ++i) {
+        float g = acc[i] * inv;
+        sum += g * g;
+    }
+    *norm = block == 5 ? sqrtf(sum) : sum;
+}
+
+// Same strict arithmetic in both passes; no persistent writes in the validation pass.
+extern "C" __global__ void mn_train_adam(unsigned count, float *w, float *m, float *v,
+    float *compute, float *acc, float inv, float rate, float clip, float c1, float c2,
+    const float *norm, unsigned *bad, unsigned commit, unsigned fp16) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    float g = acc[i] * inv;
+    if (clip > 0 && *norm > clip) g *= clip / *norm;
+    const float b1 = 0.9f, b2 = 0.999f;
+    float mi = b1*m[i] + (1.0f-b1)*g;
+    float vi = b2*v[i] + (1.0f-b2)*g*g;
+    float mh = mi/c1, vh = vi/c2;
+    float wi = w[i]*(1.0f-rate*0.01f) - rate*mh/(sqrtf(vh)+1e-8f);
+    float rounded = mn_round_compute(wi,fp16);
+    if (!isfinite(*norm) || !isfinite(mh) || !isfinite(vh) || vh < 0 ||
+        !isfinite(wi) || !isfinite(rounded)) {
+        atomicExch(bad, 1u);
+        return;
+    }
+    if (commit) {
+        w[i] = wi;
+        m[i] = mi;
+        v[i] = vi;
+        compute[i] = rounded;
+        acc[i] = 0.0f;
+    }
+}
+
+// MNG4 FP32 forward. Activations use the same row-major layout as the VJPs.
+extern "C" __global__ void mn_embedding_forward(unsigned steps, unsigned e, const float *emb,
+    const unsigned char *ids, float *xs) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < steps * e) xs[i] = emb[ids[i / e] * e + i % e];
+}
+
+extern "C" __global__ void mn_gru_forward_gates(unsigned t, unsigned e, unsigned h,
+    const float *xs, const float *wi, const float *wh, const float *bi, const float *hs,
+    float *z, float *r) {
+    unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= 2*h) return;
+    float a = bi[j];
+    for (unsigned k = 0; k < e; ++k) a += wi[j*e+k] * xs[t*e+k];
+    if (t) for (unsigned k = 0; k < h; ++k) a += wh[j*h+k] * hs[(t-1)*h+k];
+    float v = expf(-fabsf(a));
+    (j < h ? z : r)[t*h + j%h] = (a < 0 ? v : 1.0f) / (1.0f + v);
+}
+
+extern "C" __global__ void mn_gru_forward_state(unsigned t, unsigned e, unsigned h,
+    const float *xs, const float *wi, const float *wh, const float *bi, float *hs,
+    const float *z, const float *r, float *n) {
+    unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= h) return;
+    unsigned row = 2*h+j, i = t*h+j;
+    float a = bi[row];
+    for (unsigned k = 0; k < e; ++k) a += wi[row*e+k] * xs[t*e+k];
+    if (t) for (unsigned k = 0; k < h; ++k)
+        a += wh[row*h+k] * (r[t*h+k] * hs[(t-1)*h+k]);
+    n[i] = tanhf(a);
+    hs[i] = (1.0f-z[i]) * n[i] + z[i] * (t ? hs[i-h] : 0.0f);
+}
+
+extern "C" __global__ void mn_patch_forward(unsigned steps, unsigned h, unsigned e,
+    unsigned width, float decay, const float *hs, const float *xs, float *fused) {
+    unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= steps) return;
+    // Include the patch ending at t, newest first to preserve CPU summation order.
+    float ctx = 0.0f, weight = 1.0f;
+    for (unsigned p = (t+1)/width; p > 0; --p) {
+        float sum = 0.0f;
+        for (unsigned k = (p-1)*width; k < p*width; ++k) sum += xs[k*e];
+        ctx += weight * (sum / width);
+        weight *= decay;
+    }
+    for (unsigned j = 0; j < h; ++j) fused[t*h+j] = hs[t*h+j] + ctx;
+}
+
+extern "C" __global__ void mn_affine_forward(unsigned steps, unsigned h, unsigned classes,
+    const float *fused, const float *head, const float *hb, float *logits) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= steps * classes) return;
+    unsigned c = i % classes, t = i / classes;
+    float acc = hb[c];
+    for (unsigned j = 0; j < h; ++j) acc += head[c*h+j] * fused[t*h+j];
+    logits[i] = acc;
+}
+
+// One block, at most 1024 steps. Sum in sequence order like nano.rs.
+extern "C" __global__ void mn_ce_forward(unsigned steps, unsigned classes, const float *logits,
+    const unsigned char *targets, float *loss) {
+    __shared__ float losses[1024];
+    for (unsigned t = threadIdx.x; t < steps; t += blockDim.x) {
+        const float *row = logits + t*classes;
+        float mx = row[0];
+        for (unsigned j = 1; j < classes; ++j) mx = fmaxf(mx, row[j]);
+        float sum = 0.0f;
+        for (unsigned j = 0; j < classes; ++j) sum += expf(row[j] - mx);
+        losses[t] = (mx + logf(sum)) - row[targets[t]];
+    }
+    __syncthreads();
+    if (!threadIdx.x) {
+        float total = 0.0f;
+        for (unsigned t = 0; t < steps; ++t) total += losses[t];
+        *loss = total / steps;
+    }
+}

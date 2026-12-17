@@ -19,7 +19,7 @@
 //! optimizer moments, step and data cursor; resume is exact.
 
 #[cfg(all(unix, target_endian = "little"))]
-use mn_core::engine::resident::ResidentSession;
+use mn_core::engine::resident::{ResidentSession, TensorHandle, VjpArena};
 use mn_core::model_format::{write_model, Model, TensorRecord, ARCH_NEXUS};
 
 pub const VOCAB: usize = 264;
@@ -441,7 +441,7 @@ fn bf16_round(w: &[f32]) -> Vec<f32> {
 /// session (BF16 Tensor Cores, FP32 accumulation) once per token;
 /// GRU, context and backward stay analytic on CPU. Numerics match the
 /// CPU path within BF16 tolerance (inputs quantized to BF16 first).
-/// `CudaFull` runs full forward + backward on CUDA via MNG3/MNG4 resident tensors.
+/// `CudaFull` runs full forward + backward on CUDA via MNG4 FP32 resident tensors.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum NanoBackend {
@@ -450,7 +450,7 @@ pub enum NanoBackend {
     Cuda {
         worker: std::path::PathBuf,
     },
-    /// Full forward + backward on CUDA via MNG3/MNG4 resident tensors.
+    /// Full forward + backward on CUDA via MNG4 FP32 resident tensors.
     CudaFull {
         worker: std::path::PathBuf,
     },
@@ -590,548 +590,236 @@ fn forward(state: &NanoState, seq: &[u8], w: &[f32]) -> Result<(f32, Cache), Str
     forward_on(state, seq, w, None)
 }
 
-fn forward_cuda(
-    state: &NanoState,
-    seq: &[u8],
-    w: &[f32],
-    kernel: &HeadKernel<'_>,
-) -> Result<(f32, Cache), String> {
-    forward_on(state, seq, w, Some(kernel))
-}
-
-/// Full forward pass on CUDA via MNG3 resident tensors.
-///
-/// Every GRU gate, activation and head GEMM executes device-resident through
-/// the persistent MNG3 session. Only the byte gather (embedding lookup) and
-/// the scalar log-domain loss reduction happen on the host. This path never
-/// silently falls back to CPU execution: if the worker is unavailable or any
-/// device op fails, it returns an error.
+/// Standalone evaluation and gradient oracle. Training uses `resident_train`
+/// instead, so gradients never need to be materialized on the host.
 #[cfg(all(unix, target_endian = "little"))]
-fn forward_cuda_full(
+fn cuda_pass(
     state: &NanoState,
     seq: &[u8],
     w: &[f32],
     worker: &std::path::Path,
-) -> Result<(f32, Cache), String> {
-    let cfg = state.cfg;
-    let (e, h) = (cfg.emb, cfg.hid);
-    let l = layout(cfg).map_err(|e| format!("layout: {e}"))?;
-    let t_n = seq.len() - 1;
-    if t_n == 0 {
-        return Err("nano sequence needs at least 2 bytes".into());
+    train: bool,
+) -> Result<(f32, Vec<f32>), String> {
+    if !(2..=1025).contains(&seq.len()) {
+        return Err("MNG4 requires 1..1024 prediction steps".into());
     }
-
-    let emb = &w[0..l.emb];
-    let w64: Vec<f64> = w.iter().map(|&v| v as f64).collect();
-
-    let mut session = ResidentSession::new(worker)
-        .map_err(|e| format!("forward_cuda_full: open session: {e:?}"))?;
-
-    // Flat f64 weight layout mirrors `layout()`: emb, wi, wh, bi, head, hb.
-    let wi_base = l.emb;
-    let wh_base = wi_base + l.wi;
-    let bi_base = wh_base + l.wh;
-    let head_base = bi_base + l.bi;
-    let hb_base = head_base + l.head;
-    // Upload each contiguous weight block as one device-resident matrix.
-    let wi_z = session
-        .upload(h, e, &w64[wi_base..wi_base + h * e])
-        .map_err(|e| format!("upload wi_z: {e:?}"))?;
-    let wi_r = session
-        .upload(h, e, &w64[wi_base + h * e..wi_base + 2 * h * e])
-        .map_err(|e| format!("upload wi_r: {e:?}"))?;
-    let wi_n = session
-        .upload(h, e, &w64[wi_base + 2 * h * e..wi_base + 3 * h * e])
-        .map_err(|e| format!("upload wi_n: {e:?}"))?;
-    let wh_z = session
-        .upload(h, h, &w64[wh_base..wh_base + h * h])
-        .map_err(|e| format!("upload wh_z: {e:?}"))?;
-    let wh_r = session
-        .upload(h, h, &w64[wh_base + h * h..wh_base + 2 * h * h])
-        .map_err(|e| format!("upload wh_r: {e:?}"))?;
-    let wh_n = session
-        .upload(h, h, &w64[wh_base + 2 * h * h..wh_base + 3 * h * h])
-        .map_err(|e| format!("upload wh_n: {e:?}"))?;
-    let bi_z = session
-        .upload(h, 1, &w64[bi_base..bi_base + h])
-        .map_err(|e| format!("upload bi_z: {e:?}"))?;
-    let bi_r = session
-        .upload(h, 1, &w64[bi_base + h..bi_base + 2 * h])
-        .map_err(|e| format!("upload bi_r: {e:?}"))?;
-    let bi_n = session
-        .upload(h, 1, &w64[bi_base + 2 * h..bi_base + 3 * h])
-        .map_err(|e| format!("upload bi_n: {e:?}"))?;
-    let head_h = session
-        .upload(VOCAB, h, &w64[head_base..head_base + l.head])
-        .map_err(|e| format!("upload head: {e:?}"))?;
-    let hb_h = session
-        .upload(VOCAB, 1, &w64[hb_base..hb_base + l.hb])
-        .map_err(|e| format!("upload hb: {e:?}"))?;
-
-    // Patch latents are host-side (cheap means over the embedding table).
-    let npatch = seq.len().div_ceil(PATCH);
-    let mut latent = vec![0.0f32; npatch];
-    for (p, lat) in latent.iter_mut().enumerate() {
-        let start = p * PATCH;
-        let end = ((p + 1) * PATCH).min(seq.len());
-        let mut acc = 0.0f32;
-        for &b in &seq[start..end] {
-            acc += emb[b as usize * e];
+    let (e, h) = (state.cfg.emb, state.cfg.hid);
+    let l = layout(state.cfg)?;
+    if w.len() != l.total {
+        return Err("Nano parameter length mismatch".into());
+    }
+    let (emb, rest) = w.split_at(l.emb);
+    let (wi, rest) = rest.split_at(l.wi);
+    let (wh, rest) = rest.split_at(l.wh);
+    let (bi, rest) = rest.split_at(l.bi);
+    let (head, hb) = rest.split_at(l.head);
+    let err = |e| format!("Nano MNG4: {e:?}");
+    let mut session = ResidentSession::new(worker).map_err(err)?;
+    let mut arena = session.enter_vjp().map_err(err)?;
+    let emb_h = arena.upload(VOCAB, e, emb).map_err(err)?;
+    let wi_h = arena.upload(3 * h, e, wi).map_err(err)?;
+    let wh_h = arena.upload(3 * h, h, wh).map_err(err)?;
+    let bi_h = arena.upload(3 * h, 1, bi).map_err(err)?;
+    let head_h = arena.upload(VOCAB, h, head).map_err(err)?;
+    let hb_h = arena.upload(VOCAB, 1, hb).map_err(err)?;
+    let (loss, gradients) = device_document(
+        &mut arena,
+        seq,
+        &[emb_h, wi_h, wh_h, bi_h, head_h, hb_h],
+        train,
+    )?;
+    let mut grad = Vec::new();
+    if let Some(handles) = gradients {
+        for handle in &handles {
+            grad.extend(arena.download(handle).map_err(err)?);
         }
-        *lat = acc / (end - start) as f32;
     }
-
-    let mut hprev = session
-        .upload(h, 1, &vec![0.0f64; h])
-        .map_err(|e| format!("upload h0: {e:?}"))?;
-
-    let mut xs = Vec::with_capacity(t_n);
-    let mut hs = Vec::with_capacity(t_n);
-    let mut zs = Vec::with_capacity(t_n);
-    let mut rs = Vec::with_capacity(t_n);
-    let mut ns = Vec::with_capacity(t_n);
-    let mut fused = Vec::with_capacity(t_n);
-    let mut logits = Vec::with_capacity(t_n);
-    let mut loss = 0.0f32;
-
-    for t in 0..t_n {
-        let b = seq[t] as usize;
-        let x_data: Vec<f32> = emb[b * e..(b + 1) * e].to_vec();
-        let x64: Vec<f64> = x_data.iter().map(|&v| v as f64).collect();
-        let x_h = session
-            .upload(e, 1, &x64)
-            .map_err(|e| format!("upload x: {e:?}"))?;
-
-        // z = sigmoid(Wz x + Uz hprev + bz)
-        let t1 = session
-            .matmul(&wi_z, &x_h)
-            .map_err(|e| format!("matmul wi_z: {e:?}"))?;
-        let t2 = session
-            .matmul(&wh_z, &hprev)
-            .map_err(|e| format!("matmul wh_z: {e:?}"))?;
-        let t3 = session
-            .add(&t1, &t2)
-            .map_err(|e| format!("add z pre: {e:?}"))?;
-        session
-            .release(&t1)
-            .map_err(|e| format!("release: {e:?}"))?;
-        session
-            .release(&t2)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let t4 = session
-            .add(&t3, &bi_z)
-            .map_err(|e| format!("add bias z: {e:?}"))?;
-        session
-            .release(&t3)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let z = session
-            .sigmoid(&t4)
-            .map_err(|e| format!("sigmoid z: {e:?}"))?;
-        session
-            .release(&t4)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let z_f: Vec<f32> = session
-            .download(&z)
-            .map_err(|e| format!("download z: {e:?}"))?
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
-
-        // r = sigmoid(Wr x + Ur hprev + br)
-        let t1 = session
-            .matmul(&wi_r, &x_h)
-            .map_err(|e| format!("matmul wi_r: {e:?}"))?;
-        let t2 = session
-            .matmul(&wh_r, &hprev)
-            .map_err(|e| format!("matmul wh_r: {e:?}"))?;
-        let t3 = session
-            .add(&t1, &t2)
-            .map_err(|e| format!("add r pre: {e:?}"))?;
-        session
-            .release(&t1)
-            .map_err(|e| format!("release: {e:?}"))?;
-        session
-            .release(&t2)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let t4 = session
-            .add(&t3, &bi_r)
-            .map_err(|e| format!("add bias r: {e:?}"))?;
-        session
-            .release(&t3)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let r = session
-            .sigmoid(&t4)
-            .map_err(|e| format!("sigmoid r: {e:?}"))?;
-        session
-            .release(&t4)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let r_f: Vec<f32> = session
-            .download(&r)
-            .map_err(|e| format!("download r: {e:?}"))?
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
-
-        // n = tanh(Wn x + Un (r * hprev) + bn)
-        let rthp = session
-            .mul(&r, &hprev)
-            .map_err(|e| format!("mul r*hprev: {e:?}"))?;
-        session.release(&r).map_err(|e| format!("release: {e:?}"))?;
-        let t5 = session
-            .matmul(&wi_n, &x_h)
-            .map_err(|e| format!("matmul wi_n: {e:?}"))?;
-        let t6 = session
-            .matmul(&wh_n, &rthp)
-            .map_err(|e| format!("matmul wh_n: {e:?}"))?;
-        session
-            .release(&rthp)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let t7 = session
-            .add(&t5, &t6)
-            .map_err(|e| format!("add n pre: {e:?}"))?;
-        session
-            .release(&t5)
-            .map_err(|e| format!("release: {e:?}"))?;
-        session
-            .release(&t6)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let t8 = session
-            .add(&t7, &bi_n)
-            .map_err(|e| format!("add bias n: {e:?}"))?;
-        session
-            .release(&t7)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let n = session.tanh(&t8).map_err(|e| format!("tanh n: {e:?}"))?;
-        session
-            .release(&t8)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let n_f: Vec<f32> = session
-            .download(&n)
-            .map_err(|e| format!("download n: {e:?}"))?
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
-
-        // hcur = (1-z)*n + z*hprev == n + z*(hprev - n). z and n stay alive.
-        let t9 = session
-            .sub(&hprev, &n)
-            .map_err(|e| format!("sub hprev-n: {e:?}"))?;
-        let t10 = session
-            .mul(&z, &t9)
-            .map_err(|e| format!("mul z*(hprev-n): {e:?}"))?;
-        session.release(&z).map_err(|e| format!("release: {e:?}"))?;
-        session
-            .release(&t9)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let hcur = session
-            .add(&n, &t10)
-            .map_err(|e| format!("add hcur: {e:?}"))?;
-        session
-            .release(&t10)
-            .map_err(|e| format!("release: {e:?}"))?;
-        session.release(&n).map_err(|e| format!("release: {e:?}"))?;
-        let h_f: Vec<f32> = session
-            .download(&hcur)
-            .map_err(|e| format!("download hcur: {e:?}"))?
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
-
-        // ctx: decayed mean over completed patches, broadcast to [h,1].
-        let pt = t / PATCH;
-        let completed = if t + 1 == (pt + 1) * PATCH {
-            pt + 1
-        } else {
-            pt
-        };
-        let mut ctx = 0.0f64;
-        let mut wgt = 1.0f64;
-        for s in (0..completed).rev() {
-            ctx += wgt * latent[s] as f64;
-            wgt *= DECAY as f64;
-        }
-        let ctx_data: Vec<f64> = vec![ctx; h];
-        let ctx_h = session
-            .upload(h, 1, &ctx_data)
-            .map_err(|e| format!("upload ctx: {e:?}"))?;
-        let f = session
-            .add(&hcur, &ctx_h)
-            .map_err(|e| format!("add ctx: {e:?}"))?;
-        session
-            .release(&ctx_h)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let f_f: Vec<f32> = session
-            .download(&f)
-            .map_err(|e| format!("download f: {e:?}"))?
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
-
-        // logits = head @ f + hb
-        let logits_raw = session
-            .matmul(&head_h, &f)
-            .map_err(|e| format!("matmul head: {e:?}"))?;
-        session.release(&f).map_err(|e| format!("release: {e:?}"))?;
-        let logits_h = session
-            .add(&logits_raw, &hb_h)
-            .map_err(|e| format!("add hb: {e:?}"))?;
-        session
-            .release(&logits_raw)
-            .map_err(|e| format!("release: {e:?}"))?;
-        let logits_f: Vec<f32> = session
-            .download(&logits_h)
-            .map_err(|e| format!("download logits: {e:?}"))?
-            .into_iter()
-            .map(|v| v as f32)
-            .collect();
-        session
-            .release(&logits_h)
-            .map_err(|e| format!("release: {e:?}"))?;
-
-        let target = seq[t + 1] as usize;
-        let mx = logits_f.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let sum: f32 = logits_f.iter().map(|&v| (v - mx).exp()).sum();
-        let lse = mx + sum.ln();
-        loss += lse - logits_f[target];
-
-        xs.push(x_data);
-        hs.push(h_f);
-        zs.push(z_f);
-        rs.push(r_f);
-        ns.push(n_f);
-        fused.push(f_f);
-        logits.push(logits_f);
-
-        // hcur becomes the next recurrent state; release x and the old state.
-        session
-            .release(&x_h)
-            .map_err(|e| format!("release x: {e:?}"))?;
-        session
-            .release(&hprev)
-            .map_err(|e| format!("release hprev: {e:?}"))?;
-        hprev = hcur;
+    session.close().map_err(err)?;
+    if (train && grad.len() != l.total) || !loss.is_finite() || grad.iter().any(|v| !v.is_finite())
+    {
+        return Err("invalid CUDA loss or gradient".into());
     }
-
-    Ok((
-        loss / t_n as f32,
-        Cache {
-            xs,
-            hs,
-            zs,
-            rs,
-            ns,
-            fused,
-            logits,
-        },
-    ))
+    Ok((loss, grad))
 }
 
 #[cfg(not(all(unix, target_endian = "little")))]
-fn forward_cuda_full(
-    _state: &NanoState,
-    _seq: &[u8],
-    _w: &[f32],
-    _worker: &std::path::Path,
-) -> Result<(f32, Cache), String> {
-    Err("forward_cuda_full requires Unix little-endian".into())
+fn cuda_pass(
+    _: &NanoState,
+    _: &[u8],
+    _: &[f32],
+    _: &std::path::Path,
+    _: bool,
+) -> Result<(f32, Vec<f32>), String> {
+    Err("Nano MNG4 requires Unix little-endian".into())
 }
 
-/// Full backward pass on CUDA via MNG4 VjpArena.
-/// Uploads cached activations, runs VJP ops, downloads gradients.
 #[cfg(all(unix, target_endian = "little"))]
-fn backward_cuda_full(
-    state: &NanoState,
+fn device_document(
+    arena: &mut VjpArena<'_>,
     seq: &[u8],
-    cache: &Cache,
-    worker: &std::path::Path,
-    w: &[f32],
-) -> Result<Vec<f32>, String> {
-    let cfg = state.cfg;
-    let (e, h) = (cfg.emb, cfg.hid);
-    let l = layout(cfg).map_err(|e| format!("layout: {e}"))?;
+    params: &[TensorHandle; 6],
+    train: bool,
+) -> Result<(f32, Option<[TensorHandle; 6]>), String> {
+    if !(2..=1025).contains(&seq.len()) {
+        return Err("MNG4 requires 1..1024 prediction steps".into());
+    }
     let t_n = seq.len() - 1;
-    if t_n == 0 {
-        return Err("nano sequence needs at least 2 bytes".into());
+    let [emb_h, wi_h, wh_h, bi_h, head_h, hb_h] = params;
+    let err = |e| format!("Nano MNG4: {e:?}");
+    let xs_h = arena.gather(emb_h, &seq[..t_n]).map_err(err)?;
+    let (hs_h, zs_h, rs_h, ns_h) = arena.gru(&xs_h, wi_h, wh_h, bi_h).map_err(err)?;
+    let fused_h = arena.patch(&hs_h, &xs_h, PATCH, DECAY).map_err(err)?;
+    let logits_h = arena.affine(&fused_h, head_h, hb_h).map_err(err)?;
+    let loss_h = arena.loss(&logits_h, &seq[1..]).map_err(err)?;
+    let loss = arena.download(&loss_h).map_err(err)?[0];
+    if !train {
+        return Ok((loss, None));
     }
-    let _npatch = seq.len().div_ceil(PATCH);
-
-    // Open resident session and VJP arena
-    let mut session =
-        ResidentSession::new(worker).map_err(|e| format!("ResidentSession::new: {:?}", e))?;
-    let mut arena = session
-        .enter_vjp()
-        .map_err(|e| format!("enter_vjp: {:?}", e))?;
-
-    // Prepare flattened data for uploads
-    let mut logits_flat = Vec::with_capacity(t_n * VOCAB);
-    for lg in &cache.logits {
-        logits_flat.extend_from_slice(lg);
-    }
-
-    let mut fused_flat = Vec::with_capacity(t_n * h);
-    for f in &cache.fused {
-        fused_flat.extend_from_slice(f);
-    }
-
-    let mut hs_flat = Vec::with_capacity(t_n * h);
-    for h_vec in &cache.hs {
-        hs_flat.extend_from_slice(h_vec);
-    }
-
-    let mut zs_flat = Vec::with_capacity(t_n * h);
-    for z in &cache.zs {
-        zs_flat.extend_from_slice(z);
-    }
-
-    let mut rs_flat = Vec::with_capacity(t_n * h);
-    for r in &cache.rs {
-        rs_flat.extend_from_slice(r);
-    }
-
-    let mut ns_flat = Vec::with_capacity(t_n * h);
-    for n in &cache.ns {
-        ns_flat.extend_from_slice(n);
-    }
-
-    let mut xs_flat = Vec::with_capacity(t_n * e);
-    for x in &cache.xs {
-        xs_flat.extend_from_slice(x);
-    }
-
-    let path: Vec<u8> = seq[..t_n].to_vec();
-
-    let wi = &w[l.emb..l.emb + l.wi];
-    let wh = &w[l.emb + l.wi..l.emb + l.wi + l.wh];
-    let head = &w[l.emb + l.wi + l.wh + l.bi..l.emb + l.wi + l.wh + l.bi + l.head];
-
-    let logits_h = arena
-        .upload(t_n, VOCAB, &logits_flat)
-        .map_err(|e| format!("upload logits: {:?}", e))?;
-    let fused_h = arena
-        .upload(t_n, h, &fused_flat)
-        .map_err(|e| format!("upload fused: {:?}", e))?;
-    let hs_h = arena
-        .upload(t_n, h, &hs_flat)
-        .map_err(|e| format!("upload hs: {:?}", e))?;
-    let zs_h = arena
-        .upload(t_n, h, &zs_flat)
-        .map_err(|e| format!("upload zs: {:?}", e))?;
-    let rs_h = arena
-        .upload(t_n, h, &rs_flat)
-        .map_err(|e| format!("upload rs: {:?}", e))?;
-    let ns_h = arena
-        .upload(t_n, h, &ns_flat)
-        .map_err(|e| format!("upload ns: {:?}", e))?;
-    let xs_h = arena
-        .upload(t_n, e, &xs_flat)
-        .map_err(|e| format!("upload xs: {:?}", e))?;
-    let path_h = arena
-        .upload(t_n, 1, &path.iter().map(|&b| b as f32).collect::<Vec<_>>())
-        .map_err(|e| format!("upload path: {:?}", e))?;
-    let wi_h = arena
-        .upload(3 * h, e, wi)
-        .map_err(|e| format!("upload wi: {:?}", e))?;
-    let wh_h = arena
-        .upload(3 * h, h, wh)
-        .map_err(|e| format!("upload wh: {:?}", e))?;
-    let head_h = arena
-        .upload(VOCAB, h, head)
-        .map_err(|e| format!("upload head: {:?}", e))?;
-
     let dlogits_h = arena
-        .cross_entropy_vjp(&logits_h, &path)
+        .cross_entropy_vjp(&logits_h, &seq[1..])
         .map_err(|e| format!("cross_entropy_vjp: {:?}", e))?;
 
     let (dfused_h, dhead_h, dhb_h) = arena
-        .affine_vjp(&fused_h, &head_h, &dlogits_h)
+        .affine_vjp(&fused_h, head_h, &dlogits_h)
         .map_err(|e| format!("affine_vjp head: {:?}", e))?;
 
-    let dfused = arena
-        .download(&dfused_h)
-        .map_err(|e| format!("download dfused: {:?}", e))?;
-    let mut dctx_flat = Vec::with_capacity(t_n);
-    for t in 0..t_n {
-        let mut sum = 0.0f32;
-        for j in 0..h {
-            sum += dfused[t * h + j];
-        }
-        dctx_flat.push(sum);
-    }
-    let dctx_h = arena
-        .upload(t_n, 1, &dctx_flat)
-        .map_err(|e| format!("upload dctx: {:?}", e))?;
-    let dlatent_h = arena
-        .patch_vjp(&dctx_h, PATCH, DECAY)
+    let patch_h = arena
+        .patch_vjp(&dfused_h, PATCH, DECAY)
         .map_err(|e| format!("patch_vjp: {:?}", e))?;
 
     let (dx_h, dwi_h, dwh_h, db_h) = arena
-        .gru_vjp(&xs_h, &hs_h, &dfused_h, (&zs_h, &rs_h, &ns_h), &wi_h, &wh_h)
+        .gru_vjp(&xs_h, &hs_h, &dfused_h, (&zs_h, &rs_h, &ns_h), wi_h, wh_h)
         .map_err(|e| format!("gru_vjp: {:?}", e))?;
 
     let demb_h = arena
-        .embedding_vjp(&dx_h, &path_h, VOCAB)
+        .embedding_vjp(&dx_h, &patch_h, &seq[..t_n], VOCAB)
         .map_err(|e| format!("embedding_vjp: {:?}", e))?;
 
-    let mut demb = arena
-        .download(&demb_h)
-        .map_err(|e| format!("download demb: {:?}", e))?;
-    let dwi = arena
-        .download(&dwi_h)
-        .map_err(|e| format!("download dwi: {:?}", e))?;
-    let dwh = arena
-        .download(&dwh_h)
-        .map_err(|e| format!("download dwh: {:?}", e))?;
-    let db = arena
-        .download(&db_h)
-        .map_err(|e| format!("download db: {:?}", e))?;
-    let dhead = arena
-        .download(&dhead_h)
-        .map_err(|e| format!("download dhead: {:?}", e))?;
-    let dhb = arena
-        .download(&dhb_h)
-        .map_err(|e| format!("download dhb: {:?}", e))?;
-    let dlatent = arena
-        .download(&dlatent_h)
-        .map_err(|e| format!("download dlatent: {:?}", e))?;
+    Ok((loss, Some([demb_h, dwi_h, dwh_h, db_h, dhead_h, dhb_h])))
+}
 
-    // Distribute patch latent gradients to embedding gradients (first column)
-    // dlatent: [num_patches, 1], path: [t_n] byte indices
-    for (p, &dc) in dlatent.iter().enumerate() {
-        let start = p * PATCH;
-        let end = ((p + 1) * PATCH).min(seq.len());
-        let cnt = (end - start) as f32;
-        if cnt == 0.0 {
+#[cfg(all(unix, target_endian = "little"))]
+fn upload_training_state(
+    arena: &mut VjpArena<'_>,
+    state: &NanoState,
+) -> Result<Vec<TensorHandle>, String> {
+    let (e, h) = (state.cfg.emb, state.cfg.hid);
+    let shapes = [
+        (VOCAB, e),
+        (3 * h, e),
+        (3 * h, h),
+        (3 * h, 1),
+        (VOCAB, h),
+        (VOCAB, 1),
+    ];
+    let err = |e| format!("Nano MNG4: {e:?}");
+    let mut saved = Vec::with_capacity(18);
+    for values in [&state.weights(), &state.m, &state.v] {
+        let mut rest = values.as_slice();
+        for (rows, cols) in shapes {
+            let (block, tail) = rest.split_at(checked_mul(rows, cols)?);
+            saved.push(arena.upload(rows, cols, block).map_err(err)?);
+            rest = tail;
+        }
+    }
+    Ok(saved)
+}
+
+#[cfg(all(unix, target_endian = "little"))]
+fn resident_train(
+    state: &mut NanoState,
+    docs: &[Vec<u8>],
+    steps: usize,
+    rate: f32,
+    accumulation: Option<(usize, f32)>,
+    worker: &std::path::Path,
+) -> Result<f32, String> {
+    let (accum, clip) = accumulation.unwrap_or((1, 0.));
+    if !(rate > 0. && rate <= 1.) || steps == 0 {
+        return Err("invalid Nano training steps or rate".into());
+    }
+    let err = |e| format!("Nano MNG4: {e:?}");
+    let start = std::time::Instant::now();
+    let mut session = ResidentSession::new(worker).map_err(err)?;
+    let mut arena = session.enter_vjp().map_err(err)?;
+    let saved = upload_training_state(&mut arena, state)?;
+    let compute = arena.begin_training().map_err(err)?;
+    let (mut cursor, mut step) = (state.cursor, state.step);
+    let mut last = f32::NAN;
+    let mut norm = 0.;
+    let mut bytes = 0u64;
+    for _ in 0..steps {
+        let mut saw = false;
+        for _ in 0..accum {
+            let doc = &docs[cursor % docs.len()];
+            cursor = (cursor % docs.len() + 1) % docs.len();
+            if doc.len() < 2 {
+                continue;
+            }
+            let (loss, grad) = device_document(&mut arena, doc, &compute, true)?;
+            arena
+                .accumulate(&grad.ok_or("missing GPU gradients")?)
+                .map_err(err)?;
+            last = loss;
+            bytes += (doc.len() - 1) as u64;
+            saw = true;
+        }
+        if !saw {
+            if accumulation.is_some() {
+                return Err("nano training produced no document with at least 2 bytes".into());
+            }
             continue;
         }
-        for &b in &seq[start..end] {
-            demb[b as usize * e] += dc / cnt;
+        step = step.checked_add(1).ok_or("nano step overflow")?;
+        let t = i32::try_from(step).map_err(|_| "nano Adam exponent range")?;
+        norm = arena
+            .optimizer_step(
+                accum,
+                rate,
+                clip,
+                1. - 0.9f32.powi(t),
+                1. - 0.999f32.powi(t),
+            )
+            .map_err(err)?;
+    }
+    if !last.is_finite() {
+        return Err("nano training produced no finite loss".into());
+    }
+    // Publish only after all blocks and the worker shutdown have succeeded.
+    let mut download = |blocks: &[TensorHandle]| -> Result<Vec<f32>, String> {
+        let mut values = Vec::with_capacity(state.param_count());
+        for handle in blocks {
+            values.extend(arena.download(handle).map_err(err)?);
         }
+        Ok(values)
+    };
+    let weights = download(&saved[..6])?;
+    let m = download(&saved[6..12])?;
+    let v = download(&saved[12..])?;
+    if std::env::var_os("MN_NANO_TELEMETRY").is_some() {
+        let [h2d, d2h, uploads, downloads, launches, syncs, peak, reuses] =
+            arena.training_stats().map_err(err)?;
+        eprintln!("MNG4 updates={} bytes={bytes} elapsed_s={} norm={norm} h2d={h2d} d2h={d2h} uploads={uploads} downloads={downloads} launches={launches} syncs={syncs} peak_reserved={peak} reuses={reuses}",step-state.step,start.elapsed().as_secs_f64());
     }
-
-    let mut g = vec![0.0f32; l.total];
-    g[0..l.emb].copy_from_slice(&demb);
-    g[l.emb..l.emb + l.wi].copy_from_slice(&dwi);
-    g[l.emb + l.wi..l.emb + l.wi + l.wh].copy_from_slice(&dwh);
-    g[l.emb + l.wi + l.wh..l.emb + l.wi + l.wh + l.bi].copy_from_slice(&db);
-    g[l.emb + l.wi + l.wh + l.bi..l.emb + l.wi + l.wh + l.bi + l.head].copy_from_slice(&dhead);
-    g[l.emb + l.wi + l.wh + l.bi + l.head..].copy_from_slice(&dhb);
-
-    if g.iter().any(|x| !x.is_finite()) {
-        return Err("nano cuda gradient nonfinite".into());
-    }
-
-    Ok(g)
+    session.close().map_err(err)?;
+    state.set_weights(&weights)?;
+    state.m = m;
+    state.v = v;
+    state.cursor = cursor;
+    state.step = step;
+    Ok(last)
 }
 
 #[cfg(not(all(unix, target_endian = "little")))]
-fn backward_cuda_full(
-    _state: &NanoState,
-    _seq: &[u8],
-    _cache: &Cache,
-    _worker: &std::path::Path,
-    _w: &[f32],
-) -> Result<Vec<f32>, String> {
-    Err("backward_cuda_full requires Unix little-endian".into())
+fn resident_train(
+    _: &mut NanoState,
+    _: &[Vec<u8>],
+    _: usize,
+    _: f32,
+    _: Option<(usize, f32)>,
+    _: &std::path::Path,
+) -> Result<f32, String> {
+    Err("Nano MNG4 requires Unix little-endian".into())
 }
 
 fn forward_on(
@@ -1430,7 +1118,7 @@ pub fn evaluate(state: &NanoState, documents: &[Vec<u8>]) -> Result<f32, String>
 }
 
 /// [`evaluate`] on an explicit backend (see [`NanoBackend`]).
-/// `CudaFull` runs full forward on CUDA via MNG3 resident tensors.
+/// `CudaFull` runs full forward on CUDA via MNG4 FP32 resident tensors.
 pub fn evaluate_on(
     state: &NanoState,
     documents: &[Vec<u8>],
@@ -1440,7 +1128,18 @@ pub fn evaluate_on(
     if documents.is_empty() {
         return Err("nano eval needs documents".into());
     }
-    let w = bf16_round(&state.weights());
+    // Match the resident optimizer's compute copy, including biases and embeddings.
+    let w = if matches!(backend, NanoBackend::CudaFull { .. })
+        && std::env::var_os("MN_NANO_PRECISION").as_deref() == Some(std::ffi::OsStr::new("fp16"))
+    {
+        state
+            .weights()
+            .into_iter()
+            .map(mn_core::simd::round_fp16)
+            .collect()
+    } else {
+        bf16_round(&state.weights())
+    };
     let (kernel, cuda_full_worker) = match backend {
         NanoBackend::Cpu => (None, None),
         NanoBackend::Cuda { worker } => (Some(HeadKernel::new(worker, state.cfg.hid)?), None),
@@ -1452,10 +1151,10 @@ pub fn evaluate_on(
         if doc.len() < 2 {
             continue;
         }
-        let (loss, _) = match (&kernel, &cuda_full_worker) {
-            (Some(k), None) => forward_cuda(state, doc, &w, k)?,
-            (None, Some(worker)) => forward_cuda_full(state, doc, &w, worker)?,
-            _ => forward(state, doc, &w)?,
+        let loss = if let Some(worker) = &cuda_full_worker {
+            cuda_pass(state, doc, &w, worker, false)?.0
+        } else {
+            forward_on(state, doc, &w, kernel.as_ref())?.0
         };
         total += loss * (doc.len() - 1) as f32;
         toks += doc.len() - 1;
@@ -1482,7 +1181,7 @@ pub fn train(
 /// [`train`] on an explicit backend (see [`NanoBackend`]): the head
 /// GEMM runs on CUDA when requested; GRU + analytic backward + AdamW
 /// stay on CPU. Sessions rotate at the worker work limit.
-/// `CudaFull` runs full forward + backward on CUDA via MNG3/MNG4 resident tensors.
+/// `CudaFull` runs full forward + backward on CUDA via MNG4 FP32 resident tensors.
 pub fn train_on(
     state: &mut NanoState,
     documents: &[Vec<u8>],
@@ -1494,25 +1193,20 @@ pub fn train_on(
     if documents.is_empty() {
         return Err("nano training needs documents".into());
     }
-    let (kernel, cuda_full_worker) = match backend {
-        NanoBackend::Cpu => (None, None),
-        NanoBackend::Cuda { worker } => (Some(HeadKernel::new(worker, state.cfg.hid)?), None),
-        NanoBackend::CudaFull { worker } => (None, Some(worker.clone())),
+    let kernel = match backend {
+        NanoBackend::Cpu => None,
+        NanoBackend::Cuda { worker } => Some(HeadKernel::new(worker, state.cfg.hid)?),
+        NanoBackend::CudaFull { worker } => {
+            return resident_train(state, documents, steps, rate, None, worker)
+        }
     };
     let mut last = f32::NAN;
     for _ in 0..steps {
         let doc = &documents[state.cursor % documents.len()];
         if doc.len() >= 2 {
             let w = bf16_round(&state.weights());
-            let (loss, cache) = match (&kernel, &cuda_full_worker) {
-                (Some(k), None) => forward_cuda(state, doc, &w, k)?,
-                (None, Some(worker)) => forward_cuda_full(state, doc, &w, worker)?,
-                _ => forward(state, doc, &w)?,
-            };
-            let grad = match &cuda_full_worker {
-                Some(worker) => backward_cuda_full(state, doc, &cache, worker, &w)?,
-                None => backward(state, doc, &cache)?,
-            };
+            let (loss, cache) = forward_on(state, doc, &w, kernel.as_ref())?;
+            let grad = backward(state, doc, &cache)?;
             state.update(&grad, rate)?;
             last = loss;
         }
@@ -1549,10 +1243,12 @@ pub fn train_accum_on(
     if !(clip.is_finite() && clip >= 0.0) {
         return Err("nano clip must be finite and non-negative".into());
     }
-    let (kernel, cuda_full_worker) = match backend {
-        NanoBackend::Cpu => (None, None),
-        NanoBackend::Cuda { worker } => (Some(HeadKernel::new(worker, state.cfg.hid)?), None),
-        NanoBackend::CudaFull { worker } => (None, Some(worker.clone())),
+    let kernel = match backend {
+        NanoBackend::Cpu => None,
+        NanoBackend::Cuda { worker } => Some(HeadKernel::new(worker, state.cfg.hid)?),
+        NanoBackend::CudaFull { worker } => {
+            return resident_train(state, documents, steps, rate, Some((accum, clip)), worker)
+        }
     };
     let total = state.param_count();
     let inv = 1.0f32 / accum as f32;
@@ -1567,15 +1263,8 @@ pub fn train_accum_on(
                 continue;
             }
             let w = bf16_round(&state.weights());
-            let (loss, cache) = match (&kernel, &cuda_full_worker) {
-                (Some(k), None) => forward_cuda(state, doc, &w, k)?,
-                (None, Some(worker)) => forward_cuda_full(state, doc, &w, worker)?,
-                _ => forward(state, doc, &w)?,
-            };
-            let grad = match &cuda_full_worker {
-                Some(worker) => backward_cuda_full(state, doc, &cache, worker, &w)?,
-                None => backward(state, doc, &cache)?,
-            };
+            let (loss, cache) = forward_on(state, doc, &w, kernel.as_ref())?;
+            let grad = backward(state, doc, &cache)?;
             if grad.len() != total {
                 return Err("nano gradient length mismatch".into());
             }
@@ -1900,6 +1589,97 @@ mod tests {
 
     #[test]
     #[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+    fn cuda_full_gradient_parity() {
+        let worker = std::path::PathBuf::from(std::env::var_os("MN_CUDA_WORKER").unwrap());
+        let s = NanoState::new(7, NanoConfig::tiny()).unwrap();
+        let w = bf16_round(&s.weights());
+        for seq in [b"ab".as_slice(), b"abcaabcab", b"abcabcabcabcabcabc\xff"] {
+            let (ref_loss, reference) = forward(&s, seq, &w).unwrap();
+            let expected = backward(&s, seq, &reference).unwrap();
+            let (loss, actual) = cuda_pass(&s, seq, &w, &worker, true).unwrap();
+            assert!((loss - ref_loss).abs() < 5e-6);
+            assert_eq!(actual.len(), expected.len());
+            for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
+                assert!((a - b).abs() < 2e-6, "gradient {i}: {a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires MN_CUDA_WORKER"]
+    fn cuda_full_persistent_replay() {
+        let backend = NanoBackend::CudaFull {
+            worker: std::env::var_os("MN_CUDA_WORKER").unwrap().into(),
+        };
+        let initial = NanoState::new(7, NanoConfig::tiny()).unwrap();
+        let mut cpu = initial.clone();
+        let mut gpu = initial.clone();
+        let d = docs();
+        let run = |s: &mut NanoState, n, b: &NanoBackend| {
+            train_accum_on(s, &d, n, 0.001, 2, 0.01, b).unwrap()
+        };
+        let expected = run(&mut cpu, 4, &NanoBackend::Cpu);
+        let actual = run(&mut gpu, 4, &backend);
+        assert!((expected - actual).abs() < 5e-6);
+        assert_eq!(gpu.step, 4);
+        assert_ne!(gpu.weights(), initial.weights());
+        for (left, right) in [
+            (gpu.weights(), cpu.weights()),
+            (gpu.m.clone(), cpu.m),
+            (gpu.v.clone(), cpu.v),
+        ] {
+            for (a, b) in left.iter().zip(right) {
+                assert!((a - b).abs() < 2e-5, "{a} vs {b}");
+            }
+        }
+        let mut split = initial;
+        run(&mut split, 2, &backend);
+        let mut resumed = NanoState::from_mnmf(&split.to_mnmf().unwrap()).unwrap();
+        run(&mut resumed, 2, &backend);
+        let checkpoint = gpu.to_mnmf().unwrap();
+        assert_eq!(checkpoint, resumed.to_mnmf().unwrap());
+        let bad = vec![d[0].clone(), vec![0; 1026]];
+        assert!(train_on(&mut gpu, &bad, 2, 0.001, &backend).is_err());
+        assert_eq!(checkpoint, gpu.to_mnmf().unwrap());
+        assert!(train_on(&mut gpu, &d, 1, 0.001, &backend).is_ok());
+    }
+
+    #[cfg(all(unix, target_endian = "little"))]
+    #[test]
+    #[ignore = "requires MN_CUDA_WORKER"]
+    fn cuda_full_transfer_contract() {
+        let worker = std::path::PathBuf::from(std::env::var_os("MN_CUDA_WORKER").unwrap());
+        let mut session = ResidentSession::new(&worker).unwrap();
+        let mut arena = session.enter_vjp().unwrap();
+        let s = NanoState::new(9, NanoConfig::tiny()).unwrap();
+        let _saved = upload_training_state(&mut arena, &s).unwrap();
+        let compute = arena.begin_training().unwrap();
+        let seq = b"abcaabcab";
+        let mut before = arena.training_stats().unwrap();
+        assert_eq!(before[0], 12 * s.param_count() as u64);
+        for t in 1..=2 {
+            let (_, grad) = device_document(&mut arena, seq, &compute, true).unwrap();
+            let grad = grad.unwrap();
+            arena.accumulate(&grad).unwrap();
+            assert!(arena.download(&grad[0]).is_err());
+            arena
+                .optimizer_step(1, 0.001, 0.0, 1. - 0.9f32.powi(t), 1. - 0.999f32.powi(t))
+                .unwrap();
+            let after = arena.training_stats().unwrap();
+            // Four byte-index paths in; only loss and norm out (status excluded).
+            assert_eq!(after[0] - before[0], 4 * (seq.len() - 1) as u64);
+            assert_eq!(after[1] - before[1], 8);
+            if t == 2 {
+                assert_eq!(after[6], before[6]);
+                assert!(after[7] > before[7]);
+            }
+            before = after;
+        }
+        session.close().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires MN_CUDA_WORKER"]
     fn cuda_full_bptt_matches_cpu() {
         let worker = std::path::PathBuf::from(
             std::env::var("MN_CUDA_WORKER").expect("MN_CUDA_WORKER not set"),

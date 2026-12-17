@@ -791,7 +791,14 @@ impl ResidentSession {
     /// Returns a handle to the VJP arena session.
     pub fn enter_vjp(&mut self) -> Result<VjpArena<'_>, Error> {
         self.exchange(b"MNG4", &[], &mut [])?;
-        Ok(VjpArena { session: self })
+        self.owner = Arc::new(());
+        self.live.clear();
+        self.last = 0;
+        Ok(VjpArena {
+            session: self,
+            upload_shapes: Vec::new(),
+            training: false,
+        })
     }
 }
 
@@ -799,6 +806,8 @@ impl ResidentSession {
 /// The arena is bound to the parent ResidentSession lifetime.
 pub struct VjpArena<'a> {
     session: &'a mut ResidentSession,
+    upload_shapes: Vec<(usize, usize)>,
+    training: bool,
 }
 
 impl<'a> VjpArena<'a> {
@@ -836,7 +845,109 @@ impl<'a> VjpArena<'a> {
         if id == 0 {
             return Err(failure("invalid VJP upload response"));
         }
-        self.session.register(id, Dtype::F64, rows, cols)
+        let handle = self.session.register(id, Dtype::F64, rows, cols)?;
+        if self.upload_shapes.len() < 18 {
+            self.upload_shapes.push((rows, cols));
+        }
+        Ok(handle)
+    }
+
+    /// Initialize compute copies after uploading Nano masters, then m, then v.
+    pub fn begin_training(&mut self) -> Result<[TensorHandle; 6], Error> {
+        if self.training || self.session.live.len() != 18 || self.upload_shapes.len() != 18 {
+            return Err(failure("training requires exactly 18 initial uploads"));
+        }
+        let masters = &self.upload_shapes[..6];
+        if &self.upload_shapes[6..12] != masters || &self.upload_shapes[12..] != masters {
+            return Err(failure("training moment shape mismatch"));
+        }
+        let mut ids = [0u32; 6];
+        self.session.exchange(
+            bytemuck::cast_slice(&[16u32, 13, 0, 0, 0]),
+            &[],
+            bytemuck::cast_slice_mut(&mut ids),
+        )?;
+        let mut compute = Vec::with_capacity(6);
+        for (id, &(rows, cols)) in ids.into_iter().zip(masters) {
+            compute.push(self.session.register(id, Dtype::F64, rows, cols)?);
+        }
+        self.training = true;
+        compute
+            .try_into()
+            .map_err(|_| failure("invalid compute handle count"))
+    }
+
+    /// Accumulate Nano gradients and invalidate all scratch handles.
+    pub fn accumulate(&mut self, gradients: &[TensorHandle; 6]) -> Result<(), Error> {
+        if !self.training {
+            return Err(failure("training has not begun"));
+        }
+        let mut ids = [0u32; 6];
+        for (i, gradient) in gradients.iter().enumerate() {
+            self.session.check(gradient)?;
+            let shape = self.upload_shapes[i];
+            // VJPs return row biases; Nano stores bias parameters as columns.
+            let bias_row = matches!(i, 3 | 5) && shape.1 == 1 && gradient.shape() == (1, shape.0);
+            if gradient.shape() != shape && !bias_row {
+                return Err(failure("training gradient shape mismatch"));
+            }
+            ids[i] = gradient.id;
+        }
+        self.session.exchange(
+            bytemuck::cast_slice(&[40u32, 14, 0, 0, 0]),
+            bytemuck::cast_slice(&ids),
+            &mut [],
+        )?;
+        // Keep the registration high-water mark even when scratch storage is reused.
+        self.session.live.truncate(24);
+        Ok(())
+    }
+
+    /// Apply accumulated gradients and return the norm before clipping.
+    pub fn optimizer_step(
+        &mut self,
+        divisor: usize,
+        rate: f32,
+        clip: f32,
+        c1: f32,
+        c2: f32,
+    ) -> Result<f32, Error> {
+        if !self.training {
+            return Err(failure("training has not begun"));
+        }
+        let divisor = u32::try_from(divisor).map_err(|_| failure("optimizer divisor too large"))?;
+        let params = [rate, clip, c1, c2];
+        if divisor == 0
+            || !params.iter().all(|v| v.is_finite())
+            || !(rate > 0.0 && rate <= 1.0)
+            || clip < 0.0
+            || !(c1 > 0.0 && c1 <= 1.0)
+            || !(c2 > 0.0 && c2 <= 1.0)
+        {
+            return Err(failure("invalid optimizer parameters"));
+        }
+        let mut norm = 0f32;
+        self.session.exchange(
+            bytemuck::cast_slice(&[32u32, 15, divisor, 0, 0]),
+            bytemuck::cast_slice(&params),
+            bytemuck::bytes_of_mut(&mut norm),
+        )?;
+        if !norm.is_finite() || norm < 0.0 {
+            return Err(failure("invalid preclip norm"));
+        }
+        Ok(norm)
+    }
+
+    /// H2D/D2H bytes, H2D/D2H counts, kernel launches, synchronizations,
+    /// peak reserved bytes, and reuses, in that order.
+    pub fn training_stats(&mut self) -> Result<[u64; 8], Error> {
+        let mut stats = [0u64; 8];
+        self.session.exchange(
+            bytemuck::cast_slice(&[16u32, 16, 0, 0, 0]),
+            &[],
+            bytemuck::cast_slice_mut(&mut stats),
+        )?;
+        Ok(stats)
     }
 
     /// Download a float matrix from VJP (op 2).
@@ -848,6 +959,130 @@ impl<'a> VjpArena<'a> {
         self.session
             .exchange(header, &[], bytemuck::cast_slice_mut(&mut out))?;
         Ok(out)
+    }
+
+    fn forward_one(
+        &mut self,
+        fields: [u32; 4],
+        extra: &[u8],
+        shape: (usize, usize),
+    ) -> Result<TensorHandle, Error> {
+        let [op, a, b, c] = fields;
+        let len = u32::try_from(extra.len())
+            .ok()
+            .and_then(|n| n.checked_add(16))
+            .ok_or_else(|| failure("VJP payload too large"))?;
+        let mut id = 0u32;
+        self.session.exchange(
+            bytemuck::cast_slice(&[len, op, a, b, c]),
+            extra,
+            bytemuck::bytes_of_mut(&mut id),
+        )?;
+        if id == 0 {
+            return Err(failure("invalid VJP forward response"));
+        }
+        self.session.register(id, Dtype::F64, shape.0, shape.1)
+    }
+
+    /// Gather embedding rows by byte ID into [T, E] (op 8).
+    pub fn gather(&mut self, emb: &TensorHandle, ids: &[u8]) -> Result<TensorHandle, Error> {
+        self.session.check(emb)?;
+        let t = ids.len();
+        if !(1..=1024).contains(&t) || emb.rows > 1024 || emb.cols > 512 {
+            return Err(failure("invalid gather extent"));
+        }
+        if ids.iter().any(|&i| usize::from(i) >= emb.rows) {
+            return Err(failure("invalid embedding indices"));
+        }
+        self.forward_one([8, emb.id, t as u32, 0], ids, (t, emb.cols))
+    }
+
+    /// Return (hs, z, r, n), each [T, H] (op 9).
+    pub fn gru(
+        &mut self,
+        xs: &TensorHandle,
+        wi: &TensorHandle,
+        wh: &TensorHandle,
+        bi: &TensorHandle,
+    ) -> Result<(TensorHandle, TensorHandle, TensorHandle, TensorHandle), Error> {
+        for input in [xs, wi, wh, bi] {
+            self.session.check(input)?;
+        }
+        let (t, e) = xs.shape();
+        let h = wh.cols;
+        if t > 1024 || e > 512 || h > 2048 {
+            return Err(failure("GRU extent limit exceeded"));
+        }
+        if wi.shape() != (3 * h, e) || wh.rows != 3 * h || bi.shape() != (3 * h, 1) {
+            return Err(failure("GRU shape mismatch"));
+        }
+        let mut ids = [0u32; 4];
+        self.session.exchange(
+            bytemuck::cast_slice(&[20, 9, xs.id, wi.id, wh.id]),
+            bytemuck::bytes_of(&bi.id),
+            bytemuck::cast_slice_mut(&mut ids),
+        )?;
+        if ids == [0; 4] {
+            return Err(failure("invalid GRU response"));
+        }
+        let [hs, z, r, n] = ids;
+        let mut register = |id| self.session.register(id, Dtype::F64, t, h);
+        Ok((register(hs)?, register(z)?, register(r)?, register(n)?))
+    }
+
+    /// Fuse hidden states with embedding patches (op 10).
+    pub fn patch(
+        &mut self,
+        hs: &TensorHandle,
+        xs: &TensorHandle,
+        width: usize,
+        decay: f32,
+    ) -> Result<TensorHandle, Error> {
+        self.session.check(hs)?;
+        self.session.check(xs)?;
+        if hs.rows != xs.rows || hs.rows > 1024 || hs.cols > 2048 || xs.cols > 512 {
+            return Err(failure("invalid patch shape"));
+        }
+        if !(1..=1024).contains(&width) || !(0.0..=1.0).contains(&decay) {
+            return Err(failure("invalid patch parameters"));
+        }
+        self.forward_one(
+            [10, hs.id, xs.id, width as u32],
+            bytemuck::bytes_of(&decay),
+            hs.shape(),
+        )
+    }
+
+    /// Project [T, H] through a [C, H] head with [C, 1] bias (op 11).
+    pub fn affine(
+        &mut self,
+        fused: &TensorHandle,
+        head: &TensorHandle,
+        hb: &TensorHandle,
+    ) -> Result<TensorHandle, Error> {
+        for input in [fused, head, hb] {
+            self.session.check(input)?;
+        }
+        let (t, h) = fused.shape();
+        let c = head.rows;
+        if t > 1024 || h > 2048 || c > 1024 || head.cols != h || hb.shape() != (c, 1) {
+            return Err(failure("invalid affine shape"));
+        }
+        self.forward_one([11, fused.id, head.id, hb.id], &[], (t, c))
+    }
+
+    /// Compute scalar cross-entropy loss for one target per row (op 12).
+    pub fn loss(&mut self, logits: &TensorHandle, targets: &[u8]) -> Result<TensorHandle, Error> {
+        self.session.check(logits)?;
+        let (t, c) = logits.shape();
+        if t > 1024
+            || c > 1024
+            || targets.len() != t
+            || targets.iter().any(|&i| usize::from(i) >= c)
+        {
+            return Err(failure("invalid loss shape or targets"));
+        }
+        self.forward_one([12, logits.id, 0, 0], targets, (1, 1))
     }
 
     /// Cross-entropy VJP (op 3).
@@ -976,8 +1211,7 @@ impl<'a> VjpArena<'a> {
     }
 
     /// Patch VJP (op 6).
-    /// `df` is [T, 1] (dctx per step), `patch_size` = b, `decay` in [0,1].
-    /// Returns dlatent [num_patches, 1].
+    /// Reduce fused gradients [T,H] and distribute patch means to [T,1].
     pub fn patch_vjp(
         &mut self,
         df: &TensorHandle,
@@ -986,7 +1220,7 @@ impl<'a> VjpArena<'a> {
     ) -> Result<TensorHandle, Error> {
         self.session.check(df)?;
         let t = df.rows;
-        if df.cols != 1 || patch_size == 0 || patch_size > t || !(0.0..=1.0).contains(&decay) {
+        if patch_size == 0 || patch_size > 1024 || !(0.0..=1.0).contains(&decay) {
             return Err(failure("patch VJP invalid parameters"));
         }
         let mut id = 0u32;
@@ -998,17 +1232,17 @@ impl<'a> VjpArena<'a> {
         if id == 0 {
             return Err(failure("nonfinite patch gradient"));
         }
-        let num_patches = t.div_ceil(patch_size);
-        self.session.register(id, Dtype::F64, num_patches, 1)
+        self.session.register(id, Dtype::F64, t, 1)
     }
 
     /// Embedding VJP (op 7).
-    /// `dx` is [T, E], `path` is [T] byte indices, `vocab` = C.
+    /// Scatter [T,E] and first-column patch contributions [T,1] by byte ID.
     /// Returns demb [C, E].
     pub fn embedding_vjp(
         &mut self,
         dx: &TensorHandle,
         path: &TensorHandle,
+        indices: &[u8],
         vocab: usize,
     ) -> Result<TensorHandle, Error> {
         self.session.check(dx)?;
@@ -1022,9 +1256,11 @@ impl<'a> VjpArena<'a> {
         let payload_len = t as u32;
         let header_arr = [16 + payload_len, 7, dx.id, path.id, vocab as u32];
         let header = bytemuck::cast_slice(&header_arr);
-        let payload = vec![0u8; payload_len as usize];
+        if indices.len() != t || indices.iter().any(|&i| usize::from(i) >= vocab) {
+            return Err(failure("invalid embedding indices"));
+        }
         self.session
-            .exchange(header, &payload, bytemuck::bytes_of_mut(&mut id))?;
+            .exchange(header, indices, bytemuck::bytes_of_mut(&mut id))?;
         if id == 0 {
             return Err(failure("nonfinite embedding gradient"));
         }

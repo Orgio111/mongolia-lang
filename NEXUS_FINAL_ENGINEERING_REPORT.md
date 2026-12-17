@@ -345,3 +345,17 @@ CLI windowed smoke: `step=4 loss=5.5749593`, хоёр ажиллагааны sha
 Stage P/Q-ийн нэг хэсэг нь `COMPLETED_VERIFIED` (windowed BPTT, CudaFull f64 засвар),
 бусад нь `IMPLEMENTED_PARTIAL` эсвэл `NOT_IMPLEMENTED`. Ерөнхий төлөв:
 `PARTIALLY_IMPLEMENTED / QUALIFIED_WITH_LIMITATIONS`, Release: **HOLD**.
+
+## Stage P — MNG4 document residency (supersedes previous v4 worker results)
+
+Rebuild worker and PTX together using the v4 commands above with target/stage-p instead of target/replay. Ops 8–12 keep gathered inputs, GRU gates, states, patch fusion and logits on device through reverse. FP32 compute on BF16-rounded parameters; no mixed-precision acceleration claim. One session per document, 1–1024 prediction steps, 48 arena slots, 192 MiB and 2 billion work caps. Parameters are uploaded again for the next document. Loss and final gradients return to CPU; optimizer, clipping and accumulation remain CPU. No GPU window support.
+
+Repeat v4 training commands with --size smoke. 36936 parameters, data/tiny_test.txt, step 3 loss 5.4848146, step 6 loss 5.3779464, cmp 3+3 vs 6 exit 0. data/two_docs.txt CPU and cuda-full eval both printed 5.5896845. Gradient absolute error <2e-6 and loss <5e-6 on three tiny inputs; three compute-sanitizer memcheck summaries with zero errors. Workspace 435 passed + 33 ignored, 468 passed including GPU. No timed speedup or VRAM claim.
+
+## Stage P — persistent training, supersedes document-only results
+
+Нэг train/resume дуудлагын турш FP32 жин, moment, градиент хуримтлал, clipping, AdamW GPU дээр хадгалагдана. Host нь дараалал, bias correction болон эцсийн checkpoint-ийг удирдана. 435 default pass + 35 ignored; 470 pass including GPU. Strict C++, PTX, fmt/check/all-target clippy, release, 4/6-update memcheck pass. 1024-byte budget rejected with E_CUDA and no checkpoint. Reproduction: tools/cuda/README.md; counters and replay: GPU_TRAINING_BENCHMARKS.md. Not native BF16/FP16 recurrent arithmetic; not 11M or production qualification.
+
+## Stage P mixed precision and admission — supersedes previous FP32-only limits
+
+MNG4 persistent Nano: device forward, reverse, accumulation, clipping, FP32 AdamW, deterministic replay. Optional BF16/FP16 WMMA forward with FP32 accumulation; backward is FP32. Explicit 512 MiB budget requires 1 GiB extra free. 11,556,360 parameters: two BF16 fixture updates across restart, not corpus training. ncu 2026.4.1 ERR_NVGPUCTRPERM: runtime utilization unverified. BF16 large fixture on data/tiny_test.txt: 5.580988 then 5.449479, peak arena 280531156 bytes. Evaluation on data/two_docs.txt rejected by work cap. Separate UTF-8 fixture `Сайн байна уу? Hello, Mongolia!` plus LF (43 bytes): BF16 loss 5.4677258 vs CPU 5.467743. See tools/cuda/README.md and GPU_TRAINING_BENCHMARKS.md. N28 remains HOLD.

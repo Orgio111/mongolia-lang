@@ -233,3 +233,37 @@ workspace is outside the tensor payload budget. Tensor Core use is not profiled.
 Nano reuses a session within each sequence for up to floor(1000000/(264 H))
 head calls. Each op still transfers inputs and results. GRU, BPTT and AdamW
 remain CPU operations. The separate linear SGD test supplies X and its transpose.
+
+## Stage P: MNG4 resident Nano training (Linux SM 89)
+
+Build the matching pair together; older workers cannot run this protocol.
+
+```sh
+mkdir -p target/p-final
+nvcc -ptx -arch=compute_89 --fmad=false tools/cuda/strict_f64.cu -o target/p-final/mn19.ptx
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -ffp-contract=off -I/opt/cuda/include tools/cuda/worker.cpp -ldl -o target/p-final/worker
+export MN_CUDA_WORKER="$PWD/target/p-final/worker"
+cargo test --locked -p mn-train cuda_full -- --ignored
+cargo build --locked --release -p mn-train
+MN_NANO_TELEMETRY=1 target/release/mn-train nano-train data/tiny_test.txt target/p-final/example.mn --backend cuda-full --size smoke --steps 6 --accum 2 --clip 0.01
+```
+
+Use a fresh output path. The host runs the document loop and computes Adam bias corrections. One MNG3 handshake switches to MNG4. Upload six master blocks (embedding, input, recurrent, bias, head, head bias), then first and second moments in the same order. Op 13 initializes compute copies and accumulators. Forward ops 8–12 feed VJPs 3–7. Op 14 accumulates six gradients and invalidates transient IDs while retaining reusable allocations. Op 15 averages, clips, checks all AdamW candidates then commits them. A failed transaction terminates the worker; host state is published only after final downloads and clean close. Restart from the last checkpoint, no automatic retry or device switch.
+
+Op 16 counts H2D/D2H tensor payload bytes and copies (includes index vectors, loss and norm, excludes status flags, protocol and kernel arguments), kernel launches, explicit context barriers, peak arena reservation and exact-size reuse. These are not profiler counters. Default training uses FP32 arithmetic with nearest-even BF16-rounded FP32 compute copies. The separate `cuda` head backend is unchanged. Maximum 80 slots, 1024 predictions/document, 192 MiB by default and 2 billion cumulative work units per invocation. No `--window` on cuda-full.
+
+### Optional mixed forward
+
+Set `MN_NANO_PRECISION=bf16` or `fp16` for `--backend cuda-full` in training, resume and evaluation. Keep the same setting across runs: MNMF stores FP32 state, not the execution mode. Default `fp32` is the reference mode for Rust tests. Mixed GRU and head projections round both operands in WMMA tiles, accumulating in FP32. Nonlinearities, approximate straight-through backward, clipping and AdamW remain FP32. No FP16 gradients or dynamic loss scaling. Overflow rejects the run, never retries on CPU. Use `MN_CUDA_BUDGET_BYTES=536870912` for the 11.56M fixture: budgets over 192 MiB require a driver free-memory check with 1 GiB additional headroom; 512 MiB maximum. The work limit still applies, including to evaluation.
+
+```sh
+scripts/release/stage-p-mixed.sh
+MN_NANO_PRECISION=bf16 scripts/release/stage-p-benchmark.sh
+MN_NANO_PRECISION=fp16 scripts/release/stage-p-benchmark.sh
+export MN_CUDA_BUDGET_BYTES=536870912 MN_NANO_PRECISION=bf16 MN_NANO_TELEMETRY=1
+target/release/mn-train nano-train data/tiny_test.txt target/p-final/large-a.mn --size nano --steps 1 --backend cuda-full
+target/release/mn-train nano-resume target/p-final/large-a.mn target/p-final/large-b.mn data/tiny_test.txt --steps 1 --backend cuda-full
+ncu --target-processes all --metrics sm__inst_executed_pipe_tensor.sum --launch-count 1 --kernel-name regex:mn_nano_gemm_bf16 target/release/mn-train nano-eval target/p-final/large-b.mn data/tiny_test.txt --backend cuda-full
+```
+
+The last command requires authorized counter access. Static HMMA instructions alone do not establish utilization. Always rebuild the worker and PTX together; do not use historical binaries under tools/cuda.

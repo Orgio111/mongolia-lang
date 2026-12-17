@@ -1038,13 +1038,34 @@ public:
 };
 
 
-// MNG4: one bounded FP32 reverse pass per arena. The trainer chooses which
-// primitives to compose. MNG3's element, payload and work limits do not change.
+// MNG4: standalone FP32 passes or one resident Nano trainer. Only per-document
+// slots reset; reserved bytes and cumulative work stay bounded for the session.
+// Large configurations that cannot fit the arena are rejected, never offloaded.
 class ReverseArena {
     static constexpr unsigned H = 2048, T = 1024, E = 512, C = 1024;
     static constexpr std::size_t max_bytes = 3 * H * H * sizeof(float);
-    static constexpr std::uint64_t arena_limit = 192ull << 20;
-    std::uint64_t remaining = std::min(arena_limit, setting("MN_CUDA_BUDGET_BYTES", arena_limit));
+    static std::uint64_t arena_budget() {
+        constexpr std::uint64_t base = 192ull << 20, reserve = 1ull << 30;
+        auto limit = setting("MN_CUDA_BUDGET_BYTES", base);
+        if (!limit || limit > (512ull << 20)) throw std::runtime_error("invalid MNG4 budget (max 512 MiB)");
+        if (limit > base) {
+            std::size_t available = 0, total = 0;
+            call("cuMemGetInfo_v2", &available, &total);
+            if (available < limit + reserve) throw std::runtime_error("MNG4 requires 1 GiB free beyond budget");
+        }
+        return limit;
+    }
+    enum class Precision { fp32, bf16, fp16 };
+    static Precision precision() {
+        const char *value = std::getenv("MN_NANO_PRECISION");
+        if (!value || !std::strcmp(value,"fp32")) return Precision::fp32;
+        if (!std::strcmp(value,"bf16")) return Precision::bf16;
+        if (!std::strcmp(value,"fp16")) return Precision::fp16;
+        throw std::runtime_error("MN_NANO_PRECISION must be fp32, bf16 or fp16");
+    }
+    const Precision mode = precision();
+    const bool mixed = mode != Precision::fp32;
+    std::uint64_t remaining = arena_budget();
     std::uint64_t work = 2000000000;
     struct Matrix {
         DeviceBuffer buf;
@@ -1053,8 +1074,16 @@ class ReverseArena {
         void require(unsigned r, unsigned c) const {
             if (r != rows || c != cols) throw std::runtime_error("VJP shape mismatch");
         }
-    } slots[32];
-    unsigned used = 0;
+        unsigned count() const { return rows * cols; }
+    } slots[80];
+    unsigned used = 0, next_id = 1, persistent = 0, uploads = 0;
+    static constexpr unsigned blocks = 6;
+    DevicePtr bad = 0, norm = 0;
+    const std::uint64_t budget = remaining;
+    // MNG4 tensor traffic includes index bytes and scalar results, not status,
+    // IDs, launch arguments or framing. Syncs count explicit context barriers.
+    std::uint64_t h2d = 0, d2h = 0, uploads_count = 0, downloads = 0;
+    std::uint64_t launches = 0, syncs = 0, peak = 0, reuses = 0;
     DeviceSession &gpu;
 
     static std::size_t bytes(unsigned rows, unsigned cols) {
@@ -1063,26 +1092,57 @@ class ReverseArena {
     }
     Matrix &allocate(unsigned rows, unsigned cols, bool scratch = false) {
         const auto size = bytes(rows, cols);
-        if (used == 32 || size > remaining) throw std::runtime_error("VJP slot or byte limit");
-        remaining -= size;
+        if (used == sizeof slots / sizeof slots[0] || !next_id) throw std::runtime_error("VJP slot or ID limit");
         auto &s = slots[used++];
-        s.id = scratch ? 0 : used;
+        // Repeated passes allocate in the same order. Never expose capacity as
+        // logical length, and release idle reservations under budget pressure.
+        if (s.buf.size() == size) {
+            ++reuses;
+        } else {
+            remaining += s.buf.size();
+            s.buf.close();
+            for (unsigned j = used; size > remaining && j < sizeof slots / sizeof slots[0]; ++j) {
+                remaining += slots[j].buf.size();
+                slots[j].buf.close();
+            }
+            if (size > remaining) throw std::runtime_error("VJP byte limit");
+            s.buf.allocate(size);
+            remaining -= size;
+            peak = std::max(peak, budget - remaining);
+        }
+        s.id = scratch ? 0 : next_id++;
         s.rows = rows;
         s.cols = cols;
-        s.buf.allocate(size);
         return s;
     }
     const Matrix &get(unsigned id) const {
-        if (!id || id > used || !slots[id-1].id) throw std::runtime_error("invalid VJP handle");
-        return slots[id-1];
+        for (unsigned i = 0; id && i < used; ++i)
+            if (slots[i].id == id) return slots[i];
+        throw std::runtime_error("invalid VJP handle");
     }
     void charge(std::uint64_t cost) {
         if (cost > work) throw std::runtime_error("VJP work limit");
         work -= cost;
     }
-    static void copy_in(const Matrix &dst, const void *src, std::size_t size) {
-        call("cuMemcpyHtoD_v2", dst.ptr(), src, size);
+    void sync() {
         call("cuCtxSynchronize");
+        ++syncs;
+    }
+    template<typename... Args>
+    void launch(const char *name, unsigned count, Args... args) {
+        gpu.vjp_launch(name, count, args...);
+        ++launches;
+    }
+    void copy_in(const Matrix &dst, const void *src, std::size_t size) {
+        call("cuMemcpyHtoD_v2", dst.ptr(), src, size);
+        h2d += size;
+        ++uploads_count;
+        sync();
+    }
+    void copy_out(void *dst, DevicePtr src, std::size_t size) {
+        call("cuMemcpyDtoH_v2", dst, src, size);
+        d2h += size;
+        ++downloads;
     }
     DevicePtr indices(unsigned steps, unsigned classes) {
         std::vector<unsigned char> ids(steps);
@@ -1092,9 +1152,108 @@ class ReverseArena {
         copy_in(s, ids.data(), steps);
         return s.ptr();
     }
+    void project(unsigned m, unsigned k, unsigned n, DevicePtr x, DevicePtr w,
+                 DevicePtr bias, DevicePtr out, DevicePtr reset = 0) {
+        // Four warps per VJP block, one warp per padded output tile.
+        unsigned threads = ((m+15)/16)*((n+15)/16)*32;
+        launch(mode == Precision::fp16 ? "mn_nano_gemm_fp16" : "mn_nano_gemm_bf16",
+               threads, m,k,n,x,w,bias,out,reset,bad);
+    }
     void done(std::vector<unsigned> ids) {
-        call("cuCtxSynchronize");
+        if (mixed) {
+            for (auto id : ids) {
+                const auto &y = get(id);
+                launch("mn_nano_finite", y.count(), y.count(), y.ptr(), bad);
+            }
+            check_training();
+        } else sync();
         write_success_typed(ids);
+    }
+    // Errors terminate the session, so a set failure flag is never reused.
+    void check_training() {
+        sync();
+        unsigned failed;
+        call("cuMemcpyDtoH_v2", static_cast<void*>(&failed), bad, sizeof failed);
+        if (failed) throw std::runtime_error("invalid or nonfinite Nano training state");
+    }
+    void init_training() {
+        if (persistent || used != 3*blocks || uploads != used)
+            throw std::runtime_error("expected 18 Nano uploads");
+        const unsigned e = slots[0].cols, h = slots[2].cols;
+        if (e > E) throw std::runtime_error("Nano embedding limit");
+        slots[0].require(264,e);
+        slots[1].require(3*h,e);
+        slots[2].require(3*h,h);
+        slots[3].require(3*h,1);
+        slots[4].require(264,h);
+        slots[5].require(264,1);
+        std::vector<unsigned> ids;
+        for (unsigned i = 0; i < blocks; ++i) {
+            const auto &w = slots[i];
+            slots[blocks+i].require(w.rows,w.cols);
+            slots[2*blocks+i].require(w.rows,w.cols);
+            charge(3ull*w.count());
+            ids.push_back(allocate(w.rows,w.cols).id);
+        }
+        for (unsigned i = 0; i < blocks; ++i) allocate(slots[i].rows,slots[i].cols,true);
+        bad = allocate(1,1,true).ptr();
+        norm = allocate(1,1,true).ptr();
+        call("cuMemsetD32_v2", bad, 0u, std::size_t(1));
+        sync();
+        for (unsigned i = 0; i < blocks; ++i) {
+            unsigned n = slots[i].count();
+            launch("mn_train_init", n, n, slots[i].ptr(), slots[2*blocks+i].ptr(),
+                   slots[3*blocks+i].ptr(), slots[4*blocks+i].ptr(), bad, unsigned(mode == Precision::fp16));
+        }
+        check_training();
+        persistent = used;
+        write_success_typed(ids);
+    }
+    void accumulate() {
+        unsigned ids[blocks];
+        read_exact(ids, sizeof ids);
+        for (unsigned i = 0; i < blocks; ++i) {
+            const auto &g = get(ids[i]), &w = slots[i];
+            if (i == 3 || i == 5) {
+                if (g.count() != w.count()) throw std::runtime_error("Nano bias gradient length");
+            } else g.require(w.rows,w.cols);
+            charge(w.count());
+        }
+        for (unsigned i = 0; i < blocks; ++i) {
+            unsigned n = slots[i].count();
+            launch("mn_train_add", n, n, get(ids[i]).ptr(), slots[4*blocks+i].ptr(), bad);
+        }
+        check_training();
+        used = persistent;
+        write_success({});
+    }
+    void update(unsigned divisor) {
+        float args[4];
+        read_exact(args, sizeof args);
+        const auto [rate,clip,c1,c2] = args;
+        if (!(rate > 0 && rate <= 1 && clip >= 0 && std::isfinite(clip) &&
+              c1 > 0 && c1 <= 1 && c2 > 0 && c2 <= 1))
+            throw std::runtime_error("invalid Nano AdamW parameters");
+        const float inv = 1.0f / divisor;
+        for (unsigned i = 0; i < blocks; ++i) {
+            unsigned n = slots[i].count();
+            charge(48ull*n);
+            launch("mn_train_norm", 1, i, n, slots[4*blocks+i].ptr(), inv, norm);
+        }
+        // Recompute instead of reserving three more full state copies. All six
+        // blocks must pass validation before any master or moment is changed.
+        for (unsigned commit = 0; commit <= 1; ++commit) {
+            for (unsigned i = 0; i < blocks; ++i) {
+                unsigned n = slots[i].count();
+                launch("mn_train_adam", n, n, slots[i].ptr(), slots[blocks+i].ptr(),
+                       slots[2*blocks+i].ptr(), slots[3*blocks+i].ptr(), slots[4*blocks+i].ptr(),
+                       inv, rate, clip, c1, c2, norm, bad, commit, unsigned(mode == Precision::fp16));
+            }
+            check_training();
+        }
+        float result;
+        copy_out(&result, norm, sizeof result);
+        write_success_typed(std::vector<float>{result});
     }
 public:
     explicit ReverseArena(DeviceSession &session) : gpu(session) {}
@@ -1113,8 +1272,19 @@ public:
             read_exact(data.data(), extra);
             for (float v : data) if (!std::isfinite(v)) throw std::runtime_error("nonfinite VJP input");
             copy_in(s, data.data(), extra);
+            ++uploads;
             write_success_typed(std::vector<unsigned>{s.id});
             return;
+        }
+        if (op >= 13 && op <= 16) {
+            if (b || c || (op != 15 && a)) throw std::runtime_error("invalid Nano header");
+            if (op == 13 && !extra) return init_training();
+            if (op == 14 && persistent && extra == blocks*sizeof(unsigned)) return accumulate();
+            if (op == 15 && persistent && a && extra == 4*sizeof(float)) return update(a);
+            if (op == 16 && !extra)
+                return write_success_typed(std::vector<std::uint64_t>{h2d,d2h,uploads_count,downloads,
+                                                                     launches,syncs,peak,reuses});
+            throw std::runtime_error("invalid Nano request or state");
         }
         const auto &x = get(a);
         const unsigned t = x.rows;
@@ -1122,7 +1292,7 @@ public:
             if (extra || b || c) throw std::runtime_error("invalid VJP download");
             const auto size = x.buf.size();
             std::vector<float> data(size / sizeof(float));
-            call("cuMemcpyDtoH_v2", static_cast<void*>(data.data()), x.ptr(), size);
+            copy_out(data.data(), x.ptr(), size);
             for (float v : data) if (!std::isfinite(v)) throw std::runtime_error("nonfinite VJP output");
             write_u32(static_cast<unsigned>(1 + size));
             write_status(STATUS_OK);
@@ -1131,13 +1301,18 @@ public:
             return;
         }
         if (t > T) throw std::runtime_error("VJP sequence limit");
+        if (mixed && !bad) {
+            bad = allocate(1,1,true).ptr();
+            call("cuMemsetD32_v2", bad, 0u, std::size_t(1));
+            sync();
+        }
         switch (op) {
         case 3: {
             if (extra != t || b || c || x.cols > C) throw std::runtime_error("invalid CE VJP");
             charge(4ull*t*x.cols);
             auto ids = indices(t, x.cols);
             auto &dy = allocate(t, x.cols);
-            gpu.vjp_launch("mn_ce_vjp", t, t, x.cols, x.ptr(), ids, dy.ptr());
+            launch("mn_ce_vjp", t, t, x.cols, x.ptr(), ids, dy.ptr());
             done({dy.id});
             break;
         }
@@ -1148,7 +1323,7 @@ public:
             dy.require(t, w.rows);
             charge(std::uint64_t(t)*w.rows*(2*x.cols+1));
             auto &dx = allocate(t,x.cols), &dw = allocate(w.rows,w.cols), &db = allocate(1,w.rows);
-            gpu.vjp_launch("mn_affine_vjp", std::max(t,w.rows)*x.cols, t, x.cols, w.rows,
+            launch("mn_affine_vjp", std::max(t,w.rows)*x.cols, t, x.cols, w.rows,
                            x.ptr(), w.ptr(), dy.ptr(), dx.ptr(), dw.ptr(), db.ptr());
             done({dx.id,dw.id,db.id});
             break;
@@ -1166,14 +1341,14 @@ public:
             wh.require(3*h,h);
             charge(std::uint64_t(t)*h*(6*(e+h)+32));
             auto &pre = allocate(t*3,h,true), &dh = allocate(1,h,true);
-            auto &dx = allocate(t,e), &dwi = allocate(3*h,e), &dwh = allocate(3*h,h), &db = allocate(1, 3*h > H ? h : 3*h);
+            auto &dx = allocate(t,e), &dwi = allocate(3*h,e), &dwh = allocate(3*h,h), &db = allocate(3*h, 1);
             for (unsigned i = t; i-- > 0;) {
-                gpu.vjp_launch("mn_gru_gates", h, i,t,h,hs.ptr(),z.ptr(),n.ptr(),df.ptr(),dh.ptr(),pre.ptr());
-                gpu.vjp_launch("mn_gru_reset", h, i,h,hs.ptr(),r.ptr(),wh.ptr(),dh.ptr(),pre.ptr());
-                gpu.vjp_launch("mn_gru_carry", h, i,h,wh.ptr(),pre.ptr(),dh.ptr());
+                launch("mn_gru_gates", h, i,t,h,hs.ptr(),z.ptr(),n.ptr(),df.ptr(),dh.ptr(),pre.ptr());
+                launch("mn_gru_reset", h, i,h,hs.ptr(),r.ptr(),wh.ptr(),dh.ptr(),pre.ptr());
+                launch("mn_gru_carry", h, i,h,wh.ptr(),pre.ptr(),dh.ptr());
             }
-            gpu.vjp_launch("mn_gru_inputs", t*e, t,e,h,wi.ptr(),pre.ptr(),dx.ptr());
-            gpu.vjp_launch("mn_gru_params", 3*h*std::max(h,e), t,e,h,x.ptr(),hs.ptr(),r.ptr(),pre.ptr(),
+            launch("mn_gru_inputs", t*e, t,e,h,wi.ptr(),pre.ptr(),dx.ptr());
+            launch("mn_gru_params", 3*h*std::max(h,e), t,e,h,x.ptr(),hs.ptr(),r.ptr(),pre.ptr(),
                            dwi.ptr(),dwh.ptr(),db.ptr());
             done({dx.id,dwi.id,dwh.id,db.id});
             break;
@@ -1185,9 +1360,9 @@ public:
                 throw std::runtime_error("invalid patch VJP");
             const unsigned npatch = (t + b - 1) / b;
             charge(std::uint64_t(t)*(x.cols+npatch+1));
-            auto &sums = allocate(t,1,true), &out = allocate(npatch,1);
-            gpu.vjp_launch("mn_row_sums", t, t,x.cols,x.ptr(),sums.ptr());
-            gpu.vjp_launch("mn_patch_vjp", 1, t,b,decay,sums.ptr(),out.ptr());
+            auto &sums = allocate(t,1,true), &out = allocate(t,1);
+            launch("mn_row_sums", t, t,x.cols,x.ptr(),sums.ptr());
+            launch("mn_patch_vjp", 1, t,b,decay,sums.ptr(),out.ptr());
             done({out.id});
             break;
         }
@@ -1198,8 +1373,82 @@ public:
             charge((t+c)*x.cols+t);
             auto ids = indices(t,c);
             auto &out = allocate(c,x.cols);
-            gpu.vjp_launch("mn_embedding_vjp", x.cols, t,x.cols,c,ids,x.ptr(),path.ptr(),out.ptr());
+            launch("mn_embedding_vjp", x.cols, t,x.cols,c,ids,x.ptr(),path.ptr(),out.ptr());
             done({out.id});
+            break;
+        }
+        case 8: {
+            if (!b || b > T || c || extra != b || x.rows > C || x.cols > E)
+                throw std::runtime_error("invalid embedding forward");
+            charge(b*(x.cols+1));
+            auto ids = indices(b,x.rows);
+            auto &xs = allocate(b,x.cols);
+            launch("mn_embedding_forward", b*x.cols, b,x.cols,x.ptr(),ids,xs.ptr());
+            done({xs.id});
+            break;
+        }
+        case 9: {
+            if (extra != sizeof(unsigned) || x.cols > E) throw std::runtime_error("invalid GRU forward");
+            const auto &wi = get(b), &wh = get(c), &bi = get(read_u32());
+            const unsigned h = wh.cols, e = x.cols;
+            wi.require(3*h,e);
+            wh.require(3*h,h);
+            bi.require(3*h,1);
+            charge(std::uint64_t(t)*h*(3*(e+h)+h+16));
+            auto &hs = allocate(t,h), &z = allocate(t,h), &r = allocate(t,h), &n = allocate(t,h);
+            if (mixed) {
+                auto pre = allocate(3*t,h,true).ptr(), rec = allocate(2,h,true).ptr();
+                project(t,e,3*h,x.ptr(),wi.ptr(),bi.ptr(),pre);
+                const auto stride = h*sizeof(float);
+                for (unsigned i = 0; i < t; ++i) {
+                    const auto prev = i ? hs.ptr() + (i-1)*stride : 0;
+                    if (i) project(1,h,2*h,prev,wh.ptr(),0,rec);
+                    launch("mn_nano_gates", 2*h, i,h,pre,rec,z.ptr(),r.ptr(),bad);
+                    if (i) project(1,h,h,prev,wh.ptr()+2*h*stride,0,rec,r.ptr()+i*stride);
+                    launch("mn_nano_state", h, i,h,pre,rec,z.ptr(),n.ptr(),hs.ptr(),bad);
+                }
+            } else for (unsigned i = 0; i < t; ++i) {
+                launch("mn_gru_forward_gates", 2*h, i,e,h,x.ptr(),wi.ptr(),wh.ptr(),bi.ptr(),
+                               hs.ptr(),z.ptr(),r.ptr());
+                launch("mn_gru_forward_state", h, i,e,h,x.ptr(),wi.ptr(),wh.ptr(),bi.ptr(),
+                               hs.ptr(),z.ptr(),r.ptr(),n.ptr());
+            }
+            done({hs.id,z.id,r.id,n.id});
+            break;
+        }
+        case 10: {
+            const auto &xs = get(b);
+            if (extra != sizeof(float) || !c || c > T || xs.rows != t || xs.cols > E)
+                throw std::runtime_error("invalid patch forward");
+            float decay;
+            read_exact(&decay, sizeof decay);
+            if (!(decay >= 0 && decay <= 1)) throw std::runtime_error("invalid patch decay");
+            charge(std::uint64_t(t)*(x.cols+t+3*(t/c)+1));
+            auto &fused = allocate(t,x.cols);
+            launch("mn_patch_forward", t, t,x.cols,xs.cols,c,decay,x.ptr(),xs.ptr(),fused.ptr());
+            done({fused.id});
+            break;
+        }
+        case 11: {
+            const auto &head = get(b), &hb = get(c);
+            if (extra || head.rows > C) throw std::runtime_error("invalid affine forward");
+            head.require(head.rows,x.cols);
+            hb.require(head.rows,1);
+            charge(std::uint64_t(t)*head.rows*(x.cols+1));
+            auto &logits = allocate(t,head.rows);
+            if (mixed) project(t,x.cols,head.rows,x.ptr(),head.ptr(),hb.ptr(),logits.ptr());
+            else launch("mn_affine_forward", t*head.rows, t,x.cols,head.rows,x.ptr(),head.ptr(),
+                           hb.ptr(),logits.ptr());
+            done({logits.id});
+            break;
+        }
+        case 12: {
+            if (extra != t || b || c || x.cols > C) throw std::runtime_error("invalid CE forward");
+            charge(4ull*t*x.cols);
+            auto ids = indices(t,x.cols);
+            auto &loss = allocate(1,1);
+            launch("mn_ce_forward", 1, t,x.cols,x.ptr(),ids,loss.ptr());
+            done({loss.id});
             break;
         }
         default: throw std::runtime_error("invalid VJP opcode");
@@ -1212,10 +1461,10 @@ static void execute_mng3() {
     DeviceSession session(device_ordinal(), ptx_path());
     ResidentPool pool;
     write_success({});
-    
+
     // Buffer for peeking at potential MNG4 magic
     unsigned char peek_buf[4];
-    
+
     while (true) {
         // Read 4 bytes - could be length or MNG4 magic
         size_t amount = std::fread(peek_buf, 1, 4, stdin);
@@ -1224,10 +1473,10 @@ static void execute_mng3() {
             throw std::runtime_error("device input failure");
         }
         if (amount != 4) throw std::runtime_error("truncated session frame");
-        
+
         // Check if it's MNG4 magic (protocol switch to VJP mode)
         if (!std::memcmp(peek_buf, "MNG4", 4)) {
-            // Switch to VJP mode
+            pool.close(); // MNG4 owns a new handle namespace and memory budget.
             ReverseArena arena(session);
             write_success({});
             unsigned length;
@@ -1242,7 +1491,7 @@ static void execute_mng3() {
             }
             return;
         }
-        
+
         // Not MNG4, treat as length
         unsigned length = le32(peek_buf);
         if (!length) {
