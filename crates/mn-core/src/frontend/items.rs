@@ -152,6 +152,28 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             break;
         }
         let span = p.tokens[p.pos - 1].span;
+        if let TokenKind::Str(spec) = p.current().kind.clone() {
+            p.bump();
+            let Some((target, module)) = spec.split_once(':') else {
+                return Err(error(
+                    span,
+                    "E_FFI",
+                    format!("foreign import \"{spec}\" must start with py:, rust:, or c:"),
+                ));
+            };
+            if !matches!(target, "py" | "rust" | "c") || module.is_empty() {
+                return Err(error(
+                    span,
+                    "E_FFI",
+                    format!("unsupported foreign import target \"{spec}\""),
+                ));
+            }
+            if p.word("as") || p.word("гэж") {
+                let _ = p.ident()?;
+            }
+            p.expect(';')?;
+            continue;
+        }
         let path = p.path()?;
         let alias = if p.word("as") || p.word("гэж") {
             p.ident()?
@@ -218,6 +240,24 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             continue;
         }
         let public = p.word("pub");
+        if p.current().kind == TokenKind::Word("extern".into()) {
+            let f = p.parse_extern_fn()?;
+            if !names.insert(f.name.clone()) {
+                return Err(error(
+                    span,
+                    "E_DUPLICATE",
+                    format!("duplicate function {}", f.name),
+                ));
+            }
+            u.functions.push(Candidate {
+                f,
+                public: true,
+                arguments: None,
+                bounds: Vec::new(),
+                implementation: None,
+            });
+            continue;
+        }
         if p.word("fn") {
             let name = p.ident()?;
             if !names.insert(name.clone()) {

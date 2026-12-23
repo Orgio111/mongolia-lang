@@ -80,6 +80,15 @@ pub(super) fn lower_body(
         }
     }
     validate_type(&function.result, &function.span)?;
+    if function.meta.is_extern_decl {
+        return Ok(Body {
+            params: function.params.iter().map(|(_, t)| t.clone()).collect(),
+            result: function.result.clone(),
+            span: function.span,
+            statements: Vec::new(),
+            is_extern_decl: true,
+        });
+    }
     let mut next_slot = function.params.len();
     let mut moved = BTreeSet::new();
     let (block, can_fall_through) = lower_block(
@@ -105,6 +114,7 @@ pub(super) fn lower_body(
         result: function.result.clone(),
         span: function.span,
         statements: block.statements,
+        is_extern_decl: false,
     })
 }
 

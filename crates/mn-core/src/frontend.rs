@@ -20,7 +20,7 @@ mod parser;
 pub mod project;
 pub use ast::*;
 pub use lexer::{lex, to_en_keyword, to_mn_keyword, Token, TokenKind};
-pub use parser::parse;
+pub use parser::{parse, parse_foreign_imports};
 
 fn error(span: Span, code: &'static str, detail: impl Into<String>) -> Error {
     Error {

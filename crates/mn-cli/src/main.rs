@@ -178,7 +178,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -483,6 +483,116 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 }
                 Err((1, msg))
             }
+        }
+        "bindgen" if args.len() >= 2 => {
+            use std::io::Read as _;
+            let mut want_c = false;
+            let mut want_wit = false;
+            let mut want_wasm = false;
+            let mut want_py = false;
+            let mut want_rs = false;
+            let mut out_dir = Path::new(".").to_path_buf();
+            let mut file_arg: Option<OsString> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].to_str() {
+                    Some("--c") => want_c = true,
+                    Some("--wit") => want_wit = true,
+                    Some("--wasm") => want_wasm = true,
+                    Some("--python") => want_py = true,
+                    Some("--rust") => want_rs = true,
+                    Some("--all") => {
+                        want_c = true;
+                        want_wit = true;
+                        want_wasm = true;
+                        want_py = true;
+                        want_rs = true;
+                    }
+                    Some("-o") => {
+                        i += 1;
+                        let Some(d) = args.get(i) else {
+                            return Err((2, "-o requires an output directory".into()));
+                        };
+                        out_dir = Path::new(d).to_path_buf();
+                    }
+                    _ if file_arg.is_none() => file_arg = Some(args[i].clone()),
+                    _ => return Err((2, usage.to_owned())),
+                }
+                i += 1;
+            }
+            if !want_c && !want_wit && !want_wasm && !want_py && !want_rs {
+                want_c = true;
+                want_wit = true;
+                want_wasm = true;
+                want_py = true;
+                want_rs = true;
+            }
+            let Some(file_os) = file_arg else {
+                return Err((2, usage.to_owned()));
+            };
+            let path = Path::new(&file_os);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            let source = String::from_utf8(bytes)
+                .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("module");
+            let ffi = mn_ffi::FfiModule::from_source(stem, &source).map_err(|e| (1, e))?;
+            fs::create_dir_all(&out_dir).map_err(|e| (2, e.to_string()))?;
+            let mut generated = Vec::new();
+            if want_c {
+                let h = out_dir.join(format!("{}.h", ffi.name));
+                fs::write(&h, mn_ffi::generate_header(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(h.display().to_string());
+                let c = out_dir.join(format!("{}_abi.c", ffi.name));
+                fs::write(&c, mn_ffi::generate_c_impl(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(c.display().to_string());
+            }
+            if want_wit {
+                let wit = out_dir.join(format!("{}.wit", ffi.name));
+                fs::write(&wit, mn_ffi::generate_wit(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(wit.display().to_string());
+            }
+            if want_wasm {
+                let wasm = out_dir.join(format!("{}.wasm", ffi.name));
+                fs::write(&wasm, mn_ffi::emit_wasm(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(wasm.display().to_string());
+                let mjs = out_dir.join(format!("{}.mjs", ffi.name));
+                fs::write(&mjs, mn_ffi::generate_js_wrapper(&ffi))
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(mjs.display().to_string());
+            }
+            if want_py {
+                let py = out_dir.join(format!("{}.py", ffi.name));
+                fs::write(
+                    &py,
+                    mn_ffi::generate_python_ctypes(&ffi).map_err(|e| (1, e))?,
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                generated.push(py.display().to_string());
+            }
+            if want_rs {
+                let rs = out_dir.join(format!("{}_bindings.rs", ffi.name));
+                fs::write(
+                    &rs,
+                    mn_ffi::generate_rust_bindings(&ffi).map_err(|e| (1, e))?,
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                generated.push(rs.display().to_string());
+            }
+            writeln!(std::io::stdout(), "Generated: {}", generated.join(", "))
+                .map_err(|e| (2, e.to_string()))?;
+            Ok(())
         }
         "repl" if args.len() == 1 => {
             use std::io::{BufRead, Write as _};

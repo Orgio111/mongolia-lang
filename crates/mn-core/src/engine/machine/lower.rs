@@ -17,10 +17,14 @@ impl CheckedProgram<'_> {
         let mut functions = Vec::new();
         for f in &self.hir.functions {
             let mut builder = CfgBuilder::new(f.params.clone(), f.result.clone(), f.span);
-            for stmt in &f.statements {
-                builder.lower_statement(stmt, &mut literal, &self.hir)?;
+            if f.is_extern_decl {
+                builder.emit(Op::Unreachable, f.span);
+            } else {
+                for stmt in &f.statements {
+                    builder.lower_statement(stmt, &mut literal, &self.hir)?;
+                }
+                builder.finalize();
             }
-            builder.finalize();
             let (params, result, blocks) = builder.build();
             functions.push(Function {
                 params,

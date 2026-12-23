@@ -9,6 +9,7 @@ path = "src/main.rs"
 [dependencies]
 mn-core = { path = "../mn-core" }
 mn-verify = { path = "../mn-verify" }
+mn-ffi = { path = "../mn-ffi" }
 
 [features]
 mlir = ["mn-core/mlir"]

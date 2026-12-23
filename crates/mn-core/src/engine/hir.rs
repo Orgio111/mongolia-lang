@@ -12,6 +12,7 @@ pub(super) struct Body {
     pub result: Type,
     pub span: Span,
     pub statements: Vec<Statement>,
+    pub is_extern_decl: bool,
 }
 #[derive(Debug)]
 pub(super) struct Block {
@@ -109,7 +110,7 @@ impl Module {
                 &mut active,
                 0,
             )?;
-            if falls && function.result != Type::Unit {
+            if !function.is_extern_decl && falls && function.result != Type::Unit {
                 return Err(bad());
             }
         }

@@ -1426,9 +1426,152 @@ pub(super) fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
             program.push(f);
             continue;
         }
+        if parser.current().kind == TokenKind::Word("extern".into()) {
+            program.push(parser.parse_extern_fn()?);
+            continue;
+        }
         program.push(parser.function()?);
     }
     Ok(program)
+}
+
+impl Parser {
+    #[inline(never)]
+    fn parse_extern_fn(&mut self) -> Result<Function, Error> {
+        let start = self.current().span.start;
+        if !self.word("extern") {
+            return Err(self.fail("expected extern or гадаад"));
+        }
+        let abi = match self.bump().kind {
+            TokenKind::Str(s) => s,
+            _ => return Err(self.fail("expected ABI string such as \"C\" after extern")),
+        };
+        if abi != "C" {
+            return Err(error(
+                self.current().span,
+                "E_FFI",
+                format!("unsupported extern ABI \"{abi}\"; only \"C\" is supported"),
+            ));
+        }
+        if !self.word("fn") {
+            return Err(self.fail("expected fn or функц after extern \"C\""));
+        }
+        let name = self.ident()?;
+        self.expect('(')?;
+        let mut params = Vec::new();
+        if !self.symbol(')') {
+            loop {
+                let p = self.ident()?;
+                self.expect(':')?;
+                let t = self.ty()?;
+                params.push((p, t));
+                if self.symbol(')') {
+                    break;
+                }
+                self.expect(',')?;
+            }
+        }
+        let result = if self.current().kind == TokenKind::Arrow {
+            self.bump();
+            self.ty()?
+        } else {
+            Type::Unit
+        };
+        let contracts = self.parse_contracts()?;
+        if self.symbol(';') {
+            let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+            return Ok(Function {
+                name,
+                params,
+                result,
+                body: Vec::new(),
+                span: Span { start, end },
+                meta: super::FunctionMeta {
+                    contracts,
+                    abi: Some(abi),
+                    is_extern_decl: true,
+                    ..Default::default()
+                },
+            });
+        }
+        let saved_shadow = std::mem::take(&mut self.local_shadow);
+        let saved_comptime = self.comptime.vars.clone();
+        for (p, _) in &params {
+            self.local_shadow.push(p.clone());
+        }
+        let body = self.block()?;
+        self.local_shadow = saved_shadow;
+        self.comptime.vars = saved_comptime;
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+        Ok(Function {
+            name,
+            params,
+            result,
+            body,
+            span: Span { start, end },
+            meta: super::FunctionMeta {
+                contracts,
+                abi: Some(abi),
+                is_extern_decl: false,
+                ..Default::default()
+            },
+        })
+    }
+}
+
+/// Extract `import "py:..." [as alias];`, `import "rust:..." [as alias];`, or `import "c:..." [as alias];`
+/// declarations from `.mn` source without failing on non-MN targets.
+pub fn parse_foreign_imports(source: &str) -> Result<Vec<super::ForeignImport>, Error> {
+    let tokens = lex(source)?;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < tokens.len() {
+        if matches!(&tokens[i].kind, TokenKind::Word(w) if w == "import") {
+            if let TokenKind::Str(spec) = &tokens[i + 1].kind {
+                let span = tokens[i].span;
+                let (target, module) = spec.split_once(':').ok_or_else(|| {
+                    error(
+                        tokens[i + 1].span,
+                        "E_FFI",
+                        format!("foreign import \"{spec}\" must start with py:, rust:, or c:"),
+                    )
+                })?;
+                if !matches!(target, "py" | "rust" | "c") || module.is_empty() {
+                    return Err(error(
+                        tokens[i + 1].span,
+                        "E_FFI",
+                        format!("unsupported foreign import target \"{spec}\""),
+                    ));
+                }
+                let mut alias = module
+                    .rsplit(['.', '/', ':'])
+                    .next()
+                    .unwrap_or(module)
+                    .to_owned();
+                let mut j = i + 2;
+                if matches!(tokens.get(j).map(|t| &t.kind), Some(TokenKind::Word(w)) if w == "as") {
+                    if let Some(Token {
+                        kind: TokenKind::Word(a),
+                        ..
+                    }) = tokens.get(j + 1)
+                    {
+                        alias = a.clone();
+                        j += 2;
+                    }
+                }
+                out.push(super::ForeignImport {
+                    target: target.to_owned(),
+                    module: module.to_owned(),
+                    alias,
+                    span,
+                });
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1437,7 +1580,7 @@ mod bench_tests;
 
 // Keep the original single-file path for monomorphic Phase 12 programs.
 pub(super) fn extended(tokens: &[Token]) -> bool {
-    tokens.windows(2).any(|p| matches!(&p[0].kind, TokenKind::Word(n) if matches!(n.as_str(),"pub"|"import"|"impl"|"trait"|"struct"|"enum"|"for"))
+    tokens.windows(2).any(|p| matches!(&p[0].kind, TokenKind::Word(n) if matches!(n.as_str(),"pub"|"import"|"impl"|"trait"|"struct"|"enum"|"for"|"extern"))
        || (matches!(&p[0].kind,TokenKind::Word(n) if n=="module" || n=="модуль") && matches!(p[1].kind,TokenKind::Word(_)))
        || (matches!(&p[0].kind,TokenKind::Word(n) if n!="Tensor") && p[1].kind==TokenKind::Symbol('<'))
        || (p[0].kind==TokenKind::Symbol(':') && p[1].kind==TokenKind::Symbol(':')))

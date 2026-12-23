@@ -502,6 +502,13 @@ impl<'ast> Machine<'_, 'ast> {
             .map(|&(_, f)| f)
             .or_else(|| self.derivatives.get(name))
             .ok_or_else(|| error(span, "E_NAME", "function unavailable"))?;
+        if function.meta.is_extern_decl {
+            return Err(error(
+                span,
+                "E_FFI",
+                format!("extern function '{name}' requires native FFI binding"),
+            ));
+        }
         let mut env = Scope::new();
         for ((name, ty), value) in function.params.iter().zip(args) {
             let value = if super::checker::is_numeric_type(ty) {

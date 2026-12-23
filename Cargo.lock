@@ -77,6 +77,7 @@ name = "mn-cli"
 version = "0.4.0-dev.3"
 dependencies = [
  "mn-core",
+ "mn-ffi",
  "mn-verify",
 ]
 
@@ -88,6 +89,13 @@ dependencies = [
  "unicode-ident",
  "unicode-normalization",
  "unicode-script",
+]
+
+[[package]]
+name = "mn-ffi"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-core",
 ]
 
 [[package]]

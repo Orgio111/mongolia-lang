@@ -80,6 +80,13 @@ pub struct FunctionMeta {
     pub kernel_tile: Option<(usize, usize)>,
     pub ad_attr: Option<AdAttr>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignImport {
+    pub target: String,
+    pub module: String,
+    pub alias: String,
+    pub span: Span,
+}
 pub type Program = Vec<Function>;
 #[derive(Clone, Debug)]
 pub struct Function {
