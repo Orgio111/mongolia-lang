@@ -103,8 +103,14 @@ impl Parser {
                 "bf16" => Ok(Type::BF16),
                 "bool" => Ok(Type::Bool),
                 "string" => Ok(Type::String),
+                "BitSlice" => Ok(Type::VectorU8),
                 "Array" | "Vec" | "Map" | "Set" | "Option" | "Result" => {
-                    self.expect('<')?;
+                    let close_ch = if self.symbol('[') {
+                        ']'
+                    } else {
+                        self.expect('<')?;
+                        '>'
+                    };
                     let is_str_map = s == "Map" && self.word("string");
                     let is_vec_u8 = s == "Vec" && self.word("u8");
                     if !is_str_map && !is_vec_u8 && !self.word("i64") {
@@ -148,11 +154,14 @@ impl Parser {
                             }
                         }
                     };
-                    self.expect('>')?;
+                    self.expect(close_ch)?;
                     Ok(ty)
                 }
                 "Tensor" => {
-                    self.expect('<')?;
+                    let bracket = self.symbol('[');
+                    if !bracket {
+                        self.expect('<')?;
+                    }
                     let elem = if self.word("f64") {
                         0u8
                     } else if self.word("bf16") {
@@ -163,6 +172,23 @@ impl Parser {
                         return Err(self.fail("tensors require f64, bf16 or f16 elements"));
                     };
                     self.expect(',')?;
+                    if bracket {
+                        if self.symbol(']') {
+                            if elem != 0 {
+                                return Err(self.fail("dynamic tensors require f64 elements"));
+                            }
+                            return Ok(Type::TensorDyn);
+                        }
+                        let m = self.dimension()?;
+                        self.expect(',')?;
+                        let n = self.dimension()?;
+                        self.expect(']')?;
+                        return Ok(match elem {
+                            1 => Type::TensorBF16(m, n),
+                            2 => Type::TensorFP16(m, n),
+                            _ => Type::Tensor(m, n),
+                        });
+                    }
                     if self.symbol(']') {
                         // TensorDyn: runtime-shaped tensor (rank <= 4). f64 only.
                         if elem != 0 {
@@ -412,7 +438,16 @@ impl Parser {
             self.expect(')')?;
             Stmt::Print(e)
         } else {
-            Stmt::Expr(self.expr(0)?)
+            let e = self.expr(0)?;
+            if let ExprKind::Call(ref name, ref mut args) = e.kind.clone() {
+                if name == "$pipe_print" && args.len() == 1 {
+                    Stmt::Print(args.remove(0))
+                } else {
+                    Stmt::Expr(e)
+                }
+            } else {
+                Stmt::Expr(e)
+            }
         };
         self.expect(';')?;
         Ok(stmt)
@@ -570,6 +605,212 @@ impl Parser {
         }
         Ok(args)
     }
+    #[inline(never)]
+    fn parse_match_bits(&mut self) -> Result<ExprKind, Error> {
+        let scrutinee = self.expr(0)?;
+        self.expect('{')?;
+        let mut arms = Vec::new();
+        while !self.symbol('}') {
+            if self.current().kind == TokenKind::Eof {
+                return Err(self.fail("missing closing brace in match_bits"));
+            }
+            let arm_start = self.current().span.start;
+            let segments = if matches!(&self.current().kind, TokenKind::Word(w) if w == "_") {
+                self.bump();
+                None
+            } else {
+                self.expect('<')?;
+                self.expect('<')?;
+                let mut segs = Vec::new();
+                while !(self.current().kind == TokenKind::Symbol('>')
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .is_some_and(|tk| tk.kind == TokenKind::Symbol('>')))
+                {
+                    if self.current().kind == TokenKind::Eof {
+                        return Err(self.fail("unclosed <<...>> bit pattern"));
+                    }
+                    let tok = self.bump();
+                    match tok.kind {
+                        TokenKind::Number(num) => {
+                            let value = num.parse::<i64>().map_err(|_| {
+                                error(tok.span, "E_NUMBER", "invalid bit literal")
+                            })?;
+                            self.expect(':')?;
+                            let wtok = self.bump();
+                            let TokenKind::Number(ws) = wtok.kind else {
+                                return Err(error(wtok.span, "E_PARSE", "expected bit width"));
+                            };
+                            let bits = ws
+                                .parse::<usize>()
+                                .ok()
+                                .filter(|b| (1..=63).contains(b))
+                                .ok_or_else(|| {
+                                    error(wtok.span, "E_PARSE", "bit width must be in 1..=63")
+                                })?;
+                            segs.push(super::BitSegment::Literal { value, bits });
+                        }
+                        TokenKind::Word(name) => {
+                            self.expect(':')?;
+                            if matches!(&self.current().kind, TokenKind::Word(w) if w == "bytes") {
+                                self.bump();
+                                segs.push(super::BitSegment::TailBytes { name });
+                            } else {
+                                let wtok = self.bump();
+                                let TokenKind::Number(ws) = wtok.kind else {
+                                    return Err(error(
+                                        wtok.span,
+                                        "E_PARSE",
+                                        "expected bit width or bytes",
+                                    ));
+                                };
+                                let bits = ws
+                                    .parse::<usize>()
+                                    .ok()
+                                    .filter(|b| (1..=63).contains(b))
+                                    .ok_or_else(|| {
+                                        error(wtok.span, "E_PARSE", "bit width must be in 1..=63")
+                                    })?;
+                                segs.push(super::BitSegment::Bind { name, bits });
+                            }
+                        }
+                        _ => {
+                            return Err(error(
+                                tok.span,
+                                "E_PARSE",
+                                "expected bit pattern segment",
+                            ))
+                        }
+                    }
+                    if !self.symbol(',') {
+                        break;
+                    }
+                }
+                self.expect('>')?;
+                self.expect('>')?;
+                Some(segs)
+            };
+            self.expect('=')?;
+            self.expect('>')?;
+            let body = self.expr(0)?;
+            let arm_end = body.span.end;
+            arms.push(super::BitMatchArm {
+                segments,
+                body,
+                span: Span {
+                    start: arm_start,
+                    end: arm_end,
+                },
+            });
+            if !self.symbol(',') {
+                self.expect('}')?;
+                break;
+            }
+        }
+        Ok(ExprKind::MatchBits(Box::new(scrutinee), arms))
+    }
+    #[inline(never)]
+    fn parse_match_expr(&mut self) -> Result<ExprKind, Error> {
+        let scrutinee = self.expr(0)?;
+        self.expect('{')?;
+        let is_value_match = matches!(
+            self.current().kind,
+            TokenKind::Word(ref w) if matches!(w.as_str(), "Some" | "None" | "Ok" | "Err")
+        );
+        if is_value_match {
+            let mut arms = Vec::new();
+            while !self.symbol('}') {
+                if self.current().kind == TokenKind::Eof {
+                    return Err(self.fail("missing closing brace in match"));
+                }
+                let a_start = self.current().span.start;
+                let tag = self.ident()?;
+                let pattern = match tag.as_str() {
+                    "Some" => {
+                        self.expect('(')?;
+                        let bind = self.ident()?;
+                        self.expect(')')?;
+                        super::ValuePattern::Some(bind)
+                    }
+                    "None" => {
+                        if self.symbol('(') {
+                            self.expect(')')?;
+                        }
+                        super::ValuePattern::None
+                    }
+                    "Ok" => {
+                        self.expect('(')?;
+                        let bind = self.ident()?;
+                        self.expect(')')?;
+                        super::ValuePattern::Ok(bind)
+                    }
+                    "Err" => {
+                        self.expect('(')?;
+                        let bind = self.ident()?;
+                        self.expect(')')?;
+                        super::ValuePattern::Err(bind)
+                    }
+                    _ => return Err(self.fail("expected Some, None, Ok, or Err")),
+                };
+                self.expect('=')?;
+                self.expect('>')?;
+                let body = self.expr(0)?;
+                let a_end = body.span.end;
+                arms.push(super::MatchValueArm {
+                    pattern,
+                    body,
+                    span: Span {
+                        start: a_start,
+                        end: a_end,
+                    },
+                });
+                if !self.symbol(',') {
+                    self.expect('}')?;
+                    break;
+                }
+            }
+            Ok(ExprKind::MatchValue(Box::new(scrutinee), arms))
+        } else {
+            let arm = |p: &mut Parser| -> Result<(String, String), Error> {
+                let member = p.ident()?;
+                p.expect('(')?;
+                let binding = p.ident()?;
+                p.expect(')')?;
+                p.expect('=')?;
+                p.expect('>')?;
+                let mut handler = p.ident()?;
+                while p.symbol(':') {
+                    p.expect(':')?;
+                    handler.push_str("::");
+                    handler.push_str(&p.ident()?);
+                }
+                p.expect('(')?;
+                let arg = p.ident()?;
+                p.expect(')')?;
+                if arg != binding {
+                    return Err(p.fail("arm must pass its pattern binding"));
+                }
+                Ok((member, handler))
+            };
+            let mut arms = Vec::new();
+            loop {
+                if arms.len() >= 1000 {
+                    return Err(self.fail("match arm limit exceeded"));
+                }
+                arms.push(arm(self)?);
+                if self.symbol(',') {
+                    if self.current().kind == TokenKind::Symbol('}') {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            self.expect('}')?;
+            Ok(ExprKind::Match(Box::new(scrutinee), arms))
+        }
+    }
     fn expression(&mut self, min: u8) -> Result<Expr, Error> {
         let t = self.bump();
         let start = t.span.start;
@@ -630,56 +871,9 @@ impl Parser {
                 };
                 ExprKind::Cast(ty, Box::new(x))
             }
-            TokenKind::Word(s)
-                if matches!(s.as_str(), "match" | "тохируулах")
-                    && matches!(self.current().kind, TokenKind::Word(_)) =>
-            {
-                let origin = self.current().span;
-                let source = self.ident()?;
-                self.expect('{')?;
-                let arm = |p: &mut Parser| -> Result<(String, String), Error> {
-                    let member = p.ident()?;
-                    p.expect('(')?;
-                    let binding = p.ident()?;
-                    p.expect(')')?;
-                    p.expect('=')?;
-                    p.expect('>')?;
-                    let mut handler = p.ident()?;
-                    while p.symbol(':') {
-                        p.expect(':')?;
-                        handler.push_str("::");
-                        handler.push_str(&p.ident()?);
-                    }
-                    p.expect('(')?;
-                    let arg = p.ident()?;
-                    p.expect(')')?;
-                    if arg != binding {
-                        return Err(p.fail("arm must pass its pattern binding"));
-                    }
-                    Ok((member, handler))
-                };
-                let mut arms = Vec::new();
-                loop {
-                    if arms.len() >= 1000 {
-                        return Err(self.fail("match arm limit exceeded"));
-                    }
-                    arms.push(arm(self)?);
-                    if self.symbol(',') {
-                        if self.current().kind == TokenKind::Symbol('}') {
-                            break;
-                        }
-                        continue;
-                    }
-                    break;
-                }
-                self.expect('}')?;
-                ExprKind::Match(
-                    Box::new(Expr {
-                        kind: ExprKind::Var(source),
-                        span: origin,
-                    }),
-                    arms,
-                )
+            TokenKind::Word(s) if s == "match_bits" => self.parse_match_bits()?,
+            TokenKind::Word(s) if matches!(s.as_str(), "match" | "тохируулах") => {
+                self.parse_match_expr()?
             }
             TokenKind::Word(mut s)
                 if !reserved(&s)
@@ -827,6 +1021,66 @@ impl Parser {
             let mut two_char = false;
             fn kind_at(p: &Parser, i: usize) -> Option<&TokenKind> {
                 p.tokens.get(i).map(|t| &t.kind)
+            }
+            if self.current().kind == TokenKind::Pipe {
+                if 2 < min {
+                    break;
+                }
+                self.bump();
+                // Allow `x |> print` or `x |> print()` (and Mongolian `хэвлэх`/`хэвлэ`)
+                let rhs = if self.word("print") {
+                    let p_span = self.tokens[self.pos - 1].span;
+                    if self.symbol('(') {
+                        self.expect(')')?;
+                    }
+                    Expr {
+                        kind: ExprKind::Call("$pipe_print".into(), Vec::new()),
+                        span: p_span,
+                    }
+                } else {
+                    self.expr(3)?
+                };
+                let span = Span {
+                    start: left.span.start,
+                    end: rhs.span.end,
+                };
+                left = match rhs.kind {
+                    ExprKind::Call(name, mut args) => {
+                        args.insert(0, left);
+                        Expr {
+                            kind: ExprKind::Call(name, args),
+                            span,
+                        }
+                    }
+                    ExprKind::Builtin(b, mut args) => {
+                        args.insert(0, left);
+                        Expr {
+                            kind: ExprKind::Builtin(b, args),
+                            span,
+                        }
+                    }
+                    ExprKind::Var(name) => {
+                        if let Some(b) = Builtin::named(&name) {
+                            Expr {
+                                kind: ExprKind::Builtin(b, vec![left]),
+                                span,
+                            }
+                        } else {
+                            Expr {
+                                kind: ExprKind::Call(name, vec![left]),
+                                span,
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(error(
+                            rhs.span,
+                            "E_PARSE",
+                            "right-hand side of |> must be a function call or identifier",
+                        ))
+                    }
+                };
+                continue;
             }
             let (op, prec) = match self.current().kind {
                 TokenKind::Symbol(c @ ('+' | '-')) => (c, 10),

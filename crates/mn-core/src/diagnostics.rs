@@ -188,6 +188,61 @@ pub fn render_detail(error: &Error, lang: &str) -> String {
     };
     format!("{category}: {detail}")
 }
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn render_json(source: &str, file: &str, error: &Error, lang: &str) -> String {
+    let start = error.span.start.min(source.len());
+    let start = (0..=start)
+        .rev()
+        .find(|&i| source.is_char_boundary(i))
+        .unwrap_or(0);
+    let end = error.span.end.min(source.len());
+    let prefix = &source[..start];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    let snippet = source[start..].split('\n').next().unwrap_or("");
+    let detail = render_detail(error, lang);
+    let hint = match error.code {
+        "E_EXHAUSTIVE" => "Add all missing enum/Option/Result arms or a wildcard '_' arm.",
+        "E_SHAPE" => "Ensure inner matrix dimensions or tensor shapes match.",
+        "E_SCRIPT" => "Use either Latin or Cyrillic exclusively within a single identifier.",
+        "E_CONFUSABLE" => "Rename one of the visually confusable Latin/Cyrillic identifiers.",
+        "E_TYPE" => "Check expected operand/return types or add an explicit cast.",
+        "E_CONTRACT" => "Add a 'requires' precondition or tighten arithmetic bounds.",
+        "E_ALLOCATOR" => "Use @heap/@ram for dynamic or string values and @gpu for tensors.",
+        _ => "Inspect the source span and message for the required fix.",
+    };
+    format!(
+        "{{\"severity\":\"error\",\"code\":\"{}\",\"file\":\"{}\",\"lang\":\"{}\",\"line\":{},\"column\":{},\"span\":{{\"start\":{},\"end\":{}}},\"message\":\"{}\",\"snippet\":\"{}\",\"hint\":\"{}\"}}",
+        json_escape(error.code),
+        json_escape(file),
+        json_escape(lang),
+        line,
+        column,
+        start,
+        end,
+        json_escape(&detail),
+        json_escape(snippet),
+        json_escape(hint),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +259,7 @@ mod tests {
             render_detail(&error, "mn"),
             "[2, 3] @ [2, 2]: дотоод хэмжээсүүд 3 ба 2 хоорондоо тохирохгүй"
         );
+        let j = render_json("fn main(){}", "test.mn", &error, "en");
+        assert!(j.contains("\"code\":\"E_SHAPE\"") && j.contains("\"line\":1"));
     }
 }

@@ -72,7 +72,9 @@ operations! {
 54 Args "std::process::args" (0),
 55 Exit "std::process::exit" (1),
 56 ReadFile "std::io::read_file" (1),
-57 WriteFile "std::io::write_file" (2)
+57 WriteFile "std::io::write_file" (2),
+58 BitExtract "std::bits::extract" (3),
+59 BitSliceTail "std::bits::slice_from" (2)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -80,7 +82,10 @@ impl Builtin {
         let ty = match (self, args) {
             (Assert, [Bool]) | (Exit, [I64]) => Unit,
             (StrMap, []) | (Put, [MapStrI64, String, I64]) => MapStrI64,
-            (Lookup, [MapStrI64, String]) | (Get, [VectorU8, I64]) => OptionI64,
+            (Lookup, [MapStrI64, String])
+            | (Get, [VectorU8, I64])
+            | (BitExtract, [VectorU8, I64, I64]) => OptionI64,
+            (BitSliceTail, [VectorU8, I64]) => VectorU8,
             (Length, [MapStrI64 | VectorU8]) => I64,
             (ByteVec | Args, [])
             | (ToBytes, [VectorI64])

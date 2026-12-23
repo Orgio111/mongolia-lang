@@ -11,6 +11,7 @@ mod hir;
 mod host;
 pub use host::{clear_host_directory, run_with_args, set_host_directory};
 pub mod machine;
+mod match_lower;
 #[cfg(all(unix, target_endian = "little"))]
 pub mod resident;
 mod runtime;

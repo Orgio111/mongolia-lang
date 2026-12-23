@@ -123,7 +123,7 @@ impl Sources {
             if !units.contains_key(&i.path) {
                 let contents = match i.path.as_str() {
                     "std::collections" | "std::string" | "std::error" | "std::hardware"
-                    | "std::io" | "std::process" => {
+                    | "std::io" | "std::process" | "std::bits" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),
@@ -445,6 +445,49 @@ fn resolve(
                 *handler = f.id.clone();
             }
             result.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
+        }
+        ExprKind::MatchValue(scrutinee, arms) => {
+            let st = resolve(scrutinee, module, scopes, env, names, depth + 1)?;
+            let mut result_ty: Option<Type> = None;
+            for arm in arms {
+                let mut inner = env.clone();
+                match &arm.pattern {
+                    super::ValuePattern::Some(name) | super::ValuePattern::Ok(name) => {
+                        inner.insert(name.clone(), Type::I64);
+                    }
+                    super::ValuePattern::Err(name) => {
+                        inner.insert(name.clone(), Type::I64);
+                    }
+                    super::ValuePattern::None => {}
+                }
+                let t = resolve(&mut arm.body, module, scopes, &inner, names, depth + 1)?;
+                result_ty = Some(t);
+            }
+            let _ = st;
+            result_ty.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
+        }
+        ExprKind::MatchBits(scrutinee, arms) => {
+            let _ = resolve(scrutinee, module, scopes, env, names, depth + 1)?;
+            let mut result_ty: Option<Type> = None;
+            for arm in arms {
+                let mut inner = env.clone();
+                if let Some(segs) = &arm.segments {
+                    for seg in segs {
+                        match seg {
+                            super::BitSegment::Bind { name, .. } => {
+                                inner.insert(name.clone(), Type::I64);
+                            }
+                            super::BitSegment::TailBytes { name } => {
+                                inner.insert(name.clone(), Type::VectorU8);
+                            }
+                            super::BitSegment::Literal { .. } => {}
+                        }
+                    }
+                }
+                let t = resolve(&mut arm.body, module, scopes, &inner, names, depth + 1)?;
+                result_ty = Some(t);
+            }
+            result_ty.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
         }
         ExprKind::Data(op, layout, args) => {
             let types = args.iter_mut().map(nested).collect::<Result<Vec<_>, _>>()?;

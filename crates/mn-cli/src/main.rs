@@ -90,37 +90,39 @@ mod native;
 mod project;
 mod scaffold;
 
-fn format_source(source: &str) -> Option<String> {
-    let tokens = frontend::lex(source).ok()?;
-    let mut out = String::with_capacity(source.len());
-    let mut prev_end: Option<usize> = None;
-    for pair in tokens.windows(2) {
-        let (a, b) = (pair[0].span.end, pair[1].span.start);
-        let gap = &source[a..b];
-        // rebuild from original slices, collapsing multi-space gaps on same line
-        let start = prev_end.unwrap_or(0);
-        let _ = start;
-        out.push_str(&source[prev_end.unwrap_or(0)..a]);
-        if gap.len() > 1
-            && gap.bytes().all(|v| v == b' ')
-            && pair[1].kind != frontend::TokenKind::Eof
-        {
-            out.push(' ');
-        } else {
-            out.push_str(gap);
-        }
-        prev_end = Some(b);
-    }
-    if let Some(tok) = tokens.last() {
-        out.push_str(&source[tok.span.start..tok.span.end]);
-    }
-    Some(out)
-}
 fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
     execute_with_root(args, None)
 }
 fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8, String)> {
     let mut args = args;
+    let mut error_format_json = false;
+    if let Some(i) = args.iter().position(|a| {
+        a == "--error-format"
+            || a.to_str()
+                .is_some_and(|s| s.starts_with("--error-format="))
+    }) {
+        let val = if let Some(s) = args[i].to_str().and_then(|s| s.strip_prefix("--error-format="))
+        {
+            let owned = s.to_owned();
+            args.remove(i);
+            owned
+        } else {
+            if i + 1 >= args.len() {
+                return Err((2, "--error-format requires text or json".into()));
+            }
+            let owned = args
+                .remove(i + 1)
+                .into_string()
+                .map_err(|_| (2, "--error-format requires text or json".to_owned()))?;
+            args.remove(i);
+            owned
+        };
+        match val.as_str() {
+            "json" => error_format_json = true,
+            "text" => error_format_json = false,
+            _ => return Err((2, "--error-format requires text or json".into())),
+        }
+    }
     let mut lang = "en".to_owned();
     if let Some(i) = args.iter().position(|a| a == "--lang") {
         if i + 1 >= args.len() {
@@ -317,10 +319,26 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 .map_err(|e| (2, e.to_string()))?;
             Ok(())
         }
-        "fmt" if args.len() == 2 || (args.len() == 3 && args[2] == "--check") => {
+        "fmt" if args.len() >= 2 => {
             use std::io::Read as _;
-            let check_only = args.len() == 3;
-            let path = Path::new(&args[1]);
+            let mut check_only = false;
+            let mut to_stdout = false;
+            let mut target = frontend::ScriptTarget::Preserve;
+            let mut file_arg: Option<OsString> = None;
+            for a in args.iter().skip(1) {
+                match a.to_str() {
+                    Some("--check") => check_only = true,
+                    Some("--stdout") => to_stdout = true,
+                    Some("--to-mn") => target = frontend::ScriptTarget::ToMn,
+                    Some("--to-en") => target = frontend::ScriptTarget::ToEn,
+                    _ if file_arg.is_none() => file_arg = Some(a.clone()),
+                    _ => return Err((2, usage.to_owned())),
+                }
+            }
+            let Some(file_os) = file_arg else {
+                return Err((2, usage.to_owned()));
+            };
+            let path = Path::new(&file_os);
             let mut bytes = Vec::new();
             fs::File::open(path)
                 .map_err(|e| (2, e.to_string()))?
@@ -339,12 +357,24 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     ),
                 )
             })?;
-            let formatted = format_source(&source)
-                .ok_or_else(|| (1, "E_LEX: cannot format malformed source".to_string()))?;
+            let formatted = frontend::format_source(&source, target)
+                .map_err(|e| {
+                    if error_format_json {
+                        (1, mn_core::diagnostics::render_json(&source, &path.display().to_string(), &e, &lang))
+                    } else {
+                        (1, format!("{}: {}", e.code, e.detail))
+                    }
+                })?;
             if check_only {
                 if formatted != source {
                     return Err((1, "formatting differs".into()));
                 }
+                return Ok(());
+            }
+            if to_stdout {
+                std::io::stdout()
+                    .write_all(formatted.as_bytes())
+                    .map_err(|e| (2, e.to_string()))?;
                 return Ok(());
             }
             if formatted != source {
@@ -534,12 +564,23 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             let program = sources.parse(source, |module| project::read(directory, module));
             let diag = |e: frontend::Error| {
                 let message = if let Some((module, src, local)) = sources.locate(&e) {
-                    let detail = diagnostic(src, &local, &lang);
-                    if module.is_empty() {
-                        detail
+                    if error_format_json {
+                        let fname = if module.is_empty() {
+                            entry.display().to_string()
+                        } else {
+                            module.replace("::", "/") + ".mn"
+                        };
+                        mn_core::diagnostics::render_json(src, &fname, &local, &lang)
                     } else {
-                        format!("{}: {detail}", module.replace("::", "/") + ".mn")
+                        let detail = diagnostic(src, &local, &lang);
+                        if module.is_empty() {
+                            detail
+                        } else {
+                            format!("{}: {detail}", module.replace("::", "/") + ".mn")
+                        }
                     }
+                } else if error_format_json {
+                    mn_core::diagnostics::render_json("", &entry.display().to_string(), &e, &lang)
                 } else {
                     diagnostic("", &e, &lang)
                 };

@@ -751,6 +751,145 @@ impl<'ast> Machine<'_, 'ast> {
                 let (arm, payload) = values::select(v, &mut self.fuel, &expr.span)?;
                 self.call(&arms[arm].1, vec![payload], depth + 1, &expr.span)
             }
+            ExprKind::MatchValue(x, arms) => {
+                let v = self.eval(x, env, depth + 1)?;
+                let mark = env.mark();
+                let res = match v {
+                    Value::Maybe(Some(val)) => {
+                        let arm = arms
+                            .iter()
+                            .find(|a| matches!(a.pattern, crate::frontend::ValuePattern::Some(_)))
+                            .ok_or_else(|| error(&expr.span, "E_EXHAUSTIVE", "missing Some arm"))?;
+                        if let crate::frontend::ValuePattern::Some(ref name) = arm.pattern {
+                            env.bind(name, Value::Int(val), &arm.span)?;
+                        }
+                        self.eval(&arm.body, env, depth + 1)
+                    }
+                    Value::Maybe(None) => {
+                        let arm = arms
+                            .iter()
+                            .find(|a| matches!(a.pattern, crate::frontend::ValuePattern::None))
+                            .ok_or_else(|| error(&expr.span, "E_EXHAUSTIVE", "missing None arm"))?;
+                        self.eval(&arm.body, env, depth + 1)
+                    }
+                    Value::Outcome(Ok(val)) => {
+                        let arm = arms
+                            .iter()
+                            .find(|a| matches!(a.pattern, crate::frontend::ValuePattern::Ok(_)))
+                            .ok_or_else(|| error(&expr.span, "E_EXHAUSTIVE", "missing Ok arm"))?;
+                        if let crate::frontend::ValuePattern::Ok(ref name) = arm.pattern {
+                            env.bind(name, Value::Int(val), &arm.span)?;
+                        }
+                        self.eval(&arm.body, env, depth + 1)
+                    }
+                    Value::Outcome(Err(code)) => {
+                        let arm = arms
+                            .iter()
+                            .find(|a| matches!(a.pattern, crate::frontend::ValuePattern::Err(_)))
+                            .ok_or_else(|| error(&expr.span, "E_EXHAUSTIVE", "missing Err arm"))?;
+                        if let crate::frontend::ValuePattern::Err(ref name) = arm.pattern {
+                            env.bind(name, Value::Int(code), &arm.span)?;
+                        }
+                        self.eval(&arm.body, env, depth + 1)
+                    }
+                    _ => Err(error(
+                        &expr.span,
+                        "E_TYPE",
+                        "match requires Option or Result",
+                    )),
+                };
+                env.restore(mark);
+                res
+            }
+            ExprKind::MatchBits(x, arms) => {
+                let Value::Bytes(bytes) = self.eval(x, env, depth + 1)? else {
+                    return Err(error(
+                        &expr.span,
+                        "E_TYPE",
+                        "match_bits requires BitSlice / Vec<u8>",
+                    ));
+                };
+                let extract = |bit_off: usize, width: usize| -> Option<i64> {
+                    let end = bit_off.checked_add(width)?;
+                    if end > bytes.len().saturating_mul(8) || width == 0 || width > 63 {
+                        return None;
+                    }
+                    let mut acc: i64 = 0;
+                    for b_idx in bit_off..end {
+                        let byte = bytes[b_idx / 8];
+                        let shift = 7 - (b_idx % 8);
+                        acc = (acc << 1) | (((byte >> shift) & 1) as i64);
+                    }
+                    Some(acc)
+                };
+                let mut matched_val = None;
+                for arm in arms {
+                    let Some(segs) = &arm.segments else {
+                        continue;
+                    };
+                    let mut bit_cursor = 0usize;
+                    let mut ok = true;
+                    let mut binds: Vec<(&str, Value<'_>)> = Vec::new();
+                    for seg in segs {
+                        match seg {
+                            crate::frontend::BitSegment::Literal { value, bits } => {
+                                if extract(bit_cursor, *bits) != Some(*value) {
+                                    ok = false;
+                                    break;
+                                }
+                                bit_cursor += *bits;
+                            }
+                            crate::frontend::BitSegment::Bind { name, bits } => {
+                                let Some(val) = extract(bit_cursor, *bits) else {
+                                    ok = false;
+                                    break;
+                                };
+                                binds.push((name.as_str(), Value::Int(val)));
+                                bit_cursor += *bits;
+                            }
+                            crate::frontend::BitSegment::TailBytes { name } => {
+                                if !bit_cursor.is_multiple_of(8) {
+                                    return Err(error(
+                                        &arm.span,
+                                        "E_PARSE",
+                                        ":bytes tail must start on an 8-bit boundary",
+                                    ));
+                                }
+                                let off = (bit_cursor / 8).min(bytes.len());
+                                binds.push((
+                                    name.as_str(),
+                                    Value::Bytes(std::rc::Rc::new(bytes[off..].to_vec())),
+                                ));
+                            }
+                        }
+                    }
+                    if ok {
+                        let mark = env.mark();
+                        for (n, v) in binds {
+                            env.bind(n, v, &arm.span)?;
+                        }
+                        let r = self.eval(&arm.body, env, depth + 1);
+                        env.restore(mark);
+                        matched_val = Some(r?);
+                        break;
+                    }
+                }
+                if let Some(v) = matched_val {
+                    Ok(v)
+                } else {
+                    let wild = arms
+                        .iter()
+                        .find(|a| a.segments.is_none())
+                        .ok_or_else(|| {
+                            error(
+                                &expr.span,
+                                "E_EXHAUSTIVE",
+                                "match_bits requires a wildcard '_' fallback arm",
+                            )
+                        })?;
+                    self.eval(&wild.body, env, depth + 1)
+                }
+            }
             ExprKind::Data(op, _, args) => {
                 let mut values = Vec::new();
                 values.try_reserve_exact(args.len()).map_err(|_| {

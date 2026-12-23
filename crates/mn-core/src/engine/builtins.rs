@@ -387,6 +387,39 @@ pub(super) fn apply_on<'a>(
                 .into(),
         ),
         (HwNvcc, []) => V::Bool(hardware_profile().nvcc_present),
+        (BitExtract, [V::Bytes(bytes), V::Int(bit_off), V::Int(width)]) => {
+            if *bit_off < 0 || *width <= 0 || *width > 63 {
+                return Ok(V::Maybe(None));
+            }
+            let start_bit = *bit_off as usize;
+            let n_bits = *width as usize;
+            let Some(end_bit) = start_bit.checked_add(n_bits) else {
+                return Ok(V::Maybe(None));
+            };
+            let total_bits = bytes.len().saturating_mul(8);
+            if end_bit > total_bits {
+                return Ok(V::Maybe(None));
+            }
+            fuel.tick(n_bits, span)?;
+            let mut acc: i64 = 0;
+            for b_idx in start_bit..end_bit {
+                let byte = bytes[b_idx / 8];
+                let shift = 7 - (b_idx % 8);
+                let bit = ((byte >> shift) & 1) as i64;
+                acc = (acc << 1) | bit;
+            }
+            V::Maybe(Some(acc))
+        }
+        (BitSliceTail, [V::Bytes(bytes), V::Int(byte_off)]) => {
+            if *byte_off < 0 {
+                return Err(error(span, "E_TYPE", "byte offset must be non-negative"));
+            }
+            let off = (*byte_off as usize).min(bytes.len());
+            fuel.tick(bytes.len() - off, span)?;
+            let mut out = buffer(bytes.len() - off, span)?;
+            out.extend_from_slice(&bytes[off..]);
+            V::Bytes(Rc::new(out))
+        }
         _ => {
             return Err(error(
                 span,

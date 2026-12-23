@@ -62,6 +62,31 @@ pub struct Expr {
     pub span: Span,
 }
 #[derive(Clone, Debug)]
+pub enum ValuePattern {
+    Some(String),
+    None,
+    Ok(String),
+    Err(String),
+}
+#[derive(Clone, Debug)]
+pub struct MatchValueArm {
+    pub pattern: ValuePattern,
+    pub body: Expr,
+    pub span: Span,
+}
+#[derive(Clone, Debug)]
+pub enum BitSegment {
+    Literal { value: i64, bits: usize },
+    Bind { name: String, bits: usize },
+    TailBytes { name: String },
+}
+#[derive(Clone, Debug)]
+pub struct BitMatchArm {
+    pub segments: Option<Vec<BitSegment>>, // None = wildcard `_`
+    pub body: Expr,
+    pub span: Span,
+}
+#[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(i64),
     Float(f64),
@@ -75,6 +100,8 @@ pub enum ExprKind {
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Match(Box<Expr>, Vec<(String, String)>),
+    MatchValue(Box<Expr>, Vec<MatchValueArm>),
+    MatchBits(Box<Expr>, Vec<BitMatchArm>),
     Data(super::DataOp, super::DataType, Vec<Expr>),
     Builtin(super::Builtin, Vec<Expr>),
     Tensor(Vec<Vec<Expr>>),

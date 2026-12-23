@@ -138,7 +138,51 @@ fn lower_block<'a>(
             | Stmt::Let(name, annotation, expr)
             | Stmt::MutLet(name, annotation, expr) => {
                 let mutable = matches!(statement, Stmt::MutLet(..));
-                let inferred = infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
+                let mut preamble = Vec::new();
+                let inferred = match &expr.kind {
+                    ExprKind::MatchValue(scrut, arms) => {
+                        let (op, ty) = super::match_lower::lower_match_value(
+                            scrut,
+                            arms,
+                            expr.span,
+                            &env,
+                            signatures,
+                            requests,
+                            moved,
+                            next_slot,
+                            &mut preamble,
+                            0,
+                        )?;
+                        ops.push(Node {
+                            op,
+                            ty: ty.clone(),
+                            span: expr.span,
+                        });
+                        ty
+                    }
+                    ExprKind::MatchBits(scrut, arms) => {
+                        let (op, ty) = super::match_lower::lower_match_bits(
+                            scrut,
+                            arms,
+                            expr.span,
+                            &env,
+                            signatures,
+                            requests,
+                            moved,
+                            next_slot,
+                            &mut preamble,
+                            0,
+                        )?;
+                        ops.push(Node {
+                            op,
+                            ty: ty.clone(),
+                            span: expr.span,
+                        });
+                        ty
+                    }
+                    _ => infer(expr, &env, signatures, requests, moved, &mut ops, 0)?,
+                };
+                statements.extend(preamble);
                 let propagate = matches!(statement, Stmt::TryLet(..));
                 let mut ty = if propagate {
                     if inferred != result || !matches!(inferred, Type::ResultI64 | Type::OptionI64)
@@ -416,11 +460,55 @@ fn lower_block<'a>(
                 (End::Continue, false)
             }
             Stmt::Return(expr) => {
+                let mut preamble = Vec::new();
                 let ty = if let Some(expr) = expr {
-                    infer(expr, &env, signatures, requests, moved, &mut ops, 0)?
+                    match &expr.kind {
+                        ExprKind::MatchValue(scrut, arms) => {
+                            let (op, ty) = super::match_lower::lower_match_value(
+                                scrut,
+                                arms,
+                                expr.span,
+                                &env,
+                                signatures,
+                                requests,
+                                moved,
+                                next_slot,
+                                &mut preamble,
+                                0,
+                            )?;
+                            ops.push(Node {
+                                op,
+                                ty: ty.clone(),
+                                span: expr.span,
+                            });
+                            ty
+                        }
+                        ExprKind::MatchBits(scrut, arms) => {
+                            let (op, ty) = super::match_lower::lower_match_bits(
+                                scrut,
+                                arms,
+                                expr.span,
+                                &env,
+                                signatures,
+                                requests,
+                                moved,
+                                next_slot,
+                                &mut preamble,
+                                0,
+                            )?;
+                            ops.push(Node {
+                                op,
+                                ty: ty.clone(),
+                                span: expr.span,
+                            });
+                            ty
+                        }
+                        _ => infer(expr, &env, signatures, requests, moved, &mut ops, 0)?,
+                    }
                 } else {
                     Type::Unit
                 };
+                statements.extend(preamble);
                 let origin = expr.as_ref().map_or(&span, |e| &e.span);
                 require_type(&ty, &result, origin)?;
                 if expr.is_some() {
@@ -429,7 +517,51 @@ fn lower_block<'a>(
                 (End::Return(expr.is_some()), false)
             }
             Stmt::Print(expr) | Stmt::Expr(expr) => {
-                infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
+                let mut preamble = Vec::new();
+                match &expr.kind {
+                    ExprKind::MatchValue(scrut, arms) => {
+                        let (op, ty) = super::match_lower::lower_match_value(
+                            scrut,
+                            arms,
+                            expr.span,
+                            &env,
+                            signatures,
+                            requests,
+                            moved,
+                            next_slot,
+                            &mut preamble,
+                            0,
+                        )?;
+                        ops.push(Node {
+                            op,
+                            ty,
+                            span: expr.span,
+                        });
+                    }
+                    ExprKind::MatchBits(scrut, arms) => {
+                        let (op, ty) = super::match_lower::lower_match_bits(
+                            scrut,
+                            arms,
+                            expr.span,
+                            &env,
+                            signatures,
+                            requests,
+                            moved,
+                            next_slot,
+                            &mut preamble,
+                            0,
+                        )?;
+                        ops.push(Node {
+                            op,
+                            ty,
+                            span: expr.span,
+                        });
+                    }
+                    _ => {
+                        infer(expr, &env, signatures, requests, moved, &mut ops, 0)?;
+                    }
+                }
+                statements.extend(preamble);
                 (
                     if matches!(statement, Stmt::Print(_)) {
                         End::Print
@@ -458,7 +590,7 @@ pub(super) fn validate_type(ty: &Type, span: &Span) -> Result<(), Error> {
     }
     Ok(())
 }
-fn require_type(actual: &Type, expected: &Type, span: &Span) -> Result<(), Error> {
+pub(super) fn require_type(actual: &Type, expected: &Type, span: &Span) -> Result<(), Error> {
     if actual == expected {
         Ok(())
     } else {
@@ -829,6 +961,12 @@ fn expr_contains_move(expr: &Expr) -> bool {
             expr_contains_move(value)
         }
         ExprKind::Match(value, _) => expr_contains_move(value),
+        ExprKind::MatchValue(value, arms) => {
+            expr_contains_move(value) || arms.iter().any(|a| expr_contains_move(&a.body))
+        }
+        ExprKind::MatchBits(value, arms) => {
+            expr_contains_move(value) || arms.iter().any(|a| expr_contains_move(&a.body))
+        }
         ExprKind::Tensor(rows) => rows.iter().flatten().any(expr_contains_move),
         ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -866,7 +1004,7 @@ fn block_contains_move(block: &[Stmt]) -> bool {
     })
 }
 
-fn infer(
+pub(super) fn infer(
     expr: &Expr,
     env: &HashMap<&str, (usize, Type, bool)>,
     signatures: &Signatures<'_>,
@@ -1061,6 +1199,13 @@ fn infer(
                 ));
             }
             (Op::Case(a, b), left.result.clone())
+        }
+        ExprKind::MatchValue(..) | ExprKind::MatchBits(..) => {
+            return Err(error(
+                &expr.span,
+                "E_PARSE",
+                "bind match/match_bits result to a let variable, return, or print statement",
+            ));
         }
         ExprKind::Data(op, t, args) => {
             let types = args
