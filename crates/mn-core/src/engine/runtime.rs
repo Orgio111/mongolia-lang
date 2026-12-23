@@ -554,7 +554,14 @@ impl<'ast> Machine<'_, 'ast> {
                             std::ops::ControlFlow::Break(value) => Flow::Return(value),
                         }
                     }
-                    Stmt::Let(name, annotation, expr) | Stmt::MutLet(name, annotation, expr) => {
+                    Stmt::Let(name, annotation, expr)
+                    | Stmt::MutLet(name, annotation, expr)
+                    | Stmt::PlacedLet {
+                        name,
+                        ty: annotation,
+                        expr,
+                        ..
+                    } => {
                         let value = self.eval(expr, env, depth + 1)?;
                         let value = match annotation {
                             Some(ty) if super::checker::is_numeric_type(ty) => {

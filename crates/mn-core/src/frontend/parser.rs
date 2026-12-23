@@ -9,6 +9,8 @@ struct Parser {
     pos: usize,
     depth: usize,
     nodes: usize,
+    comptime: super::ComptimeEnv,
+    local_shadow: Vec<String>,
 }
 
 impl Parser {
@@ -104,6 +106,7 @@ impl Parser {
                 "bool" => Ok(Type::Bool),
                 "string" => Ok(Type::String),
                 "BitSlice" => Ok(Type::VectorU8),
+                "Allocator" => Ok(Type::Allocator),
                 "Array" | "Vec" | "Map" | "Set" | "Option" | "Result" => {
                     let close_ch = if self.symbol('[') {
                         ']'
@@ -119,17 +122,8 @@ impl Parser {
                     let ty = match s.as_str() {
                         "Array" => {
                             self.expect(',')?;
-                            let n = self.bump();
-                            if let TokenKind::Number(n) = n.kind {
-                                Type::Array(
-                                    n.parse()
-                                        .ok()
-                                        .filter(|n| *n <= super::COLLECTION_LIMIT)
-                                        .ok_or_else(|| self.fail("invalid array length"))?,
-                                )
-                            } else {
-                                return Err(self.fail("expected array length"));
-                            }
+                            let n = self.comptime_usize(0, super::COLLECTION_LIMIT, "E_PARSE")?;
+                            Type::Array(n)
                         }
                         "Vec" if is_vec_u8 => Type::VectorU8,
                         "Vec" => Type::VectorI64,
@@ -257,20 +251,143 @@ impl Parser {
             _ => Err(error(token.span, "E_TYPE", "expected type")),
         }
     }
+    #[inline(never)]
+    fn parse_const_atom(&mut self) -> Result<Expr, Error> {
+        let tok = self.bump();
+        let start = tok.span.start;
+        let kind = match tok.kind {
+            TokenKind::Number(s) if !s.contains('.') => {
+                let v = s
+                    .parse::<i64>()
+                    .map_err(|_| error(tok.span, "E_NUMBER", "invalid integer literal"))?;
+                ExprKind::Int(v)
+            }
+            TokenKind::Symbol('(') => {
+                let inner = self.parse_const_add()?;
+                self.expect(')')?;
+                return Ok(inner);
+            }
+            TokenKind::Symbol('-') => ExprKind::Neg(Box::new(self.parse_const_atom()?)),
+            TokenKind::Word(name) if !reserved(&name) => {
+                if self.symbol('(') {
+                    let mut args = Vec::new();
+                    if !self.symbol(')') {
+                        loop {
+                            args.push(self.parse_const_add()?);
+                            if self.symbol(')') {
+                                break;
+                            }
+                            self.expect(',')?;
+                        }
+                    }
+                    ExprKind::Call(name, args)
+                } else {
+                    ExprKind::Var(name)
+                }
+            }
+            _ => {
+                return Err(error(
+                    tok.span,
+                    "E_COMPTIME",
+                    "expected compile-time integer expression",
+                ))
+            }
+        };
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+        Ok(Expr {
+            kind,
+            span: Span { start, end },
+        })
+    }
+    #[inline(never)]
+    fn parse_const_mul(&mut self) -> Result<Expr, Error> {
+        let mut left = self.parse_const_atom()?;
+        while let TokenKind::Symbol(op @ ('*' | '/')) = self.current().kind {
+            self.bump();
+            let right = self.parse_const_atom()?;
+            let span = Span {
+                start: left.span.start,
+                end: right.span.end,
+            };
+            left = Expr {
+                kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+        Ok(left)
+    }
+    #[inline(never)]
+    fn parse_const_add(&mut self) -> Result<Expr, Error> {
+        let mut left = self.parse_const_mul()?;
+        while let TokenKind::Symbol(op @ ('+' | '-')) = self.current().kind {
+            self.bump();
+            let right = self.parse_const_mul()?;
+            let span = Span {
+                start: left.span.start,
+                end: right.span.end,
+            };
+            left = Expr {
+                kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+        Ok(left)
+    }
+    #[inline(never)]
+    fn comptime_usize(
+        &mut self,
+        min: usize,
+        max: usize,
+        range_code: &'static str,
+    ) -> Result<usize, Error> {
+        let expr = self.parse_const_add()?;
+        let val = self.comptime.eval_i64(&expr)?;
+        let n = usize::try_from(val).map_err(|_| {
+            error(
+                expr.span,
+                range_code,
+                format!("dimension must be an integer in {min}..={max}"),
+            )
+        })?;
+        if n < min || n > max {
+            return Err(error(
+                expr.span,
+                range_code,
+                format!("dimension must be an integer in {min}..={max}"),
+            ));
+        }
+        Ok(n)
+    }
     fn dimension(&mut self) -> Result<usize, Error> {
-        let t = self.bump();
-        if let TokenKind::Number(s) = t.kind {
-            if let Ok(n) = s.parse::<usize>() {
-                if n > 0 && n <= 1_000_000 {
-                    return Ok(n);
+        self.comptime_usize(1, 1_000_000, "E_SHAPE").map_err(|mut e| {
+            if e.code == "E_COMPTIME" && e.detail.starts_with("non-comptime identifier") {
+                e.code = "E_SHAPE";
+            }
+            e
+        })
+    }
+    #[inline(never)]
+    fn parse_contracts(&mut self) -> Result<super::Contracts, Error> {
+        let mut contracts = super::Contracts::default();
+        loop {
+            let is_req = self.word("requires");
+            let is_ens = !is_req && self.word("ensures");
+            if !is_req && !is_ens {
+                break;
+            }
+            loop {
+                let cond = self.expr(0)?;
+                if is_req {
+                    contracts.requires.push(cond);
+                } else {
+                    contracts.ensures.push(cond);
+                }
+                if !self.symbol(',') {
+                    break;
                 }
             }
         }
-        Err(error(
-            t.span,
-            "E_SHAPE",
-            "dimension must be an integer in 1..=1000000",
-        ))
+        Ok(contracts)
     }
     fn function(&mut self) -> Result<Function, Error> {
         let start = self.current().span.start;
@@ -301,7 +418,15 @@ impl Parser {
         } else {
             Type::Unit
         };
+        let contracts = self.parse_contracts()?;
+        let saved_shadow = std::mem::take(&mut self.local_shadow);
+        let saved_comptime = self.comptime.vars.clone();
+        for (p, _) in &params {
+            self.local_shadow.push(p.clone());
+        }
         let body = self.block()?;
+        self.local_shadow = saved_shadow;
+        self.comptime.vars = saved_comptime;
         let end = self.tokens[self.pos.saturating_sub(1)].span.end;
         Ok(Function {
             name,
@@ -309,6 +434,10 @@ impl Parser {
             result,
             body,
             span: Span { start, end },
+            meta: super::FunctionMeta {
+                contracts,
+                ..Default::default()
+            },
         })
     }
     fn block(&mut self) -> Result<Vec<Stmt>, Error> {
@@ -403,8 +532,17 @@ impl Parser {
             self.expect(';')?;
             return Ok(Stmt::Continue(span));
         }
-        let stmt = if self.word("let") {
-            let mutable = self.word("mut");
+        let stmt = if self.current().kind == TokenKind::Symbol('@') {
+            self.parse_placed_let()?
+        } else if matches!(&self.current().kind, TokenKind::Word(w) if w == "comptime")
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| matches!(&t.kind, TokenKind::Word(w) if w == "let"))
+        {
+            self.bump(); // comptime
+            self.bump(); // let
+            let start = self.tokens[self.pos - 1].span.start;
             let name = self.ident()?;
             let ty = if self.symbol(':') {
                 Some(self.ty()?)
@@ -413,7 +551,38 @@ impl Parser {
             };
             self.expect('=')?;
             let x = self.expr(0)?;
-            if self.symbol('?') {
+            let val = self.comptime.eval_expr(&x)?;
+            self.comptime.vars.insert(name.clone(), val.clone());
+            self.local_shadow.push(name.clone());
+            Stmt::Let(name, ty, val.into_expr(Span { start, end: x.span.end }))
+        } else if self.word("let") {
+            let placement = if self.current().kind == TokenKind::Symbol('@') {
+                Some(self.parse_placement_tag()?)
+            } else {
+                None
+            };
+            let mutable = self.word("mut");
+            let name = self.ident()?;
+            let start = self.tokens[self.pos - 1].span.start;
+            let ty = if self.symbol(':') {
+                Some(self.ty()?)
+            } else {
+                None
+            };
+            self.expect('=')?;
+            let x = self.expr(0)?;
+            self.local_shadow.push(name.clone());
+            if let Some(placement) = placement {
+                let end = x.span.end;
+                Stmt::PlacedLet {
+                    mutable,
+                    placement,
+                    name,
+                    ty,
+                    expr: x,
+                    span: Span { start, end },
+                }
+            } else if self.symbol('?') {
                 Stmt::TryLet(name, ty, x)
             } else if mutable {
                 Stmt::MutLet(name, ty, x)
@@ -811,6 +980,71 @@ impl Parser {
             Ok(ExprKind::Match(Box::new(scrutinee), arms))
         }
     }
+    #[inline(never)]
+    fn parse_placement_tag(&mut self) -> Result<super::Placement, Error> {
+        let at_tok = self.bump();
+        if at_tok.kind != TokenKind::Symbol('@') {
+            return Err(error(at_tok.span, "E_PARSE", "expected '@'"));
+        }
+        let tok = self.bump();
+        match &tok.kind {
+            TokenKind::Word(w) => match w.as_str() {
+                "stack" | "стек" => Ok(super::Placement::Stack),
+                "arena" | "арена" => Ok(super::Placement::Arena),
+                "heap" | "овоолго" => Ok(super::Placement::Heap),
+                "gpu" | "гпу" => Ok(super::Placement::Gpu),
+                "ram" | "рам" => Ok(super::Placement::Ram),
+                _ => Err(error(
+                    tok.span,
+                    "E_ALLOCATOR",
+                    format!("unknown memory placement '@{w}'"),
+                )),
+            },
+            _ => Err(error(tok.span, "E_ALLOCATOR", "expected placement name after '@'")),
+        }
+    }
+    #[inline(never)]
+    fn parse_placed_let(&mut self) -> Result<Stmt, Error> {
+        let start = self.current().span.start;
+        let placement = self.parse_placement_tag()?;
+        if !self.word("let") {
+            return Err(self.fail("expected 'let' or 'хувьсагч' after placement annotation"));
+        }
+        let mutable = self.word("mut");
+        let name = self.ident()?;
+        let ty = if self.symbol(':') {
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        self.expect('=')?;
+        let expr = self.expr(0)?;
+        self.local_shadow.push(name.clone());
+        let end = expr.span.end;
+        Ok(Stmt::PlacedLet {
+            mutable,
+            placement,
+            name,
+            ty,
+            expr,
+            span: Span { start, end },
+        })
+    }
+    #[inline(never)]
+    fn parse_comptime_expr(&mut self) -> Result<ExprKind, Error> {
+        let inner = if self.symbol('{') {
+            let e = self.expr(0)?;
+            self.expect('}')?;
+            e
+        } else {
+            self.expect('(')?;
+            let e = self.expr(0)?;
+            self.expect(')')?;
+            e
+        };
+        let val = self.comptime.eval_expr(&inner)?;
+        Ok(val.into_expr(inner.span).kind)
+    }
     fn expression(&mut self, min: u8) -> Result<Expr, Error> {
         let t = self.bump();
         let start = t.span.start;
@@ -871,6 +1105,7 @@ impl Parser {
                 };
                 ExprKind::Cast(ty, Box::new(x))
             }
+            TokenKind::Word(s) if s == "comptime" => self.parse_comptime_expr()?,
             TokenKind::Word(s) if s == "match_bits" => self.parse_match_bits()?,
             TokenKind::Word(s) if matches!(s.as_str(), "match" | "тохируулах") => {
                 self.parse_match_expr()?
@@ -934,6 +1169,12 @@ impl Parser {
                     return Err(error(t.span, "E_AD", "expected grad(function)(input)"));
                 } else if s == "None" {
                     ExprKind::Builtin(Builtin::NoneInt, Vec::new())
+                } else if !self.local_shadow.iter().any(|l| l == &s) {
+                    if let Some(val) = self.comptime.vars.get(&s) {
+                        val.clone().into_expr(t.span).kind
+                    } else {
+                        ExprKind::Var(s)
+                    }
                 } else {
                     ExprKind::Var(s)
                 }
@@ -1161,9 +1402,30 @@ pub(super) fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
         pos: 0,
         depth: 0,
         nodes: 0,
+        comptime: super::ComptimeEnv::default(),
+        local_shadow: Vec::new(),
     };
     let mut program = Vec::new();
     while parser.current().kind != TokenKind::Eof {
+        if parser.word("comptime") {
+            if parser.word("let") {
+                let name = parser.ident()?;
+                if parser.symbol(':') {
+                    let _ = parser.ty()?;
+                }
+                parser.expect('=')?;
+                let expr = parser.expr(0)?;
+                parser.expect(';')?;
+                let val = parser.comptime.eval_expr(&expr)?;
+                parser.comptime.vars.insert(name, val);
+                continue;
+            }
+            let mut f = parser.function()?;
+            f.meta.is_comptime = true;
+            parser.comptime.fns.insert(f.name.clone(), f.clone());
+            program.push(f);
+            continue;
+        }
         program.push(parser.function()?);
     }
     Ok(program)

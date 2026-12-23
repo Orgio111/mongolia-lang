@@ -46,6 +46,39 @@ pub enum Type {
     /// dimensions; shape is checked at runtime (E_SHAPE). Rank <= 4,
     /// elements <= MAX_ELEMENTS, enforced by the runtime allocator.
     TensorDyn,
+    /// Explicit memory allocator handle (std::mem::stack/arena/heap/gpu/ram).
+    Allocator,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placement {
+    #[default]
+    Default,
+    Stack,
+    Arena,
+    Heap,
+    Gpu,
+    Ram,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdAttr {
+    Grad,
+    NoGrad,
+    Checkpoint,
+    Freeze,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Contracts {
+    pub requires: Vec<Expr>,
+    pub ensures: Vec<Expr>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct FunctionMeta {
+    pub contracts: Contracts,
+    pub abi: Option<String>,
+    pub is_extern_decl: bool,
+    pub is_comptime: bool,
+    pub kernel_tile: Option<(usize, usize)>,
+    pub ad_attr: Option<AdAttr>,
 }
 pub type Program = Vec<Function>;
 #[derive(Clone, Debug)]
@@ -55,6 +88,7 @@ pub struct Function {
     pub result: Type,
     pub body: Vec<Stmt>,
     pub span: Span,
+    pub meta: FunctionMeta,
 }
 #[derive(Clone, Debug)]
 pub struct Expr {
@@ -111,6 +145,14 @@ pub enum Stmt {
     Each(Expr, String),
     Let(String, Option<Type>, Expr),
     MutLet(String, Option<Type>, Expr),
+    PlacedLet {
+        mutable: bool,
+        placement: Placement,
+        name: String,
+        ty: Option<Type>,
+        expr: Expr,
+        span: Span,
+    },
     Assign(String, Expr, Span),
     TryLet(String, Option<Type>, Expr),
     If {

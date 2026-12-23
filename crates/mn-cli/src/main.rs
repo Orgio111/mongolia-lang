@@ -178,7 +178,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -383,6 +383,106 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 fs::rename(&tmp, path).map_err(|e| (2, e.to_string()))?;
             }
             Ok(())
+        }
+        "verify-contracts" if args.len() == 2 => {
+            use std::io::Read as _;
+            let path = Path::new(&args[1]);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            if bytes.len() > frontend::MAX_SOURCE_BYTES {
+                return Err((1, "E_LIMIT: source exceeds 1 MiB limit".into()));
+            }
+            let source = String::from_utf8(bytes)
+                .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+            let directory = root.or_else(|| path.parent()).unwrap_or(Path::new("."));
+            let mut sources = frontend::project::Sources::default();
+            let program = sources
+                .parse(source.clone(), |module| project::read(directory, module))
+                .map_err(|e| {
+                    if error_format_json {
+                        (
+                            1,
+                            mn_core::diagnostics::render_json(
+                                &source,
+                                &path.display().to_string(),
+                                &e,
+                                &lang,
+                            ),
+                        )
+                    } else {
+                        (1, diagnostic(&source, &e, &lang))
+                    }
+                })?;
+            let report = mn_verify::verify_program(&program);
+            if report.is_ok() {
+                writeln!(
+                    std::io::stdout(),
+                    "{}",
+                    if error_format_json {
+                        format!(
+                            "{{\"status\":\"ok\",\"functions_checked\":{},\"contracts_checked\":{},\"eliminated_bounds_checks\":{},\"violations\":[]}}",
+                            report.functions_checked,
+                            report.contracts_checked,
+                            report.eliminated_bounds_checks
+                        )
+                    } else {
+                        format!(
+                            "OK: functions={} contracts={} eliminated_bounds_checks={}",
+                            report.functions_checked,
+                            report.contracts_checked,
+                            report.eliminated_bounds_checks
+                        )
+                    }
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                Ok(())
+            } else if error_format_json {
+                let items: Vec<String> = report
+                    .violations
+                    .iter()
+                    .map(|v| {
+                        let fe = frontend::Error {
+                            span: v.span,
+                            code: v.code,
+                            detail: v.detail.clone(),
+                        };
+                        mn_core::diagnostics::render_json(
+                            &source,
+                            &path.display().to_string(),
+                            &fe,
+                            &lang,
+                        )
+                    })
+                    .collect();
+                Err((
+                    1,
+                    format!(
+                        "{{\"status\":\"failed\",\"functions_checked\":{},\"contracts_checked\":{},\"eliminated_bounds_checks\":{},\"violations\":[{}]}}",
+                        report.functions_checked,
+                        report.contracts_checked,
+                        report.eliminated_bounds_checks,
+                        items.join(",")
+                    ),
+                ))
+            } else {
+                let mut msg = String::new();
+                for v in &report.violations {
+                    let fe = frontend::Error {
+                        span: v.span,
+                        code: v.code,
+                        detail: v.detail.clone(),
+                    };
+                    if !msg.is_empty() {
+                        msg.push('\n');
+                    }
+                    msg.push_str(&diagnostic(&source, &fe, &lang));
+                }
+                Err((1, msg))
+            }
         }
         "repl" if args.len() == 1 => {
             use std::io::{BufRead, Write as _};
@@ -598,6 +698,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     body: Vec::new(),
                     result: frontend::Type::Unit,
                     span: frontend::Span::default(),
+                    meta: Default::default(),
                 });
             }
             let checked = engine::validate(&p).map_err(diag)?;

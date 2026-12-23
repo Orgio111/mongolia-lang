@@ -136,8 +136,20 @@ fn lower_block<'a>(
         let (end, falls) = match statement {
             Stmt::TryLet(name, annotation, expr)
             | Stmt::Let(name, annotation, expr)
-            | Stmt::MutLet(name, annotation, expr) => {
-                let mutable = matches!(statement, Stmt::MutLet(..));
+            | Stmt::MutLet(name, annotation, expr)
+            | Stmt::PlacedLet {
+                name,
+                ty: annotation,
+                expr,
+                ..
+            } => {
+                let (mutable, placement) = match statement {
+                    Stmt::MutLet(..) => (true, crate::frontend::Placement::Default),
+                    Stmt::PlacedLet {
+                        mutable, placement, ..
+                    } => (*mutable, *placement),
+                    _ => (false, crate::frontend::Placement::Default),
+                };
                 let mut preamble = Vec::new();
                 let inferred = match &expr.kind {
                     ExprKind::MatchValue(scrut, arms) => {
@@ -238,6 +250,38 @@ fn lower_block<'a>(
                             ));
                         }
                     }
+                }
+                match placement {
+                    crate::frontend::Placement::Gpu
+                        if matches!(
+                            ty,
+                            Type::String | Type::MapI64 | Type::MapStrI64 | Type::SetI64
+                        ) =>
+                    {
+                        return Err(error(
+                            &expr.span,
+                            "E_ALLOCATOR",
+                            format!("@gpu placement does not support {ty:?}"),
+                        ));
+                    }
+                    crate::frontend::Placement::Stack => {
+                        let too_large = matches!(
+                            ty,
+                            Type::TensorDyn | Type::MapI64 | Type::MapStrI64 | Type::SetI64
+                        ) || matches!(
+                            ty,
+                            Type::Tensor(r, c) | Type::TensorBF16(r, c) | Type::TensorFP16(r, c)
+                                if r.saturating_mul(c) > 256
+                        );
+                        if too_large {
+                            return Err(error(
+                                &expr.span,
+                                "E_ALLOCATOR",
+                                format!("@stack placement rejects large or dynamic type {ty:?}"),
+                            ));
+                        }
+                    }
+                    _ => {}
                 }
                 if !declared.insert(name.as_str()) {
                     return Err(error(
@@ -979,9 +1023,10 @@ fn expr_contains_move(expr: &Expr) -> bool {
 fn block_contains_move(block: &[Stmt]) -> bool {
     block.iter().any(|statement| match statement {
         Stmt::Each(sequence, _) => expr_contains_move(sequence),
-        Stmt::Let(_, _, expr) | Stmt::TryLet(_, _, expr) | Stmt::MutLet(_, _, expr) => {
-            expr_contains_move(expr)
-        }
+        Stmt::Let(_, _, expr)
+        | Stmt::TryLet(_, _, expr)
+        | Stmt::MutLet(_, _, expr)
+        | Stmt::PlacedLet { expr, .. } => expr_contains_move(expr),
         Stmt::Assign(_, expr, _) => expr_contains_move(expr),
         Stmt::If {
             condition,

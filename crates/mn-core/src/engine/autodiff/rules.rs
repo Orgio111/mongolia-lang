@@ -354,6 +354,7 @@ pub(super) fn generate(
         result,
         body: emitter.body,
         span: emitter.span,
+        meta: Default::default(),
     })
 }
 

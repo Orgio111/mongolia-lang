@@ -123,7 +123,7 @@ impl Sources {
             if !units.contains_key(&i.path) {
                 let contents = match i.path.as_str() {
                     "std::collections" | "std::string" | "std::error" | "std::hardware"
-                    | "std::io" | "std::process" | "std::bits" => {
+                    | "std::io" | "std::process" | "std::bits" | "std::mem" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),
@@ -312,6 +312,15 @@ fn resolve_statements(
                         ty
                     },
                 );
+            }
+            Stmt::PlacedLet {
+                name, ty, expr, ..
+            } => {
+                if let Some(ann) = ty {
+                    names.resolve(ann, module, expr.span)?;
+                }
+                let inferred = resolve(expr, module, scopes, &local, names, 0)?;
+                local.insert(name.clone(), inferred);
             }
             Stmt::Assign(_, e, _) => {
                 resolve(e, module, scopes, &local, names, 0)?;

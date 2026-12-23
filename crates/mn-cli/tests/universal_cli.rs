@@ -56,3 +56,41 @@ fn error_format_json_via_cli() {
     assert!(stderr.contains("\"code\":\"E_NAME\""), "{stderr}");
     assert!(stderr.contains("\"line\":2"), "{stderr}");
 }
+
+#[test]
+fn verify_contracts_via_cli() {
+    let ok_src = r#"
+fn safe_div(a: i64, b: i64) -> i64
+    requires a >= 0, a <= 100, b >= 1, b <= 10
+    ensures result >= 0
+{
+    return a / b;
+}
+fn main() { print(safe_div(20, 4)); }
+"#;
+    let p_ok = temp_file("ok_contract.mn", ok_src);
+    let out_ok = Command::new(env!("CARGO_BIN_EXE_mn"))
+        .args(["verify-contracts", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(p_ok);
+    assert!(out_ok.status.success(), "{out_ok:?}");
+    let stdout = String::from_utf8(out_ok.stdout).unwrap();
+    assert!(stdout.contains("OK: functions=2 contracts=5"), "{stdout}");
+
+    let bad_src = "fn bad(a: i64, b: i64) -> i64 requires a >= 0 { return a / b; } fn main() {}";
+    let p_bad = temp_file("bad_contract.mn", bad_src);
+    let out_bad = Command::new(env!("CARGO_BIN_EXE_mn"))
+        .args([
+            "verify-contracts",
+            p_bad.to_str().unwrap(),
+            "--error-format=json",
+        ])
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(p_bad);
+    assert_eq!(out_bad.status.code(), Some(1));
+    let stderr = String::from_utf8(out_bad.stderr).unwrap();
+    assert!(stderr.contains("E_CONTRACT_DIV_ZERO"), "{stderr}");
+}
+

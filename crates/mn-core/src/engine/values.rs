@@ -49,6 +49,8 @@ pub(super) enum Value<'ast> {
     },
     /// N02/N03 runtime-shaped tensor (rank 1..=4) with shared-buffer views.
     Dyn(tensor::TensorData),
+    /// Explicit memory allocator handle: 0=stack, 1=arena, 2=heap, 3=gpu, 4=ram.
+    Allocator(u8),
     #[cfg(all(unix, target_endian = "little"))]
     Cuda(std::rc::Rc<super::machine::cuda::Buffer>, bool),
 }
@@ -74,6 +76,16 @@ impl Value<'_> {
         match self {
             #[cfg(all(unix, target_endian = "little"))]
             Self::Cuda(..) => return Err(error(span, "E_CUDA", "tensor requires materialization")),
+            Self::Allocator(kind) => {
+                let label = match kind {
+                    0 => "Allocator(stack)",
+                    1 => "Allocator(arena)",
+                    2 => "Allocator(heap)",
+                    3 => "Allocator(gpu)",
+                    _ => "Allocator(ram)",
+                };
+                append(label)?
+            }
             Self::Int(v) => append(&v.to_string())?,
             Self::I8(v) => append(&v.to_string())?,
             Self::I16(v) => append(&v.to_string())?,

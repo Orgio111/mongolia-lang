@@ -127,6 +127,8 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
         depth: 0,
         nodes: 0,
         substitution: None,
+        comptime: crate::frontend::ComptimeEnv::default(),
+        local_shadow: Vec::new(),
     };
     let mut u = Unit::default();
     if p.word("module") || p.word("модуль") {
@@ -182,6 +184,38 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
                 "E_LIMIT",
                 "module specialization limit exceeded",
             ));
+        }
+        if p.word("comptime") {
+            if p.word("let") {
+                let name = p.ident()?;
+                if p.symbol(':') {
+                    let _ = p.ty()?;
+                }
+                p.expect('=')?;
+                let expr = p.expr(0)?;
+                p.expect(';')?;
+                let val = p.comptime.eval_expr(&expr)?;
+                p.comptime.vars.insert(name, val);
+                continue;
+            }
+            let mut f = p.function()?;
+            f.meta.is_comptime = true;
+            if !names.insert(f.name.clone()) {
+                return Err(error(
+                    span,
+                    "E_DUPLICATE",
+                    format!("duplicate function {}", f.name),
+                ));
+            }
+            p.comptime.fns.insert(f.name.clone(), f.clone());
+            u.functions.push(Candidate {
+                f,
+                public: false,
+                arguments: None,
+                bounds: Vec::new(),
+                implementation: None,
+            });
+            continue;
         }
         let public = p.word("pub");
         if p.word("fn") {

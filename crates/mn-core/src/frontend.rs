@@ -10,6 +10,8 @@ mod data;
 pub use data::{DataOp, DataType, Scalar};
 mod builtin;
 pub use builtin::{Builtin, COLLECTION_LIMIT};
+mod comptime;
+pub use comptime::{ComptimeEnv, ComptimeVal};
 mod format;
 pub use format::{format_source, ScriptTarget};
 mod lexer;

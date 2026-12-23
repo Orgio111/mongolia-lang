@@ -420,6 +420,19 @@ pub(super) fn apply_on<'a>(
             out.extend_from_slice(&bytes[off..]);
             V::Bytes(Rc::new(out))
         }
+        (MemStack, []) => V::Allocator(0),
+        (MemArena, []) => V::Allocator(1),
+        (MemHeap, []) => V::Allocator(2),
+        (MemGpu, []) => V::Allocator(3),
+        (MemRam, []) => V::Allocator(4),
+        (MemAllocVec, [V::Allocator(_), V::Int(n)]) => {
+            let len = usize::try_from(*n)
+                .map_err(|_| error(span, "E_ALLOCATOR", "allocation length must be non-negative"))?;
+            let mut data = buffer(len, span)?;
+            fuel.tick(len, span)?;
+            data.resize(len, 0);
+            V::Seq(Rc::new(data))
+        }
         _ => {
             return Err(error(
                 span,

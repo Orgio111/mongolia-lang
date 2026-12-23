@@ -77,6 +77,7 @@ name = "mn-cli"
 version = "0.4.0-dev.3"
 dependencies = [
  "mn-core",
+ "mn-verify",
 ]
 
 [[package]]
@@ -101,6 +102,13 @@ dependencies = [
 
 [[package]]
 name = "mn-train"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-core",
+]
+
+[[package]]
+name = "mn-verify"
 version = "0.4.0-dev.3"
 dependencies = [
  "mn-core",

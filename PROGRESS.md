@@ -4,7 +4,7 @@
 
 - [x] Stage 0: Repo audit, branch creation, `docs/ARCHITECTURE_RFC.md`, `docs/DECISIONS.md`, `PROGRESS.md`, `SKILL.md`, `AGENTS.md` addendum
 - [x] Stage 1: Dual-script formatter (`--to-mn` / `--to-en`), `|>` pipe, `BitSlice` (`match_bits`), exhaustive `Option`/`Result` match, `--error-format=json` (`universal_stage1` 5/5, `universal_cli` 2/2, `mn-core` lib 86/86, `mn-train` 99/99, clippy 0 warnings)
-- [ ] Stage 2: `comptime` evaluator, `Allocator` & `@stack/@arena/@heap/@gpu/@ram`, `mn-verify` (`requires`/`ensures` + bounds-check elimination)
+- [x] Stage 2: `comptime` evaluator, `Allocator` & `@stack/@arena/@heap/@gpu/@ram`, `mn-verify` (`requires`/`ensures` + bounds-check elimination) (`universal_stage2` 4/4, `contracts` 3/3, `c11` 8/8, `mn-cli` 22/22, clippy 0 warnings)
 - [ ] Stage 3: `mn-ffi` (`extern "C"`, C `.h`/`.c`, Wasm `.wit`/`.mjs`/`.wasm`, Python/Rust bridges, `mn bindgen`)
 - [ ] Stage 4: `mn-cache` (SHA-256 HIR cache), `SIMD`/`f8_e4m3`/`i4`/`trit`, tile `kernel`, `@grad/@no_grad/@checkpoint/@freeze`, `Channel`/`spawn`, `std::ai::structured`
 - [ ] Stage 5: 5 bilingual examples (`examples/universal/`), full `cargo test --workspace` & `cargo clippy`, `SKILL.md` finalization, `MORNING_REPORT.md`

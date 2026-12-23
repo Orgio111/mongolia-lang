@@ -231,6 +231,7 @@ fn type_label(t: &frontend::Type) -> String {
         frontend::Type::TensorDyn => "Tensor<f64,[]>".into(),
         frontend::Type::VectorU8 => "Vec<u8>".into(),
         frontend::Type::MapStrI64 => "Map<string,i64>".into(),
+        frontend::Type::Allocator => "Allocator".into(),
     }
 }
 #[allow(clippy::type_complexity)]

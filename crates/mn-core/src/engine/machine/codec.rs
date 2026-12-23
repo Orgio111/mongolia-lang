@@ -38,6 +38,7 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         Type::TensorFP16(..) => 25,
         Type::MapStrI64 => 26,
         Type::VectorU8 => 27,
+        Type::Allocator => 28,
         Type::Named(..) => return Err(invalid("unresolved nominal type")),
     });
     if let Type::Data(layout) = t {
@@ -125,6 +126,7 @@ impl<'a> Reader<'a> {
             25 => Type::TensorFP16(self.word()?, self.word()?),
             26 => Type::MapStrI64,
             27 => Type::VectorU8,
+            28 => Type::Allocator,
             _ => return Err(invalid("unknown type")),
         })
     }
@@ -228,6 +230,13 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
         {
             version = version.max(15);
         }
+        if f.params
+            .iter()
+            .chain([&f.result])
+            .any(|t| matches!(t, Type::Allocator))
+        {
+            version = version.max(18);
+        }
         for inst in f.blocks.iter().flatten() {
             if let Op::Builtin(id, _) = inst.op {
                 use crate::frontend::Builtin::*;
@@ -236,7 +245,10 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     Some(ByteVec | ToBytes | FromBytes) => 15,
                     Some(Args | Exit) => 16,
                     Some(ReadFile | WriteFile) => 17,
-                    Some(BitExtract | BitSliceTail) => 18,
+                    Some(
+                        BitExtract | BitSliceTail | MemStack | MemArena | MemHeap | MemGpu
+                        | MemRam | MemAllocVec,
+                    ) => 18,
                     _ => 1,
                 });
             }

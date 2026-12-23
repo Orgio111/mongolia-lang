@@ -74,13 +74,21 @@ operations! {
 56 ReadFile "std::io::read_file" (1),
 57 WriteFile "std::io::write_file" (2),
 58 BitExtract "std::bits::extract" (3),
-59 BitSliceTail "std::bits::slice_from" (2)
+59 BitSliceTail "std::bits::slice_from" (2),
+60 MemStack "std::mem::stack" (0),
+61 MemArena "std::mem::arena" (0),
+62 MemHeap "std::mem::heap" (0),
+63 MemGpu "std::mem::gpu" (0),
+64 MemRam "std::mem::ram" (0),
+65 MemAllocVec "std::mem::alloc_vec" (2)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
         use Builtin::*;
         let ty = match (self, args) {
             (Assert, [Bool]) | (Exit, [I64]) => Unit,
+            (MemStack | MemArena | MemHeap | MemGpu | MemRam, []) => Allocator,
+            (MemAllocVec, [Allocator, I64]) => VectorI64,
             (StrMap, []) | (Put, [MapStrI64, String, I64]) => MapStrI64,
             (Lookup, [MapStrI64, String])
             | (Get, [VectorU8, I64])
