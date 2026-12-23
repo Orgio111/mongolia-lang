@@ -10,3 +10,10 @@ __pycache__/
 
 # separate duplicate checkout, not part of this repository
 /actions-runner/
+
+# OMNI-PEB generated artifacts
+/rust_core/target/
+/checkpoints/
+*.oslot
+.pytest_cache/
+/benchmarks/omni_results/

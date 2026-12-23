@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "description": "OMNI-PEB structured Tier-2 concept graph for VSA combinatorial synthesis (M5) and Sleep Cycle consolidation (M7)",
+  "concepts": [
+    {
+      "id": "rolling_hash",
+      "name": "Rolling Hash (FastCDC Gear)",
+      "name_mn": "Эргэлдэгч хэш (FastCDC Gear)",
+      "domain": "systems",
+      "keywords": ["hash", "shift-invariant", "boundary", "content-defined"],
+      "formula": "h_t = (h_{t-1} << 1) + G[b_t]",
+      "primitive": "gear_hash_stream",
+      "verified": true,
+      "embedding_seed": 101
+    },
+    {
+      "id": "utf8_boundary_guard",
+      "name": "UTF-8 Safe Boundary Guard",
+      "name_mn": "UTF-8 аюулгүй зааг хамгаалалт",
+      "domain": "text_encoding",
+      "keywords": ["cyrillic", "utf8", "lossless", "codepoint"],
+      "formula": "step(b) in {1,2,3,4} preserving valid multibyte sequences",
+      "primitive": "utf8_safe_chunk",
+      "verified": true,
+      "embedding_seed": 102
+    },
+    {
+      "id": "delta_compression",
+      "name": "Delta-Tile Sparse Compression",
+      "name_mn": "Зөрүү-хавтангийн сийрэг шахалт",
+      "domain": "vision_io",
+      "keywords": ["delta", "frame-diff", "sparse", "tile"],
+      "formula": "emit(tile) iff ||F_t - F_{t-1}||_2 > eps",
+      "primitive": "delta_diff_records",
+      "verified": true,
+      "embedding_seed": 103
+    },
+    {
+      "id": "ring_buffer",
+      "name": "Bounded Ring Buffer",
+      "name_mn": "Хязгаарлагдмал цагираг буфер",
+      "domain": "data_structures",
+      "keywords": ["fixed-memory", "fifo", "sliding-window", "o1"],
+      "formula": "idx = (head + offset) mod capacity",
+      "primitive": "fixed_window_buffer",
+      "verified": true,
+      "embedding_seed": 104
+    },
+    {
+      "id": "hebbian_plasticity",
+      "name": "Local Hebbian Plasticity",
+      "name_mn": "Локал Хебб уян хатан шинэчлэлт",
+      "domain": "neuro_ai",
+      "keywords": ["online-learning", "error-driven", "backprop-free", "synapse"],
+      "formula": "dW = eta * e * (f'(Wx) * x)^T - gamma * W",
+      "primitive": "local_error_update",
+      "verified": true,
+      "embedding_seed": 105
+    },
+    {
+      "id": "exponential_decay",
+      "name": "Homeostatic Exponential Decay",
+      "name_mn": "Гомеостатик экспоненциал сулрал",
+      "domain": "control",
+      "keywords": ["stability", "forgetting", "regularization", "damping"],
+      "formula": "x_t = alpha * x_{t-1} + (1 - alpha) * u_t",
+      "primitive": "ema_filter",
+      "verified": true,
+      "embedding_seed": 106
+    },
+    {
+      "id": "ternary_quantization",
+      "name": "1.58-bit Ternary Quantization",
+      "name_mn": "1.58-битийн гурвалсан квантчилал",
+      "domain": "efficiency",
+      "keywords": ["bitnet", "compression", "ste", "addition-only"],
+      "formula": "W_q = clip(round(W / (mean(|W|) + eps)), -1, 1)",
+      "primitive": "ternary_pack_eval",
+      "verified": true,
+      "embedding_seed": 107
+    },
+    {
+      "id": "predictive_coding",
+      "name": "Predictive Coding Equilibrium",
+      "name_mn": "Таамаглагч кодчилолын тэнцвэр",
+      "domain": "neuro_ai",
+      "keywords": ["free-energy", "settling", "sparsity", "feedback"],
+      "formula": "E(s) = 0.5 * sum(||e_l||^2 / sigma_l^2) + lambda * ||s||_1",
+      "primitive": "iterative_error_settle",
+      "verified": true,
+      "embedding_seed": 108
+    }
+  ],
+  "edges": [
+    {"from": "rolling_hash", "to": "utf8_boundary_guard", "relation": "composed_in_syncslot", "weight": 0.95},
+    {"from": "delta_compression", "to": "ring_buffer", "relation": "streams_into_window", "weight": 0.88},
+    {"from": "hebbian_plasticity", "to": "exponential_decay", "relation": "stabilized_by", "weight": 0.92},
+    {"from": "predictive_coding", "to": "hebbian_plasticity", "relation": "drives_error_for", "weight": 0.96},
+    {"from": "predictive_coding", "to": "ternary_quantization", "relation": "compressed_with", "weight": 0.84},
+    {"from": "rolling_hash", "to": "delta_compression", "relation": "deduplicates_tiles", "weight": 0.82},
+    {"from": "exponential_decay", "to": "ring_buffer", "relation": "weights_history", "weight": 0.80}
+  ],
+  "synthesized_concepts": []
+}
