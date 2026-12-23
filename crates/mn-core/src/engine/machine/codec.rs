@@ -236,6 +236,10 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     Some(ByteVec | ToBytes | FromBytes) => 15,
                     Some(Args | Exit) => 16,
                     Some(ReadFile | WriteFile) => 17,
+                    Some(
+                        SetAt | Append | Slice | FileExists | RemoveFile | MakeDir | MonotonicNs
+                        | UnixMs | OsRandom,
+                    ) => 18,
                     _ => 1,
                 });
             }
@@ -436,6 +440,7 @@ impl Executable {
             b"MNBC\x0f\x00" => 15,
             b"MNBC\x10\x00" => 16,
             b"MNBC\x11\x00" => 17,
+            b"MNBC\x12\x00" => 18,
             _ => return Err(invalid("unknown bytecode magic or version")),
         };
         let entry = r.word()?;
@@ -549,6 +554,9 @@ impl Executable {
         }
         if version == 17 && required < 17 {
             return Err(invalid("MNBC 17 requires a host file IO primitive"));
+        }
+        if version == 18 && required < 18 {
+            return Err(invalid("MNBC 18 requires a self-host runtime primitive"));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

@@ -175,7 +175,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             optimize = false;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
     mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
@@ -198,6 +198,79 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             )
             .map_err(|e| (2, e.to_string()))?;
             Ok(())
+        }
+        "bootstrap" if args.len() >= 2 => {
+            let requested = Path::new(&args[1]);
+            let mut boot_root = Path::new(".");
+            let mut pass_args: Vec<String> = Vec::new();
+            let mut idx = 2;
+            while idx < args.len() {
+                if args[idx] == "--root" {
+                    idx += 1;
+                    let Some(r) = args.get(idx) else {
+                        return Err((2, "--root requires a directory".into()));
+                    };
+                    boot_root = Path::new(r);
+                    idx += 1;
+                } else if args[idx] == "--" {
+                    idx += 1;
+                    for a in &args[idx..] {
+                        let s = a
+                            .to_str()
+                            .ok_or_else(|| (2, "bootstrap arguments must be valid UTF-8".into()))?;
+                        pass_args.push(s.to_owned());
+                    }
+                    break;
+                } else {
+                    return Err((2, usage.to_owned()));
+                }
+            }
+            let entry = project::entry(requested, "run")?;
+            let mut bytes = Vec::new();
+            fs::File::open(&entry)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            if bytes.len() > frontend::MAX_SOURCE_BYTES {
+                return Err((1, "E_LIMIT: source exceeds 1 MiB limit".into()));
+            }
+            let source = String::from_utf8(bytes).map_err(|e| {
+                (
+                    1,
+                    format!(
+                        "E_UTF8: invalid UTF-8 at byte {}",
+                        e.utf8_error().valid_up_to()
+                    ),
+                )
+            })?;
+            let directory = root.or_else(|| entry.parent()).unwrap_or(Path::new("."));
+            let mut sources = frontend::project::Sources::default();
+            let program = sources.parse(source, |module| project::read(directory, module));
+            let diag = |e: frontend::Error| {
+                let message = if let Some((module, src, local)) = sources.locate(&e) {
+                    let detail = diagnostic(src, &local, &lang);
+                    if module.is_empty() {
+                        detail
+                    } else {
+                        format!("{}: {detail}", module.replace("::", "/") + ".mn")
+                    }
+                } else {
+                    diagnostic("", &e, &lang)
+                };
+                (1, message)
+            };
+            let p = program.map_err(diag)?;
+            let out = engine::run_bootstrap(
+                &p,
+                boot_root,
+                &pass_args,
+                engine::BootstrapBudget::default(),
+            )
+            .map_err(diag)?;
+            std::io::stdout()
+                .write_all(out.as_bytes())
+                .map_err(|e| (2, e.to_string()))
         }
         "hardware" if args.len() <= 2 => {
             let profile = mn_core::hardware::detect(std::time::Duration::from_secs(5));

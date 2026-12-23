@@ -1,0 +1,18 @@
+module std::fs;
+import std::io as io;
+
+pub fn read_bytes(path: string) -> Vec<u8> {
+    return io::read_file(path);
+}
+pub fn write_bytes(path: string, data: Vec<u8>) -> bool {
+    return io::write_file(path, data);
+}
+pub fn file_exists(path: string) -> bool {
+    return std::fs::exists(path);
+}
+pub fn remove_file(path: string) -> bool {
+    return std::fs::remove(path);
+}
+pub fn ensure_dir(path: string) -> bool {
+    return std::fs::mkdir(path);
+}

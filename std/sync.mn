@@ -1,0 +1,26 @@
+module std::sync;
+import std::collections as c;
+import std::error as e;
+
+// Deterministic single-threaded atomic counter and latch primitives.
+pub fn counter_new(initial: i64) -> Vec<i64> {
+    return c::vector([initial]);
+}
+pub fn counter_get(ctr: Vec<i64>) -> i64 {
+    return e::unwrap_or(c::get(ctr, 0), 0);
+}
+pub fn counter_fetch_add(ctr: Vec<i64>, delta: i64) -> Vec<i64> {
+    let cur = counter_get(ctr);
+    return c::set_at(ctr, 0, cur + delta);
+}
+pub fn latch_new(count: i64) -> Vec<i64> {
+    return c::vector([count]);
+}
+pub fn latch_count_down(latch: Vec<i64>) -> Vec<i64> {
+    let cur = counter_get(latch);
+    if cur <= 0 { return latch; }
+    return c::set_at(latch, 0, cur - 1);
+}
+pub fn latch_is_ready(latch: Vec<i64>) -> bool {
+    return counter_get(latch) == 0;
+}

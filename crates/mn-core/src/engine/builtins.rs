@@ -3,17 +3,47 @@ use super::{
     error, tensor,
     values::{Fuel, Value},
 };
-use crate::frontend::{Builtin, Error, Span, COLLECTION_LIMIT};
+use crate::frontend::{Builtin, Error, Span};
 use std::rc::Rc;
 type V<'a> = Value<'a>;
 fn buffer<T>(len: usize, span: &Span) -> Result<Vec<T>, Error> {
-    if len > COLLECTION_LIMIT {
-        return Err(error(span, "E_LIMIT", "collection exceeds 4096 entries"));
+    let limit = super::host::active_collection_limit();
+    if len > limit {
+        return Err(error(span, "E_LIMIT", "collection exceeds limit"));
     }
     let mut out = Vec::new();
     out.try_reserve_exact(len)
         .map_err(|_| error(span, "E_ALLOCATION", "collection allocation failed"))?;
     Ok(out)
+}
+fn monotonic_ns() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
+    elapsed.as_nanos().min(i64::MAX as u128) as i64
+}
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+fn entropy_i64() -> i64 {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            let mut buf = [0u8; 8];
+            if f.read_exact(&mut buf).is_ok() {
+                return i64::from_le_bytes(buf);
+            }
+        }
+    }
+    // Deterministic fallback when OS entropy device is unavailable.
+    let mut z =
+        (monotonic_ns() as u64) ^ (std::process::id() as u64).wrapping_mul(0x9e3779b97f4a7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    (z ^ (z >> 31)) as i64
 }
 fn hardware_profile() -> &'static crate::hardware::HardwareProfile {
     static PROFILE: std::sync::OnceLock<crate::hardware::HardwareProfile> =
@@ -50,6 +80,41 @@ pub(super) fn apply_on<'a>(
             let mut data = buffer(v.len() + 1, span)?;
             data.extend_from_slice(v);
             data.push(*n);
+            V::Seq(Rc::new(data))
+        }
+        (SetAt, [V::Seq(v), V::Int(i), V::Int(n)]) => {
+            let idx = usize::try_from(*i)
+                .ok()
+                .filter(|&k| k < v.len())
+                .ok_or_else(|| error(span, "E_INDEX", "vector index out of bounds"))?;
+            fuel.tick(v.len(), span)?;
+            let mut data = buffer(v.len(), span)?;
+            data.extend_from_slice(v);
+            data[idx] = *n;
+            V::Seq(Rc::new(data))
+        }
+        (Append, [V::Seq(a), V::Seq(b)]) => {
+            let total = a
+                .len()
+                .checked_add(b.len())
+                .ok_or_else(|| error(span, "E_LIMIT", "collection exceeds limit"))?;
+            fuel.tick(total, span)?;
+            let mut data = buffer(total, span)?;
+            data.extend_from_slice(a);
+            data.extend_from_slice(b);
+            V::Seq(Rc::new(data))
+        }
+        (Slice, [V::Seq(v), V::Int(start), V::Int(end)]) => {
+            let s = usize::try_from(*start)
+                .map_err(|_| error(span, "E_INDEX", "slice start out of bounds"))?;
+            let e = usize::try_from(*end)
+                .map_err(|_| error(span, "E_INDEX", "slice end out of bounds"))?;
+            if s > e || e > v.len() {
+                return Err(error(span, "E_INDEX", "slice range out of bounds"));
+            }
+            fuel.tick(e - s, span)?;
+            let mut data = buffer(e - s, span)?;
+            data.extend_from_slice(&v[s..e]);
             V::Seq(Rc::new(data))
         }
         (Get, [V::Seq(v), V::Int(n)]) => {
@@ -93,6 +158,43 @@ pub(super) fn apply_on<'a>(
             out.push(byte);
             V::Bytes(Rc::new(out))
         }
+        (SetAt, [V::Bytes(v), V::Int(i), V::Int(n)]) => {
+            let idx = usize::try_from(*i)
+                .ok()
+                .filter(|&k| k < v.len())
+                .ok_or_else(|| error(span, "E_INDEX", "byte vector index out of bounds"))?;
+            let byte =
+                u8::try_from(*n).map_err(|_| error(span, "E_TYPE", "byte outside 0..=255"))?;
+            fuel.tick(v.len(), span)?;
+            let mut out = buffer(v.len(), span)?;
+            out.extend_from_slice(v);
+            out[idx] = byte;
+            V::Bytes(Rc::new(out))
+        }
+        (Append, [V::Bytes(a), V::Bytes(b)]) => {
+            let total = a
+                .len()
+                .checked_add(b.len())
+                .ok_or_else(|| error(span, "E_LIMIT", "collection exceeds limit"))?;
+            fuel.tick(total, span)?;
+            let mut out = buffer(total, span)?;
+            out.extend_from_slice(a);
+            out.extend_from_slice(b);
+            V::Bytes(Rc::new(out))
+        }
+        (Slice, [V::Bytes(v), V::Int(start), V::Int(end)]) => {
+            let s = usize::try_from(*start)
+                .map_err(|_| error(span, "E_INDEX", "slice start out of bounds"))?;
+            let e = usize::try_from(*end)
+                .map_err(|_| error(span, "E_INDEX", "slice end out of bounds"))?;
+            if s > e || e > v.len() {
+                return Err(error(span, "E_INDEX", "slice range out of bounds"));
+            }
+            fuel.tick(e - s, span)?;
+            let mut out = buffer(e - s, span)?;
+            out.extend_from_slice(&v[s..e]);
+            V::Bytes(Rc::new(out))
+        }
         (Get, [V::Bytes(v), V::Int(i)]) => V::Maybe(
             usize::try_from(*i)
                 .ok()
@@ -113,14 +215,29 @@ pub(super) fn apply_on<'a>(
         (Args, []) => V::Bytes(super::host::args()),
         (Exit, [V::Int(code)]) => return Err(error(span, "E_EXIT", code.to_string())),
         (ReadFile, [V::Str(path)]) => {
-            fuel.tick(COLLECTION_LIMIT, span)?;
+            fuel.tick(1, span)?;
             V::Bytes(Rc::new(super::host::read(path, span)?))
         }
         (WriteFile, [V::Str(path), V::Bytes(v)]) => {
-            fuel.tick(COLLECTION_LIMIT, span)?;
+            fuel.tick(1, span)?;
             super::host::write(path, v, span)?;
             V::Bool(true)
         }
+        (FileExists, [V::Str(path)]) => {
+            fuel.tick(1, span)?;
+            V::Bool(super::host::exists(path, span)?)
+        }
+        (RemoveFile, [V::Str(path)]) => {
+            fuel.tick(1, span)?;
+            V::Bool(super::host::remove(path, span)?)
+        }
+        (MakeDir, [V::Str(path)]) => {
+            fuel.tick(1, span)?;
+            V::Bool(super::host::mkdir(path, span)?)
+        }
+        (MonotonicNs, []) => V::Int(monotonic_ns()),
+        (UnixMs, []) => V::Int(unix_ms()),
+        (OsRandom, []) => V::Int(entropy_i64()),
         (StrMap, []) => V::StrMap(Rc::default()),
         (Length, [V::StrMap(v)]) => V::Int(v.len() as i64),
         (Put, [V::StrMap(v), V::Str(k), V::Int(value)]) => {

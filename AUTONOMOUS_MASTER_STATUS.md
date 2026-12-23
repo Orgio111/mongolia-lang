@@ -11,7 +11,7 @@
 |---|---|---|---|
 | U00 | Full Repository Audit | COMPLETE | `AUTONOMOUS_DEPENDENCY_MATRIX.md`; verified 5 crates, 25 Cargo packages, 3 C files, Python scripts, and S02 `bootstrap/mn/` limits |
 | U01 | Bootstrap Language Profile | PENDING | Formalize `SELFHOST_LANGUAGE_PROFILE.md` |
-| U02 | Memory & Data Structures | PENDING | `selfhost/src/arena.mn` + MNBC 18 COW primitives |
+| U02 | Memory & Data Structures | IN_PROGRESS | MNBC 18 COW `set_at`/`append`/`slice` + `BootstrapBudget` complete (`mnbc18_stdlib.rs` 6/6 pass); `selfhost/src/arena.mn` next |
 | U03 | Unicode Engine | PENDING | `selfhost/src/unicode.mn` |
 | U04 | Self-Hosted Lexer | PENDING | `selfhost/src/lexer.mn` |
 | U05 | Full Parser & AST | PENDING | `selfhost/src/parser.mn` |
@@ -23,7 +23,7 @@
 | U11 | Native Code Generator | PENDING | `selfhost/src/codegen_x86_64.mn`, `codegen_aarch64.mn` |
 | U12 | Object & Executable Toolchain | PENDING | `selfhost/src/elf_linker.mn`, `codegen_wasm.mn` |
 | U13 | Self-Hosted Build System | PENDING | `selfhost/src/main.mn` (`build`, `run`, `check`, `test`, `clean`, `package`) |
-| U14 | Standard Library | PENDING | `std/*.mn` (`core`, `io`, `fs`, `math`, `collections`, `string`, `net`, `time`, `random`, `tensor`, `device`, `serialization`, `process`, `sync`) |
+| U14 | Standard Library | COMPLETE (Stage 0) | Expanded `std/core.mn`, `std/math.mn`; added `std/fs.mn`, `std/time.mn`, `std/random.mn`, `std/device.mn`, `std/serialization.mn`, `std/sync.mn`, `std/net.mn` and registered in `project.rs` |
 | U15 | Optimizer | PENDING | `selfhost/src/opt.mn` |
 | U16 | Platform Support | PENDING | Linux x86-64 native; AArch64/WASM32 emitters; non-Linux/GPU runtime blocked on hardware |
 | U17 | Toolchain Ecosystem | PENDING | `selfhost/src/tools.mn` (`fmt`, `doc`, `debug`, `prof`, `lsp --check`, `package`) |

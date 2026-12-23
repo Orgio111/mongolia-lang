@@ -9,7 +9,9 @@ mod device;
 pub mod effects;
 mod hir;
 mod host;
-pub use host::{clear_host_directory, run_with_args, set_host_directory};
+pub use host::{
+    clear_host_directory, run_bootstrap, run_with_args, set_host_directory, BootstrapBudget,
+};
 pub mod machine;
 #[cfg(all(unix, target_endian = "little"))]
 pub mod resident;
