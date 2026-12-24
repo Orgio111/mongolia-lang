@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "omni_rust_core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Zero-dependency AVX2 SyncSlot, Delta-Tile, .oslot, and 1.58-bit ternary CPU core for OMNI-PEB"
+
+[lib]
+name = "omni_rust_core"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "omni_rust_core"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

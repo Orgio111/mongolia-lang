@@ -1,0 +1,17 @@
+// OMNI-PEB configuration specification in English .mn syntax
+fn main() {
+    let name: string = "omni-micro-dsl";
+    let d_model: i64 = 160;
+    let n_layers: i64 = 4;
+    let n_heads: i64 = 4;
+    let n_kv_heads: i64 = 1;
+    let n_experts: i64 = 4;
+    let top_k: i64 = 2;
+    let expert_dim: i64 = 128;
+    let peb_levels: i64 = 3;
+    let peb_steps: i64 = 3;
+    let k_max: i64 = 2;
+    let use_bitnet: bool = true;
+    let flow_dim: i64 = 64;
+    let fast_weight_dim: i64 = 48;
+}
