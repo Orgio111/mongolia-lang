@@ -409,7 +409,7 @@ fn parse_postfix(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
 }
 
 fn parse_unary(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
-    if depth > 128 { return make_err(4, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+    if depth > 512 { return make_err(4, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
     if is_sym(toks, pos, 45) {
         // Fold negative integer literal directly so INT64_MIN works without overflow.
         if lx::tok_kind(toks, pos + 1) == 1 {
@@ -541,7 +541,7 @@ fn parse_expr(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
 }
 
 fn parse_block(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
-    if depth > 128 { return make_err(4, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+    if depth > 512 { return make_err(4, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
     if !is_sym(toks, pos, 123) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
     let mut p = pos + 1;
     let mut stmts: Vec<i64> = c::vector([]);
@@ -599,7 +599,7 @@ fn parse_stmt(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
         let mut eb: Vec<i64> = c::vector([220, 0]);
         if is_word(toks, p, "else") {
             if is_word(toks, p + 1, "if") {
-                let sub = parse_stmt(toks, p + 1, depth + 1);
+                let sub = parse_stmt(toks, p + 1, depth);
                 if ast_is_err(sub) { return sub; }
                 p = a::gi(sub, 0);
                 eb = c::vector([220, 1]);
@@ -977,7 +977,8 @@ pub fn parse_single_module(src: Vec<u8>, mod_id: i64, mod_name: Vec<u8>) -> Vec<
 pub fn is_virtual_std(path: string) -> bool {
     return path == "std::collections" || path == "std::error" || path == "std::string"
         || path == "std::io" || path == "std::process" || path == "std::hardware"
-        || path == "std::tensor";
+        || path == "std::tensor" || path == "std::fs" || path == "std::time"
+        || path == "std::random";
 }
 
 fn is_optional_std(path: string) -> bool {
