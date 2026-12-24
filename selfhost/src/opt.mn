@@ -56,6 +56,26 @@ fn mul_safe(x: i64, y: i64) -> bool {
     return true;
 }
 
+fn fill_vec(n: i64, val: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < n {
+        out = c::push(out, val);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn get_slot(v: Vec<i64>, s: i64) -> i64 {
+    if s < 0 || s >= c::len(v) { return 0; }
+    return a::gi(v, s);
+}
+
+fn set_slot(v: Vec<i64>, s: i64, val: i64) -> Vec<i64> {
+    if s < 0 || s >= c::len(v) { return v; }
+    return c::set_at(v, s, val);
+}
+
 pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
     let fcount = mr::fn_count(mir);
     let bcount = mr::bb_count(mir);
@@ -81,6 +101,7 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
     let mut fi = 0;
     while fi < fcount {
         let fb = fi * 8;
+        let lcnt = a::gi(fns, fb + 4);
         let f_bb_start = a::gi(fns, fb + 5);
         let f_bb_cnt = a::gi(fns, fb + 6);
         let mut bi = 0;
@@ -101,8 +122,8 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                 k = k + 1;
             }
             if !has_skip {
-                let mut ckind: Map<i64, i64> = c::map();
-                let mut cval: Map<i64, i64> = c::map();
+                let mut ckind = fill_vec(lcnt + 1, 0);
+                let mut cval = fill_vec(lcnt + 1, 0);
                 k = 0;
                 while k < icnt {
                     let io = (istart + k) * 6;
@@ -112,27 +133,27 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                     let a1 = a::gi(insts, io + 3);
                     let ty = a::gi(insts, io + 5);
                     if op == 1 {
-                        ckind = c::put(ckind, dst, 1);
-                        cval = c::put(cval, dst, a0);
+                        ckind = set_slot(ckind, dst, 1);
+                        cval = set_slot(cval, dst, a0);
                     } else if op == 2 {
-                        ckind = c::put(ckind, dst, 2);
-                        cval = c::put(cval, dst, a0);
+                        ckind = set_slot(ckind, dst, 2);
+                        cval = set_slot(cval, dst, a0);
                     } else if op == 5 {
-                        let sk = e::unwrap_or(c::lookup(ckind, a0), 0);
+                        let sk = get_slot(ckind, a0);
                         if sk == 1 || sk == 2 {
-                            let sv = e::unwrap_or(c::lookup(cval, a0), 0);
+                            let sv = get_slot(cval, a0);
                             insts = c::set_at(insts, io, sk);
                             insts = c::set_at(insts, io + 2, sv);
-                            ckind = c::put(ckind, dst, sk);
-                            cval = c::put(cval, dst, sv);
+                            ckind = set_slot(ckind, dst, sk);
+                            cval = set_slot(cval, dst, sv);
                         } else {
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         }
                     } else if (op == 10 || op == 11 || op == 12 || op == 13) && ty == 1 {
-                        let k0 = e::unwrap_or(c::lookup(ckind, a0), 0);
-                        let k1 = e::unwrap_or(c::lookup(ckind, a1), 0);
-                        let v0 = e::unwrap_or(c::lookup(cval, a0), 0);
-                        let v1 = e::unwrap_or(c::lookup(cval, a1), 0);
+                        let k0 = get_slot(ckind, a0);
+                        let k1 = get_slot(ckind, a1);
+                        let v0 = get_slot(cval, a0);
+                        let v1 = get_slot(cval, a1);
                         if k0 == 1 && k1 == 1 {
                             let mut folded = false;
                             let mut fv = 0;
@@ -146,71 +167,71 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                                 insts = c::set_at(insts, io, 1);
                                 insts = c::set_at(insts, io + 2, fv);
                                 insts = c::set_at(insts, io + 3, 0);
-                                ckind = c::put(ckind, dst, 1);
-                                cval = c::put(cval, dst, fv);
+                                ckind = set_slot(ckind, dst, 1);
+                                cval = set_slot(cval, dst, fv);
                             } else {
-                                ckind = c::put(ckind, dst, 0);
+                                ckind = set_slot(ckind, dst, 0);
                             }
                         } else if op == 10 && k1 == 1 && v1 == 0 {
                             insts = c::set_at(insts, io, 5);
                             insts = c::set_at(insts, io + 3, 0);
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         } else if op == 10 && k0 == 1 && v0 == 0 {
                             insts = c::set_at(insts, io, 5);
                             insts = c::set_at(insts, io + 2, a1);
                             insts = c::set_at(insts, io + 3, 0);
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         } else if op == 11 && k1 == 1 && v1 == 0 {
                             insts = c::set_at(insts, io, 5);
                             insts = c::set_at(insts, io + 3, 0);
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         } else if op == 12 && k1 == 1 && v1 == 1 {
                             insts = c::set_at(insts, io, 5);
                             insts = c::set_at(insts, io + 3, 0);
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         } else if op == 12 && k0 == 1 && v0 == 1 {
                             insts = c::set_at(insts, io, 5);
                             insts = c::set_at(insts, io + 2, a1);
                             insts = c::set_at(insts, io + 3, 0);
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         } else if op == 12 && ((k0 == 1 && v0 == 0) || (k1 == 1 && v1 == 0)) {
                             insts = c::set_at(insts, io, 1);
                             insts = c::set_at(insts, io + 2, 0);
                             insts = c::set_at(insts, io + 3, 0);
-                            ckind = c::put(ckind, dst, 1);
-                            cval = c::put(cval, dst, 0);
+                            ckind = set_slot(ckind, dst, 1);
+                            cval = set_slot(cval, dst, 0);
                         } else {
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         }
                     } else if op == 14 && ty == 1 {
-                        let k0 = e::unwrap_or(c::lookup(ckind, a0), 0);
-                        let v0 = e::unwrap_or(c::lookup(cval, a0), 0);
+                        let k0 = get_slot(ckind, a0);
+                        let v0 = get_slot(cval, a0);
                         if k0 == 1 && v0 != -9223372036854775807 - 1 {
                             insts = c::set_at(insts, io, 1);
                             insts = c::set_at(insts, io + 2, 0 - v0);
-                            ckind = c::put(ckind, dst, 1);
-                            cval = c::put(cval, dst, 0 - v0);
+                            ckind = set_slot(ckind, dst, 1);
+                            cval = set_slot(cval, dst, 0 - v0);
                         } else {
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         }
                     } else if op == 15 {
-                        let k0 = e::unwrap_or(c::lookup(ckind, a0), 0);
-                        let v0 = e::unwrap_or(c::lookup(cval, a0), 0);
+                        let k0 = get_slot(ckind, a0);
+                        let v0 = get_slot(cval, a0);
                         if k0 == 2 {
                             let mut nv = 1;
                             if v0 != 0 { nv = 0; }
                             insts = c::set_at(insts, io, 2);
                             insts = c::set_at(insts, io + 2, nv);
-                            ckind = c::put(ckind, dst, 2);
-                            cval = c::put(cval, dst, nv);
+                            ckind = set_slot(ckind, dst, 2);
+                            cval = set_slot(cval, dst, nv);
                         } else {
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         }
                     } else if op >= 16 && op <= 21 && (ty == 1 || ty == 3) {
-                        let k0 = e::unwrap_or(c::lookup(ckind, a0), 0);
-                        let k1 = e::unwrap_or(c::lookup(ckind, a1), 0);
-                        let v0 = e::unwrap_or(c::lookup(cval, a0), 0);
-                        let v1 = e::unwrap_or(c::lookup(cval, a1), 0);
+                        let k0 = get_slot(ckind, a0);
+                        let k1 = get_slot(ckind, a1);
+                        let v0 = get_slot(cval, a0);
+                        let v1 = get_slot(cval, a1);
                         if k0 == k1 && (k0 == 1 || k0 == 2) {
                             let mut bv = false;
                             if op == 16 { bv = v0 < v1; }
@@ -225,13 +246,13 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                             insts = c::set_at(insts, io + 2, res);
                             insts = c::set_at(insts, io + 3, 0);
                             insts = c::set_at(insts, io + 5, 3);
-                            ckind = c::put(ckind, dst, 2);
-                            cval = c::put(cval, dst, res);
+                            ckind = set_slot(ckind, dst, 2);
+                            cval = set_slot(cval, dst, res);
                         } else {
-                            ckind = c::put(ckind, dst, 0);
+                            ckind = set_slot(ckind, dst, 0);
                         }
                     } else if op != 31 && op != 42 && op != 43 {
-                        ckind = c::put(ckind, dst, 0);
+                        ckind = set_slot(ckind, dst, 0);
                     }
                     k = k + 1;
                 }
@@ -239,9 +260,9 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                 let term = a::gi(bbs, bb_off + 2);
                 if term == 1 {
                     let cslot = a::gi(bbs, bb_off + 3);
-                    let ck = e::unwrap_or(c::lookup(ckind, cslot), 0);
+                    let ck = get_slot(ckind, cslot);
                     if ck == 2 {
-                        let cv = e::unwrap_or(c::lookup(cval, cslot), 0);
+                        let cv = get_slot(cval, cslot);
                         let mut tgt = a::gi(bbs, bb_off + 5);
                         if cv != 0 { tgt = a::gi(bbs, bb_off + 4); }
                         bbs = c::set_at(bbs, bb_off + 2, 0);
@@ -255,9 +276,9 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
         }
         // Pass 2: unreachable basic-block pruning per function.
         if f_bb_cnt > 1 {
-            let mut reach: Map<i64, i64> = c::map();
+            let mut reach = fill_vec(f_bb_cnt + 1, 0);
             let mut queue: Vec<i64> = c::vector([f_bb_start]);
-            reach = c::put(reach, f_bb_start, 1);
+            reach = set_slot(reach, 0, 1);
             let mut qi = 0;
             while qi < c::len(queue) {
                 let u = a::gi(queue, qi);
@@ -266,19 +287,19 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                 let top = a::gi(bbs, uoff + 2);
                 if top == 0 {
                     let t0 = a::gi(bbs, uoff + 3);
-                    if e::unwrap_or(c::lookup(reach, t0), 0) == 0 {
-                        reach = c::put(reach, t0, 1);
+                    if get_slot(reach, t0 - f_bb_start) == 0 {
+                        reach = set_slot(reach, t0 - f_bb_start, 1);
                         queue = c::push(queue, t0);
                     }
                 } else if top == 1 {
                     let t0 = a::gi(bbs, uoff + 4);
                     let t1 = a::gi(bbs, uoff + 5);
-                    if e::unwrap_or(c::lookup(reach, t0), 0) == 0 {
-                        reach = c::put(reach, t0, 1);
+                    if get_slot(reach, t0 - f_bb_start) == 0 {
+                        reach = set_slot(reach, t0 - f_bb_start, 1);
                         queue = c::push(queue, t0);
                     }
-                    if e::unwrap_or(c::lookup(reach, t1), 0) == 0 {
-                        reach = c::put(reach, t1, 1);
+                    if get_slot(reach, t1 - f_bb_start) == 0 {
+                        reach = set_slot(reach, t1 - f_bb_start, 1);
                         queue = c::push(queue, t1);
                     }
                 }
@@ -286,7 +307,7 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
             bi = 0;
             while bi < f_bb_cnt {
                 let bidx = f_bb_start + bi;
-                if e::unwrap_or(c::lookup(reach, bidx), 0) == 0 {
+                if get_slot(reach, bi) == 0 {
                     bbs = c::set_at(bbs, bidx * 6 + 1, 0);
                     bbs = c::set_at(bbs, bidx * 6 + 2, 3);
                 }
@@ -294,7 +315,7 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
             }
         }
         // Pass 3: conservative whole-function DCE (skip blocks with skip-range markers 50..53).
-        let mut used: Map<i64, i64> = c::map();
+        let mut used = fill_vec(lcnt + 1, 0);
         bi = 0;
         while bi < f_bb_cnt {
             let bidx = f_bb_start + bi;
@@ -303,7 +324,7 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
             let icnt = a::gi(bbs, bb_off + 1);
             let top = a::gi(bbs, bb_off + 2);
             if top == 1 || top == 2 {
-                used = c::put(used, a::gi(bbs, bb_off + 3), 1);
+                used = set_slot(used, a::gi(bbs, bb_off + 3), 1);
             }
             let mut k = 0;
             while k < icnt {
@@ -315,29 +336,29 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                 let a2 = a::gi(insts, io + 4);
                 if op == 5 || op == 6 || op == 14 || op == 15 || op == 22 || op == 23
                     || op == 39 || op == 40 || op == 44 || op == 50 || op == 51 || op == 52 {
-                    used = c::put(used, a0, 1);
-                    if op == 52 { used = c::put(used, dst, 1); }
+                    used = set_slot(used, a0, 1);
+                    if op == 52 { used = set_slot(used, dst, 1); }
                 } else if (op >= 10 && op <= 21) || op == 34 || op == 35 || op == 36 || op == 37 {
-                    used = c::put(used, a0, 1);
-                    used = c::put(used, a1, 1);
+                    used = set_slot(used, a0, 1);
+                    used = set_slot(used, a1, 1);
                 } else if op == 31 || op == 42 || op == 43 {
-                    used = c::put(used, a0, 1);
+                    used = set_slot(used, a0, 1);
                 } else if op == 30 || op == 32 || op == 38 {
                     let mut ai = 0;
                     while ai < a2 {
-                        used = c::put(used, a::gi(extra, a1 + ai), 1);
+                        used = set_slot(used, a::gi(extra, a1 + ai), 1);
                         ai = ai + 1;
                     }
                 } else if op == 41 {
                     let mut ai = 0;
                     while ai < a1 {
-                        used = c::put(used, a::gi(extra, a0 + ai), 1);
+                        used = set_slot(used, a::gi(extra, a0 + ai), 1);
                         ai = ai + 1;
                     }
                 } else if op == 33 {
                     let mut ai = 0;
                     while ai < a0 * a1 {
-                        used = c::put(used, a::gi(extra, a2 + ai), 1);
+                        used = set_slot(used, a::gi(extra, a2 + ai), 1);
                         ai = ai + 1;
                     }
                 }
@@ -365,7 +386,7 @@ pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
                     let io = (istart + k) * 6;
                     let op = a::gi(insts, io);
                     let dst = a::gi(insts, io + 1);
-                    if is_pure_dce_op(op) && e::unwrap_or(c::lookup(used, dst), 0) == 0 {
+                    if is_pure_dce_op(op) && get_slot(used, dst) == 0 {
                         insts = c::set_at(insts, io, 0); // NOP
                     }
                     k = k + 1;

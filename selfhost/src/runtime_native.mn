@@ -427,7 +427,7 @@ pub fn emit_runtime() -> Vec<i64> {
     t = alu_rr(t, 1, 1, 3);
     t = store_abs(t, bss_heap_cur(), 1);
     t = mov_rr(t, 2, 0);
-    t = alu_rr(t, 2, 2, 12);
+    t = alu_rr(t, 1, 2, 12);
     t = store_abs(t, bss_heap_end(), 2);
     t = pop_r(t, 12); t = pop_r(t, 3);
     t = ret(t);
@@ -511,15 +511,11 @@ pub fn emit_runtime() -> Vec<i64> {
     t = mov_mi32(t, 0, 24, 0);
     t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
     t = ret(t);
-    // Slow path: new_cap = max(16, cap * 2), copy len*8 bytes
+    // Slow path: new_cap = max(16, (len + 1) * 2), copy len*8 bytes
     t = patch_rel32(t, vp_grow, c::len(t));
     t = patch_rel32(t, vp_grow2, c::len(t));
+    t = lea_rm(t, 14, 13, 1);
     t = shift_ri(t, 4, 14, 1);
-    t = lea_rm(t, 11, 13, 1);
-    t = alu_rr(t, 57, 14, 11);
-    let vp_c1 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
-    t = mov_rr(t, 14, 11);
-    t = patch_rel32(t, vp_c1, c::len(t));
     t = alu_ri(t, 7, 14, 16);
     let vp_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
     t = mov_ri(t, 14, 16);
@@ -577,12 +573,8 @@ pub fn emit_runtime() -> Vec<i64> {
     t = ret(t);
     t = patch_rel32(t, bp_grow, c::len(t));
     t = patch_rel32(t, bp_grow2, c::len(t));
+    t = lea_rm(t, 14, 13, 1);
     t = shift_ri(t, 4, 14, 1);
-    t = lea_rm(t, 11, 13, 1);
-    t = alu_rr(t, 57, 14, 11);
-    let bp_c1 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
-    t = mov_rr(t, 14, 11);
-    t = patch_rel32(t, bp_c1, c::len(t));
     t = alu_ri(t, 7, 14, 16);
     let bp_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
     t = mov_ri(t, 14, 16);
@@ -744,14 +736,11 @@ pub fn emit_runtime() -> Vec<i64> {
     t = alu_ri(t, 0, 4, 8);
     t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
     t = ret(t);
-    // Slow path: new_cap = max(16, max(cap_a * 2, total))
+    // Slow path: new_cap = max(16, total * 2)
     t = patch_rel32(t, va_slow1, c::len(t));
     t = patch_rel32(t, va_slow2, c::len(t));
-    t = shift_ri(t, 4, 14, 1);
-    t = alu_rr(t, 57, 14, 15);
-    let va_c1 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
     t = mov_rr(t, 14, 15);
-    t = patch_rel32(t, va_c1, c::len(t));
+    t = shift_ri(t, 4, 14, 1);
     t = alu_ri(t, 7, 14, 16);
     let va_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
     t = mov_ri(t, 14, 16);
@@ -807,11 +796,8 @@ pub fn emit_runtime() -> Vec<i64> {
     t = ret(t);
     t = patch_rel32(t, ba_slow1, c::len(t));
     t = patch_rel32(t, ba_slow2, c::len(t));
-    t = shift_ri(t, 4, 14, 1);
-    t = alu_rr(t, 57, 14, 15);
-    let ba_c1 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
     t = mov_rr(t, 14, 15);
-    t = patch_rel32(t, ba_c1, c::len(t));
+    t = shift_ri(t, 4, 14, 1);
     t = alu_ri(t, 7, 14, 16);
     let ba_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
     t = mov_ri(t, 14, 16);

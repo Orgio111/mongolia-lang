@@ -587,6 +587,8 @@ fn check_expr(
             }
             if bid == 39 || bid == 53 { return c::vector([p, 4, 0]); }
             if bid == 29 || bid == 55 { return c::vector([p, 0, 0]); }
+            if bid == 15 || bid == 19 { return c::vector([p, a::gi(arg_types, 1), 0]); }
+            if bid == 43 || bid == 44 || bid == 46 || bid == 48 { return c::vector([p, -1, 0]); }
             if bid == 22 {
                 let t0 = a::gi(arg_types, 0);
                 if t0 >= 100000 {
@@ -899,8 +901,20 @@ pub fn check_program(ast: Vec<i64>) -> Vec<i64> {
                                 return c::vector([4, mod_id, 0]);
                             }
                             let mut ety = a::gi(er, 1);
-                            if stag == 212 { ety = 1; }
-                            else if ann != 0 { ety = ann; }
+                            if stag == 212 {
+                                if ety != -1 && ety != 10 && ety != 11 {
+                                    return c::vector([2, mod_id, 0]);
+                                }
+                                ety = 1;
+                                if ann > 0 { ety = ann; }
+                            } else if ann != 0 {
+                                if ann > 0 && ety > 0 && ann != ety {
+                                    if !(ann == 100000 && ety >= 100000) {
+                                        return c::vector([2, mod_id, 0]);
+                                    }
+                                }
+                                ety = ann;
+                            }
                             // Track move if initializer is Move(Var(x)).
                             if a::gi(ast, a::gi(tr, 0)) == 109 && a::gi(ast, a::gi(tr, 0) + 1) == 104 {
                                 let mv_b = read_str_from(ast, a::gi(tr, 0) + 2);
@@ -929,7 +943,8 @@ pub fn check_program(ast: Vec<i64>) -> Vec<i64> {
                             decl_blk = c::put(decl_blk, vn, cur_blk);
                         } else if stag == 202 {
                             let vn = s::from_bytes(read_str_from(ast, sp + 1));
-                            if e::unwrap_or(c::lookup(vars, vn), -99) == -99 {
+                            let vty = e::unwrap_or(c::lookup(vars, vn), -99);
+                            if vty == -99 {
                                 return c::vector([1, mod_id, 0]);
                             }
                             if e::unwrap_or(c::lookup(muts, vn), 0) != 1 {
@@ -938,6 +953,12 @@ pub fn check_program(ast: Vec<i64>) -> Vec<i64> {
                             let ep = skip_str_at(ast, sp + 1);
                             let er = check_expr(ast, ep, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
                             if a::gi(er, 2) != 0 { return c::vector([a::gi(er, 2), mod_id, 0]); }
+                            let ety2 = a::gi(er, 1);
+                            if vty > 0 && ety2 > 0 && vty != ety2 {
+                                if !(vty == 100000 && ety2 >= 100000) {
+                                    return c::vector([2, mod_id, 0]);
+                                }
+                            }
                             moved = c::put(moved, vn, 0);
                         } else if stag == 203 {
                             let cr = check_expr(ast, sp + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);

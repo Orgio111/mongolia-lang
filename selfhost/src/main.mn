@@ -116,6 +116,10 @@ fn parse_toml_value(toml: Vec<u8>, key: string) -> Vec<u8> {
 }
 
 fn resolve_entry(path: Vec<u8>) -> Vec<u8> {
+    let pn = c::len(path);
+    if pn >= 3 && a::slice_eq_str(path, pn - 3, 3, ".mn") {
+        return path;
+    }
     let toml_p = join_path(path, a::str_to_bytes("mn.toml"));
     let toml_s = s::from_bytes(toml_p);
     if fs::file_exists(toml_s) {

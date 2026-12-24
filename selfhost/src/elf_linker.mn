@@ -192,12 +192,14 @@ pub fn emit_elf64_exec(
     out = a::push_zeroes(out, shoff - c::len(out));
 
     // Section headers: [0]=NULL, [1]=.text, [2]=.rodata, [3]=.symtab, [4]=.strtab, [5]=.shstrtab
-    out = push_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    out = push_shdr(out, 1, 1, 6, text_vaddr(), t_off, t_len, 0, 0, 16, 0);
-    out = push_shdr(out, 7, 1, 2, base + ro_off, ro_off, ro_len, 0, 0, 16, 0);
-    out = push_shdr(out, 15, 2, 0, 0, sym_off, sym_sz, 4, 1, 8, 24);
-    out = push_shdr(out, 23, 3, 0, 0, str_off, str_sz, 0, 0, 1, 0);
-    out = push_shdr(out, 31, 3, 0, 0, shstr_off, shstr_sz, 0, 0, 1, 0);
+    let mut shdrs: Vec<u8> = c::byte_vec();
+    shdrs = push_shdr(shdrs, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    shdrs = push_shdr(shdrs, 1, 1, 6, text_vaddr(), t_off, t_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 7, 1, 2, base + ro_off, ro_off, ro_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 15, 2, 0, 0, sym_off, sym_sz, 4, 1, 8, 24);
+    shdrs = push_shdr(shdrs, 23, 3, 0, 0, str_off, str_sz, 0, 0, 1, 0);
+    shdrs = push_shdr(shdrs, 31, 3, 0, 0, shstr_off, shstr_sz, 0, 0, 1, 0);
+    out = c::append(out, shdrs);
     return out;
 }
 
@@ -274,12 +276,14 @@ pub fn emit_elf64_rel(
     out = a::push_zeroes(out, shoff - c::len(out));
 
     // [0]=NULL, [1]=.text, [2]=.rodata, [3]=.symtab, [4]=.strtab, [5]=.shstrtab, [6]=.rela.text
-    out = push_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    out = push_shdr(out, 1, 1, 6, 0, t_off, t_len, 0, 0, 16, 0);
-    out = push_shdr(out, 7, 1, 2, 0, ro_off, ro_len, 0, 0, 16, 0);
-    out = push_shdr(out, 15, 2, 0, 0, sym_off, sym_sz, 4, 1, 8, 24);
-    out = push_shdr(out, 23, 3, 0, 0, str_off, str_sz, 0, 0, 1, 0);
-    out = push_shdr(out, 31, 3, 0, 0, shstr_off, shstr_sz, 0, 0, 1, 0);
-    out = push_shdr(out, 41, 4, 64, 0, rela_off, rela_sz, 3, 1, 8, 24);
+    let mut shdrs: Vec<u8> = c::byte_vec();
+    shdrs = push_shdr(shdrs, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    shdrs = push_shdr(shdrs, 1, 1, 6, 0, t_off, t_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 7, 1, 2, 0, ro_off, ro_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 15, 2, 0, 0, sym_off, sym_sz, 4, 1, 8, 24);
+    shdrs = push_shdr(shdrs, 23, 3, 0, 0, str_off, str_sz, 0, 0, 1, 0);
+    shdrs = push_shdr(shdrs, 31, 3, 0, 0, shstr_off, shstr_sz, 0, 0, 1, 0);
+    shdrs = push_shdr(shdrs, 41, 4, 64, 0, rela_off, rela_sz, 3, 1, 8, 24);
+    out = c::append(out, shdrs);
     return out;
 }

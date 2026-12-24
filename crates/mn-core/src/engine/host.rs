@@ -25,7 +25,7 @@ impl Default for BootstrapBudget {
         Self {
             max_collection: 8 * 1024 * 1024,
             max_file_bytes: 32 * 1024 * 1024,
-            max_steps: 500_000_000,
+            max_steps: 2_000_000_000,
             max_depth: 1024,
         }
     }

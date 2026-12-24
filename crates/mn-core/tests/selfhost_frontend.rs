@@ -78,6 +78,8 @@ fn main() {
     print(chk("fn main() { let x = 1; let x = 2; print(x); }"));
     // 10. Sibling-block shadowing with different types allowed (0).
     print(chk("fn main() { if true { let x = 1; print(x); } else { let x = \"ok\"; print(x); } }"));
+    // 10b. Let annotation mismatch rejected (E_TYPE -> 2).
+    print(chk("fn main() { let x: i64 = \"bad\"; print(x); }"));
     // 11. Parse selfhost/src/sema.mn + transitive imports -> E_MAIN (12) proves clean parse/cycle/pass1.
     let sema_proj = p::parse_project(a::str_to_bytes("selfhost/src/sema.mn"));
     print(a::gi(sema_proj, 1));
@@ -100,6 +102,7 @@ fn main() {
             "8",  // E_EXHAUSTIVE
             "4",  // E_DUPLICATE
             "0",  // sibling blocks shadowing OK
+            "2",  // E_TYPE on let annotation mismatch
             "2",  // sema.mn + arena.mn (2 modules loaded)
             "12", // E_MAIN (no main() in sema.mn)
         ]
