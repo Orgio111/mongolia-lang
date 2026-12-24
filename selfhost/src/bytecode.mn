@@ -653,3 +653,559 @@ pub fn disasm_mnbc(bytes: Vec<u8>) -> Vec<u8> {
     }
     return out;
 }
+
+fn read_i64_le(buf: Vec<u8>, off: i64) -> i64 {
+    let lo = a::read_u32_le(buf, off);
+    let b4 = a::gu(buf, off + 4);
+    let b5 = a::gu(buf, off + 5);
+    let b6 = a::gu(buf, off + 6);
+    let mut b7 = a::gu(buf, off + 7);
+    if b7 >= 128 { b7 = b7 - 256; }
+    let hi = b4 + b5 * 256 + b6 * 65536 + b7 * 16777216;
+    return hi * 4294967296 + lo;
+}
+
+fn mnbc_type_to_mir(bytes: Vec<u8>, pos: i64) -> Vec<i64> {
+    let tt = a::gu(bytes, pos);
+    if tt == 0 { return c::vector([0, pos + 1]); }
+    if tt == 1 { return c::vector([1, pos + 1]); }
+    if tt == 2 { return c::vector([2, pos + 1]); }
+    if tt == 3 { return c::vector([3, pos + 1]); }
+    if tt == 4 { return c::vector([4, pos + 1]); }
+    if tt == 5 {
+        let r = a::read_u32_le(bytes, pos + 1);
+        let col = a::read_u32_le(bytes, pos + 5);
+        return c::vector([100000 + r * 1000 + col, pos + 9]);
+    }
+    if tt == 7 { return c::vector([5, pos + 1]); }
+    if tt == 27 { return c::vector([6, pos + 1]); }
+    if tt == 8 { return c::vector([7, pos + 1]); }
+    if tt == 26 { return c::vector([8, pos + 1]); }
+    if tt == 9 { return c::vector([9, pos + 1]); }
+    if tt == 10 { return c::vector([10, pos + 1]); }
+    if tt == 11 { return c::vector([11, pos + 1]); }
+    if tt == 6 || tt == 12 { return c::vector([1, pos + 5]); }
+    if tt == 24 || tt == 25 { return c::vector([1, pos + 9]); }
+    return c::vector([1, pos + 1]);
+}
+
+fn infer_mnbc_builtin_rty(bid: i64, recv_ty: i64) -> i64 {
+    if bid == 1 || bid == 5 { return 5; }
+    if bid == 51 || bid == 52 || bid == 54 || bid == 56 { return 6; }
+    if bid == 2 || bid == 58 || bid == 59 || bid == 60 { return recv_ty; }
+    if bid == 3 || bid == 9 || bid == 13 || bid == 14 || bid == 28 || bid == 49 { return 10; }
+    if bid == 7 { return 7; }
+    if bid == 50 { return 8; }
+    if bid == 8 { return recv_ty; }
+    if bid == 10 || bid == 11 { return 9; }
+    if bid == 16 || bid == 17 || bid == 27 { return 11; }
+    if bid == 12 || bid == 18 || bid == 26 || bid == 35 || bid == 36 || bid == 37
+        || bid == 40 || bid == 57 || bid == 61 || bid == 62 || bid == 63 { return 3; }
+    if bid == 23 || bid == 32 || bid == 33 || bid == 34 || bid == 45 { return 2; }
+    if bid == 39 || bid == 53 { return 4; }
+    if bid == 22 && recv_ty >= 100000 {
+        let r0 = (recv_ty - 100000) / 1000;
+        let c0 = a::imod(recv_ty - 100000, 1000);
+        return 100000 + c0 * 1000 + r0;
+    }
+    return 1;
+}
+
+// Decode a verified MNBC v1..18 image into packed MIR (magic 310) for direct MNVM execution.
+// Returns [-1] on verification failure or [-2] on unsupported opcode.
+pub fn decode_mnbc_to_mir(bytes: Vec<u8>) -> Vec<i64> {
+    if verify_mnbc(bytes) != 0 {
+        return c::vector([-1]);
+    }
+    let ver = a::gu(bytes, 4);
+    let entry = a::read_u32_le(bytes, 6);
+    let ccnt = a::read_u32_le(bytes, 10);
+
+    let mut str_tab: Vec<i64> = c::vector([]);
+    let mut str_pool: Vec<i64> = c::vector([]);
+    let mut const_kinds: Vec<i64> = c::vector([]);
+    let mut const_vals: Vec<i64> = c::vector([]);
+
+    let mut pos = 14;
+    let mut ci = 0;
+    while ci < ccnt {
+        let ck = a::gu(bytes, pos);
+        pos = pos + 1;
+        const_kinds = c::push(const_kinds, ck);
+        if ck == 1 || ck == 2 {
+            const_vals = c::push(const_vals, read_i64_le(bytes, pos));
+            pos = pos + 8;
+        } else if ck == 3 {
+            const_vals = c::push(const_vals, a::gu(bytes, pos));
+            pos = pos + 1;
+        } else {
+            let sl = a::read_u32_le(bytes, pos);
+            pos = pos + 4;
+            let sid = c::len(str_tab) / 2;
+            str_tab = c::push(str_tab, c::len(str_pool));
+            str_tab = c::push(str_tab, sl);
+            let mut bi = 0;
+            while bi < sl {
+                str_pool = c::push(str_pool, a::gu(bytes, pos + bi));
+                bi = bi + 1;
+            }
+            const_vals = c::push(const_vals, sid);
+            pos = pos + sl;
+        }
+        ci = ci + 1;
+    }
+
+    let fcnt = a::read_u32_le(bytes, pos);
+    pos = pos + 4;
+
+    // Pass 1: pre-scan function signatures, body offsets, and maximum local slot per function.
+    let mut extra: Vec<i64> = c::vector([]);
+    let mut fn_pcnts: Vec<i64> = c::vector([]);
+    let mut fn_pty_offs: Vec<i64> = c::vector([]);
+    let mut fn_ret_tys: Vec<i64> = c::vector([]);
+    let mut fn_bcnts: Vec<i64> = c::vector([]);
+    let mut fn_body_pos: Vec<i64> = c::vector([]);
+    let mut fn_max_slot: Vec<i64> = c::vector([]);
+
+    let mut fi = 0;
+    while fi < fcnt {
+        let pcnt = a::read_u32_le(bytes, pos);
+        pos = pos + 4;
+        let pty_off = c::len(extra);
+        let mut pi = 0;
+        while pi < pcnt {
+            let td = mnbc_type_to_mir(bytes, pos);
+            extra = c::push(extra, a::gi(td, 0));
+            pos = a::gi(td, 1);
+            pi = pi + 1;
+        }
+        let rtd = mnbc_type_to_mir(bytes, pos);
+        let ret_ty = a::gi(rtd, 0);
+        pos = a::gi(rtd, 1);
+        let bcnt = a::read_u32_le(bytes, pos);
+        pos = pos + 4;
+
+        fn_pcnts = c::push(fn_pcnts, pcnt);
+        fn_pty_offs = c::push(fn_pty_offs, pty_off);
+        fn_ret_tys = c::push(fn_ret_tys, ret_ty);
+        fn_bcnts = c::push(fn_bcnts, bcnt);
+        fn_body_pos = c::push(fn_body_pos, pos);
+
+        let mut max_slot = pcnt - 1;
+        let mut bi = 0;
+        while bi < bcnt {
+            let icnt = a::read_u32_le(bytes, pos);
+            pos = pos + 4;
+            let mut next_bind = pcnt;
+            let mut ii = 0;
+            while ii < icnt {
+                pos = pos + 8;
+                let op = a::gu(bytes, pos);
+                pos = pos + 1;
+                if op == 1 || op == 2 || op == 3 || op == 21 || op == 30 || op == 34 || op == 35 || op == 37 || op == 48 {
+                    let arg = a::read_u32_le(bytes, pos);
+                    pos = pos + 4;
+                    if op == 1 && arg >= pcnt { next_bind = arg; }
+                    if (op == 3 || op == 34 || op == 35 || op == 37 || op == 48) && arg > max_slot {
+                        max_slot = arg;
+                    }
+                } else if op == 4 || op == 29 {
+                    if next_bind > max_slot { max_slot = next_bind; }
+                    next_bind = next_bind + 1;
+                } else if op == 15 || op == 16 || op == 22 || op == 25 || op == 26 {
+                    pos = pos + 8;
+                } else if op == 27 || op == 28 || op == 31 || op == 32 {
+                    let mut nwords = 3;
+                    if op == 27 && ver < 5 { nwords = 2; }
+                    pos = pos + nwords * 4;
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        fn_max_slot = c::push(fn_max_slot, max_slot);
+        fi = fi + 1;
+    }
+
+    // Pass 2: decode each function body into MIR basic blocks & instructions.
+    let mut fns: Vec<i64> = c::vector([]);
+    let mut bbs: Vec<i64> = c::vector([]);
+    let mut insts: Vec<i64> = c::vector([]);
+
+    fi = 0;
+    while fi < fcnt {
+        let mut nm_b = a::str_to_bytes("fn");
+        if fi == entry {
+            nm_b = a::str_to_bytes("main");
+        } else {
+            nm_b = c::append(nm_b, a::int_to_bytes(fi));
+        }
+        let name_sid = c::len(str_tab) / 2;
+        str_tab = c::push(str_tab, c::len(str_pool));
+        str_tab = c::push(str_tab, c::len(nm_b));
+        let mut nbi = 0;
+        while nbi < c::len(nm_b) {
+            str_pool = c::push(str_pool, a::gu(nm_b, nbi));
+            nbi = nbi + 1;
+        }
+
+        let pcnt = a::gi(fn_pcnts, fi);
+        let pty_off = a::gi(fn_pty_offs, fi);
+        let ret_ty = a::gi(fn_ret_tys, fi);
+        let bcnt = a::gi(fn_bcnts, fi);
+        let mut fpos = a::gi(fn_body_pos, fi);
+        let max_slot = a::gi(fn_max_slot, fi);
+        let mut next_temp = pcnt;
+        if max_slot + 1 > next_temp { next_temp = max_slot + 1; }
+
+        let mut local_ty: Map<i64, i64> = c::map();
+        let mut pi = 0;
+        while pi < pcnt {
+            local_ty = c::put(local_ty, pi, a::gi(extra, pty_off + pi));
+            pi = pi + 1;
+        }
+
+        let bb_start = c::len(bbs) / 6;
+        let mut bi = 0;
+        while bi < bcnt {
+            let icnt = a::read_u32_le(bytes, fpos);
+            fpos = fpos + 4;
+            let mut stk: Vec<i64> = c::vector([]);
+            let mut stk_ty: Vec<i64> = c::vector([]);
+            let mut next_bind = pcnt;
+            let inst_start = c::len(insts) / 6;
+            let mut term_op = 3;
+            let mut ta = 0;
+            let mut tb = 0;
+            let mut tc = 0;
+
+            let mut ii = 0;
+            while ii < icnt {
+                fpos = fpos + 8;
+                let op = a::gu(bytes, fpos);
+                fpos = fpos + 1;
+                if op == 0 {
+                    // Statement boundary
+                } else if op == 1 {
+                    let d = a::read_u32_le(bytes, fpos);
+                    fpos = fpos + 4;
+                    if d >= pcnt { next_bind = d; }
+                } else if op == 2 || op == 25 {
+                    let mut cid = 0;
+                    if op == 2 {
+                        cid = a::read_u32_le(bytes, fpos);
+                        fpos = fpos + 4;
+                    } else {
+                        cid = a::read_u32_le(bytes, fpos + 4);
+                        fpos = fpos + 8;
+                    }
+                    let ck = a::gi(const_kinds, cid);
+                    let cv = a::gi(const_vals, cid);
+                    let t = next_temp;
+                    next_temp = next_temp + 1;
+                    let mut mop = 1;
+                    let mut mty = 1;
+                    if ck == 2 { mop = 4; mty = 2; }
+                    else if ck == 3 { mop = 2; mty = 3; }
+                    else if ck == 4 { mop = 3; mty = 4; }
+                    insts = c::push(insts, mop); insts = c::push(insts, t);
+                    insts = c::push(insts, cv); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, mty);
+                    stk = c::push(stk, t);
+                    stk_ty = c::push(stk_ty, mty);
+                } else if op == 3 || op == 37 {
+                    let sl = a::read_u32_le(bytes, fpos);
+                    fpos = fpos + 4;
+                    let lty = e::unwrap_or(c::lookup(local_ty, sl), 1);
+                    let t = next_temp;
+                    next_temp = next_temp + 1;
+                    insts = c::push(insts, 5); insts = c::push(insts, t);
+                    insts = c::push(insts, sl); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, lty);
+                    stk = c::push(stk, t);
+                    stk_ty = c::push(stk_ty, lty);
+                } else if op == 4 {
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    let vty = a::gi(stk_ty, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    insts = c::push(insts, 5); insts = c::push(insts, next_bind);
+                    insts = c::push(insts, v); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, vty);
+                    local_ty = c::put(local_ty, next_bind, vty);
+                    next_bind = next_bind + 1;
+                } else if op == 34 || op == 48 {
+                    let sl = a::read_u32_le(bytes, fpos);
+                    fpos = fpos + 4;
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    let vty = a::gi(stk_ty, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    insts = c::push(insts, 5); insts = c::push(insts, sl);
+                    insts = c::push(insts, v); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, vty);
+                    local_ty = c::put(local_ty, sl, vty);
+                } else if op == 5 {
+                    let sn = c::len(stk);
+                    if sn > 0 {
+                        stk = c::slice(stk, 0, sn - 1);
+                        stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    }
+                } else if op == 6 {
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    let vty = a::gi(stk_ty, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    insts = c::push(insts, 31); insts = c::push(insts, 0);
+                    insts = c::push(insts, v); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, vty);
+                } else if op == 7 {
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    let vty = a::gi(stk_ty, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, 14); insts = c::push(insts, t);
+                    insts = c::push(insts, v); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, vty);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, vty);
+                } else if op == 8 || op == 9 {
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    let t = next_temp; next_temp = next_temp + 1;
+                    let mut mop = 23;
+                    let mut rty = 1;
+                    if op == 9 { mop = 22; rty = 2; }
+                    insts = c::push(insts, mop); insts = c::push(insts, t);
+                    insts = c::push(insts, v); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, rty);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, rty);
+                } else if op >= 10 && op <= 13 {
+                    let sn = c::len(stk);
+                    if sn < 2 { return c::vector([-2]); }
+                    let lhs = a::gi(stk, sn - 2);
+                    let lty = a::gi(stk_ty, sn - 2);
+                    let rhs = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 2);
+                    stk_ty = c::slice(stk_ty, 0, sn - 2);
+                    let t = next_temp; next_temp = next_temp + 1;
+                    let mut mop = op;
+                    if lty >= 100000 && op <= 12 { mop = 35 + (op - 10); }
+                    insts = c::push(insts, mop); insts = c::push(insts, t);
+                    insts = c::push(insts, lhs); insts = c::push(insts, rhs);
+                    insts = c::push(insts, 0); insts = c::push(insts, lty);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, lty);
+                } else if op == 14 {
+                    let sn = c::len(stk);
+                    if sn < 2 { return c::vector([-2]); }
+                    let lhs = a::gi(stk, sn - 2);
+                    let lty = a::gi(stk_ty, sn - 2);
+                    let rhs = a::gi(stk, sn - 1);
+                    let rty = a::gi(stk_ty, sn - 1);
+                    stk = c::slice(stk, 0, sn - 2);
+                    stk_ty = c::slice(stk_ty, 0, sn - 2);
+                    let mut res_ty = lty;
+                    if lty >= 100000 && rty >= 100000 {
+                        let lr = (lty - 100000) / 1000;
+                        let rc = a::imod(rty - 100000, 1000);
+                        res_ty = 100000 + lr * 1000 + rc;
+                    }
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, 34); insts = c::push(insts, t);
+                    insts = c::push(insts, lhs); insts = c::push(insts, rhs);
+                    insts = c::push(insts, 0); insts = c::push(insts, res_ty);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, res_ty);
+                } else if op == 15 {
+                    let r = a::read_u32_le(bytes, fpos);
+                    let col = a::read_u32_le(bytes, fpos + 4);
+                    fpos = fpos + 8;
+                    let cnt = r * col;
+                    let sn = c::len(stk);
+                    if sn < cnt { return c::vector([-2]); }
+                    let base_s = sn - cnt;
+                    let ex_off = c::len(extra);
+                    let mut j = 0;
+                    while j < cnt {
+                        extra = c::push(extra, a::gi(stk, base_s + j));
+                        j = j + 1;
+                    }
+                    stk = c::slice(stk, 0, base_s);
+                    stk_ty = c::slice(stk_ty, 0, base_s);
+                    let t_ty = 100000 + r * 1000 + col;
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, 33); insts = c::push(insts, t);
+                    insts = c::push(insts, r); insts = c::push(insts, col);
+                    insts = c::push(insts, ex_off); insts = c::push(insts, t_ty);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, t_ty);
+                } else if op == 16 {
+                    let fid = a::read_u32_le(bytes, fpos);
+                    fpos = fpos + 8;
+                    let callee_pcnt = a::gi(fn_pcnts, fid);
+                    let callee_ret = a::gi(fn_ret_tys, fid);
+                    let sn = c::len(stk);
+                    if sn < callee_pcnt { return c::vector([-2]); }
+                    let base_s = sn - callee_pcnt;
+                    let ex_off = c::len(extra);
+                    let mut j = 0;
+                    while j < callee_pcnt {
+                        extra = c::push(extra, a::gi(stk, base_s + j));
+                        j = j + 1;
+                    }
+                    stk = c::slice(stk, 0, base_s);
+                    stk_ty = c::slice(stk_ty, 0, base_s);
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, 30); insts = c::push(insts, t);
+                    insts = c::push(insts, fid); insts = c::push(insts, ex_off);
+                    insts = c::push(insts, callee_pcnt); insts = c::push(insts, callee_ret);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, callee_ret);
+                } else if op == 17 || op == 18 || op == 49 || op == 50 || op == 51 || op == 52 {
+                    let sn = c::len(stk);
+                    if sn < 2 { return c::vector([-2]); }
+                    let lhs = a::gi(stk, sn - 2);
+                    let lty = a::gi(stk_ty, sn - 2);
+                    let rhs = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 2);
+                    stk_ty = c::slice(stk_ty, 0, sn - 2);
+                    let mut mop = 20;
+                    if op == 18 { mop = 16; }
+                    else if op == 49 { mop = 17; }
+                    else if op == 50 { mop = 18; }
+                    else if op == 51 { mop = 19; }
+                    else if op == 52 { mop = 21; }
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, mop); insts = c::push(insts, t);
+                    insts = c::push(insts, lhs); insts = c::push(insts, rhs);
+                    insts = c::push(insts, 0); insts = c::push(insts, lty);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, 3);
+                } else if op == 19 {
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, 15); insts = c::push(insts, t);
+                    insts = c::push(insts, v); insts = c::push(insts, 0);
+                    insts = c::push(insts, 0); insts = c::push(insts, 3);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, 3);
+                } else if op == 20 || op == 53 {
+                    let sn = c::len(stk);
+                    if sn < 2 { return c::vector([-2]); }
+                    let lhs = a::gi(stk, sn - 2);
+                    let rhs = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 2);
+                    stk_ty = c::slice(stk_ty, 0, sn - 2);
+                    let mut mop = 24;
+                    if op == 53 { mop = 25; }
+                    let t = next_temp; next_temp = next_temp + 1;
+                    insts = c::push(insts, mop); insts = c::push(insts, t);
+                    insts = c::push(insts, lhs); insts = c::push(insts, rhs);
+                    insts = c::push(insts, 0); insts = c::push(insts, 3);
+                    stk = c::push(stk, t); stk_ty = c::push(stk_ty, 3);
+                } else if op == 26 {
+                    let bid = a::read_u32_le(bytes, fpos);
+                    let arity = a::read_u32_le(bytes, fpos + 4);
+                    fpos = fpos + 8;
+                    let sn = c::len(stk);
+                    if sn < arity { return c::vector([-2]); }
+                    let base_s = sn - arity;
+                    let ex_off = c::len(extra);
+                    let mut arg0_ty = 1;
+                    if arity >= 1 { arg0_ty = a::gi(stk_ty, base_s); }
+                    let mut j = 0;
+                    while j < arity {
+                        extra = c::push(extra, a::gi(stk, base_s + j));
+                        j = j + 1;
+                    }
+                    stk = c::slice(stk, 0, base_s);
+                    stk_ty = c::slice(stk_ty, 0, base_s);
+                    let t = next_temp; next_temp = next_temp + 1;
+                    if bid == 29 {
+                        let a0_sl = a::gi(extra, ex_off);
+                        insts = c::push(insts, 42); insts = c::push(insts, 0);
+                        insts = c::push(insts, a0_sl); insts = c::push(insts, 0);
+                        insts = c::push(insts, 0); insts = c::push(insts, 0);
+                        stk = c::push(stk, t); stk_ty = c::push(stk_ty, 0);
+                    } else if bid == 55 {
+                        let a0_sl = a::gi(extra, ex_off);
+                        insts = c::push(insts, 43); insts = c::push(insts, 0);
+                        insts = c::push(insts, a0_sl); insts = c::push(insts, 0);
+                        insts = c::push(insts, 0); insts = c::push(insts, 0);
+                        stk = c::push(stk, t); stk_ty = c::push(stk_ty, 0);
+                    } else {
+                        let rty = infer_mnbc_builtin_rty(bid, arg0_ty);
+                        insts = c::push(insts, 32); insts = c::push(insts, t);
+                        insts = c::push(insts, bid); insts = c::push(insts, ex_off);
+                        insts = c::push(insts, arity); insts = c::push(insts, arg0_ty);
+                        stk = c::push(stk, t); stk_ty = c::push(stk_ty, rty);
+                    }
+                } else if op == 21 {
+                    let target = a::read_u32_le(bytes, fpos);
+                    fpos = fpos + 4;
+                    term_op = 0;
+                    ta = bb_start + target;
+                } else if op == 22 {
+                    let yes = a::read_u32_le(bytes, fpos);
+                    let no = a::read_u32_le(bytes, fpos + 4);
+                    fpos = fpos + 8;
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let cond = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    term_op = 1;
+                    ta = cond;
+                    tb = bb_start + yes;
+                    tc = bb_start + no;
+                } else if op == 23 {
+                    let sn = c::len(stk);
+                    if sn == 0 { return c::vector([-2]); }
+                    let v = a::gi(stk, sn - 1);
+                    stk = c::slice(stk, 0, sn - 1);
+                    stk_ty = c::slice(stk_ty, 0, sn - 1);
+                    term_op = 2;
+                    ta = v;
+                } else if op == 24 {
+                    term_op = 3;
+                } else if op == 36 {
+                    term_op = 4;
+                    ta = 1;
+                } else {
+                    return c::vector([-2]);
+                }
+                ii = ii + 1;
+            }
+            let inst_cnt = (c::len(insts) / 6) - inst_start;
+            bbs = c::push(bbs, inst_start);
+            bbs = c::push(bbs, inst_cnt);
+            bbs = c::push(bbs, term_op);
+            bbs = c::push(bbs, ta);
+            bbs = c::push(bbs, tb);
+            bbs = c::push(bbs, tc);
+            bi = bi + 1;
+        }
+
+        fns = c::push(fns, name_sid);
+        fns = c::push(fns, pcnt);
+        fns = c::push(fns, pty_off);
+        fns = c::push(fns, ret_ty);
+        fns = c::push(fns, next_temp);
+        fns = c::push(fns, bb_start);
+        fns = c::push(fns, bcnt);
+        fns = c::push(fns, 1);
+        fi = fi + 1;
+    }
+
+    return mr::pack_mir(entry, fns, bbs, insts, str_tab, str_pool, extra);
+}

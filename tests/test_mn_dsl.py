@@ -44,3 +44,24 @@ def test_nfc_normalization_and_byte_spans():
 def test_mixed_latin_cyrillic_identifier_rejected():
     with pytest.raises(MnDslError, match="Mixed Latin/Cyrillic"):
         parse_mn_config("let aбc: i64 = 1;")
+
+
+def test_mn_dsl_keywords_escapes_malformed_numbers_and_confusables():
+    src = 'модуль test; функц main() { хувьсагч нэр: мөр = "a\\nb\\"c\\\\"; }'
+    toks = lex_mn(src)
+    assert toks[0].value == "module"
+    assert any(t.kind == "STRING" and t.value == 'a\nb"c\\' for t in toks)
+
+    with pytest.raises(MnDslError, match="Malformed number"):
+        parse_mn_config("let x: f64 = 1.2.3;")
+    with pytest.raises(MnDslError, match="Malformed number"):
+        parse_mn_config("let x: f64 = 1.;")
+    with pytest.raises(MnDslError, match="Confusable identifier"):
+        parse_mn_config("let A: i64 = 1; let \u0410: i64 = 2;")
+    # Extra canonical keywords from Rust lexer
+    k_toks = lex_mn("давтах зуур бүр дотор зогсох үргэлжлэх тоочилт шинж хэрэгжүүлэх импорт шилжүүлэх нийтийн гэж тааруулах")
+    vals = [t.value for t in k_toks[:-1]]
+    assert vals == [
+        "loop", "while", "for", "in", "break", "continue",
+        "enum", "trait", "impl", "import", "move", "pub", "as", "match",
+    ]

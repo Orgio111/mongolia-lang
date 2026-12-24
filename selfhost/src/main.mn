@@ -134,8 +134,7 @@ fn resolve_entry(path: Vec<u8>) -> Vec<u8> {
 }
 
 fn compute_build_cache_path(entry: Vec<u8>, target: string, do_opt: bool) -> Vec<u8> {
-    let src = io::read_file(s::from_bytes(entry));
-    let mut material = src;
+    let mut material = p::collect_project_fingerprint(entry);
     material = a::bytes_push_str(material, "|");
     material = a::bytes_push_str(material, target);
     if do_opt { material = a::bytes_push_str(material, "|O1"); }
@@ -148,11 +147,18 @@ fn compute_build_cache_path(entry: Vec<u8>, target: string, do_opt: bool) -> Vec
 
 fn ensure_parent(out_path: Vec<u8>) {
     let dir = parent_dir(out_path);
-    if c::len(dir) > 0 {
-        let ds = s::from_bytes(dir);
-        if ds != "." {
-            let _ok = fs::ensure_dir(ds);
+    let dn = c::len(dir);
+    if dn == 0 { return; }
+    let mut i = 1;
+    while i <= dn {
+        if i == dn || a::gu(dir, i) == 47 {
+            let prefix = c::slice(dir, 0, i);
+            let ps = s::from_bytes(prefix);
+            if c::len(prefix) > 0 && ps != "." {
+                let _ok = fs::ensure_dir(ps);
+            }
         }
+        i = i + 1;
     }
 }
 
@@ -350,9 +356,43 @@ fn main() {
     if cmd_s == "exec" && argc >= 2 {
         let pth = s::from_bytes(get_arg(raw_args, idx_tab, 1));
         if !fs::file_exists(pth) { print("Error[E_IO]: missing file"); proc::exit(1); return; }
-        let vr = bc::verify_mnbc(io::read_file(pth));
+        let mut sub_args: Vec<u8> = c::byte_vec();
+        let mut i = 2;
+        while i < argc {
+            let fl = s::from_bytes(get_arg(raw_args, idx_tab, i));
+            if fl == "--" {
+                let mut j = i + 1;
+                while j < argc {
+                    if j > i + 1 { sub_args = c::push(sub_args, 10); }
+                    sub_args = c::append(sub_args, get_arg(raw_args, idx_tab, j));
+                    j = j + 1;
+                }
+                break;
+            } else { i = i + 1; }
+        }
+        let mnbc_bytes = io::read_file(pth);
+        let vr = bc::verify_mnbc(mnbc_bytes);
         if vr != 0 { print("Error[E_VERIFY]: invalid MNBC"); proc::exit(1); return; }
-        print("MNBC_VERIFIED");
+        let mir = bc::decode_mnbc_to_mir(mnbc_bytes);
+        if a::gi(mir, 0) != 310 {
+            print("Error[E_EXEC]: unsupported or invalid MNBC");
+            proc::exit(1);
+            return;
+        }
+        let res = vm::run_mir_full(mir, sub_args, 50000000, 256, false, false);
+        let ec = a::gi(res, 0);
+        let out_len = a::gi(res, 4);
+        let mut ob: Vec<u8> = c::byte_vec();
+        let mut oi = 0;
+        while oi < out_len { ob = c::push(ob, a::gi(res, 5 + oi)); oi = oi + 1; }
+        print_bytes(ob);
+        if ec != 0 {
+            print(vm::err_name(ec));
+            proc::exit(1);
+            return;
+        }
+        let xit = a::gi(res, 1);
+        if xit != 0 { proc::exit(xit); }
         return;
     }
 

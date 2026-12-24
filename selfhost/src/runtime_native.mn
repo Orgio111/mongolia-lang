@@ -289,6 +289,11 @@ pub fn emit_runtime() -> Vec<i64> {
     let mut msg_rbrnl = a::str_to_bytes("]\n");
     let mut msg_ten = a::str_to_bytes("Tensor(");
     let mut msg_x = a::str_to_bytes("x");
+    let mut msg_rb_lb = a::str_to_bytes(")[");
+    let mut msg_nan = a::str_to_bytes("NaN");
+    let mut msg_inf = a::str_to_bytes("inf");
+    let mut msg_ninf = a::str_to_bytes("-inf");
+    let mut msg_nl1 = a::str_to_bytes("\n");
     let mut msg_tr_ov = a::str_to_bytes("Error[E_OVERFLOW]\n");
     let mut msg_tr_dz = a::str_to_bytes("Error[E_DIV_ZERO]\n");
     let mut msg_tr_ix = a::str_to_bytes("Error[E_INDEX]\n");
@@ -1355,11 +1360,10 @@ pub fn emit_runtime() -> Vec<i64> {
     t = mov_mr(t, 0, 0, 3); t = mov_mr(t, 0, 8, 12);
     t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
 
-    // ---- 36: __mn_print_i64(rdi=val) (formats decimal + '\n' into scratch, sys_write fd 1) ----
-    syms = c::set_at(syms, 36, c::len(t));
+    // ---- internal: __mn_print_i64_raw(rdi=val) (no trailing newline; preserves rbx,r12..r15) ----
+    let print_i64_raw_off = c::len(t);
     t = mov_ri(t, 10, bss_scratch() + 64); // write backwards from end
     t = mov_rr(t, 11, 10);
-    t = alu_ri(t, 5, 11, 1); t = mov_ri(t, 8, 10); t = mov_b_mr(t, 11, 0, 8); // '\n'
     t = mov_ri(t, 9, 0); // neg flag
     t = mov_rr(t, 0, 7);
     t = alu_ri(t, 7, 0, 0);
@@ -1368,7 +1372,6 @@ pub fn emit_runtime() -> Vec<i64> {
     t = mov_ri(t, 8, -9223372036854775807 - 1);
     t = alu_rr(t, 57, 0, 8);
     let pi_nmin = c::len(t) + 2; t = jcc_rel_ph(t, 133);
-    // INT64_MIN special case: divide unsigned trick by printing '8' then -922337203685477580
     t = alu_ri(t, 5, 11, 1); t = mov_ri(t, 8, 56); t = mov_b_mr(t, 11, 0, 8);
     t = mov_ri(t, 0, 922337203685477580);
     let pi_go = c::len(t) + 1; t = jmp_rel_ph(t);
@@ -1391,44 +1394,72 @@ pub fn emit_runtime() -> Vec<i64> {
     t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
     t = ret(t);
 
-    // ---- 37: __mn_print_f64(rdi=f64_bits) ----
-    syms = c::set_at(syms, 37, c::len(t));
-    t = push_r(t, 3); t = push_r(t, 12);
-    t = mov_rr(t, 3, 7);
-    // If sign bit set, print '-' and clear sign bit.
-    t = alu_ri(t, 7, 3, 0);
+    // ---- 36: __mn_print_i64(rdi=val) ----
+    syms = c::set_at(syms, 36, c::len(t));
+    t = alu_ri(t, 5, 4, 8);
+    let pi_c = c::len(t) + 1; t = call_ph(t); t = patch_rel32(t, pi_c, print_i64_raw_off);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 23);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 1); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = alu_ri(t, 0, 4, 8); t = ret(t);
+
+    // ---- internal: __mn_print_f64_raw(rdi=f64_bits) (no trailing newline; preserves r14,r15) ----
+    let print_f64_raw_off = c::len(t);
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13);
+    // Check exponent == 0x7FF (NaN / +inf / -inf)
+    t = mov_rr(t, 10, 7); t = shift_ri(t, 5, 10, 52); t = alu_ri(t, 4, 10, 2047);
+    t = alu_ri(t, 7, 10, 2047);
+    let pf_fin = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rr(t, 10, 7); t = shift_ri(t, 4, 10, 12);
+    t = alu_ri(t, 7, 10, 0);
+    let pf_inf = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 20);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 3); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    let pf_done_nan = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, pf_inf, c::len(t));
+    t = alu_ri(t, 7, 7, 0);
+    let pf_pinf = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 22);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 4); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    let pf_done_ninf = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, pf_pinf, c::len(t));
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 21);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 3); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    let pf_done_pinf = c::len(t) + 1; t = jmp_rel_ph(t);
+    // Finite path
+    t = patch_rel32(t, pf_fin, c::len(t));
+    t = mov_ri(t, 10, 9223372036854775807); t = alu_rr(t, 33, 10, 7);
+    t = alu_ri(t, 7, 10, 0);
+    let pf_nz = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 8, 48); t = mov_b_mr(t, 6, 0, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_ri(t, 2, 1); t = syscall(t);
+    let pf_done_zero = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, pf_nz, c::len(t));
+    t = mov_rr(t, 3, 10); // rbx = |x| bits
+    t = alu_ri(t, 7, 7, 0);
     let pf_pos = c::len(t) + 2; t = jcc_rel_ph(t, 141);
-    t = mov_ri(t, 10, bss_scratch()); t = mov_ri(t, 8, 45); t = mov_b_mr(t, 10, 0, 8);
-    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_rr(t, 6, 10); t = mov_ri(t, 2, 1); t = syscall(t);
-    t = mov_ri(t, 11, 9223372036854775807); t = alu_rr(t, 33, 3, 11);
+    t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 8, 45); t = mov_b_mr(t, 6, 0, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_ri(t, 2, 1); t = syscall(t);
     t = patch_rel32(t, pf_pos, c::len(t));
-    // Convert to int part via cvttsd2si; print int + optional .frac (up to 6 digits)
     t = movq_xr(t, 0, 3);
-    t = cvttsd2si(t, 7, 0);
-    t = mov_rr(t, 12, 7);
-    // Compute remainder: rem = x - f64(int_part)
+    t = cvttsd2si(t, 12, 0);
     t = cvtsi2sd(t, 1, 12);
     t = sse_sd(t, 92, 0, 1); // xmm0 = rem
     t = mov_ri(t, 11, 1000000); t = cvtsi2sd(t, 2, 11);
     t = sse_sd(t, 89, 0, 2); // xmm0 = rem * 1e6
-    t = cvttsd2si(t, 1, 0); // scaled
-    t = alu_ri(t, 7, 1, 0);
-    let pf_frac = c::len(t) + 2; t = jcc_rel_ph(t, 133);
-    t = mov_rr(t, 7, 12); fx = rt_call(t, fx, 36); t = call_ph(t);
-    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
-    t = patch_rel32(t, pf_frac, c::len(t));
-    // Print int part without newline, '.', trimmed 6-digit frac + '\n'
-    t = push_r(t, 1); t = alu_ri(t, 5, 4, 8);
-    t = mov_ri(t, 10, bss_scratch() + 64); t = mov_rr(t, 11, 10);
-    t = mov_rr(t, 0, 12); t = mov_ri(t, 1, 10);
-    let pf_ilp = c::len(t);
-    t = cqo(t); t = idiv_r(t, 1); t = alu_ri(t, 0, 2, 48);
-    t = alu_ri(t, 5, 11, 1); t = mov_b_mr(t, 11, 0, 2);
-    t = alu_ri(t, 7, 0, 0);
-    let pf_ibk = c::len(t) + 2; t = jcc_rel_ph(t, 133); t = patch_rel32(t, pf_ibk, pf_ilp);
-    t = mov_rr(t, 6, 11); t = mov_rr(t, 2, 10); t = alu_rr(t, 41, 2, 11);
-    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
-    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 0); // rax = scaled
+    t = mov_ri(t, 11, 4602678819172646912); t = movq_xr(t, 2, 11);
+    t = sse_sd(t, 88, 0, 2); // xmm0 = rem * 1e6 + 0.5
+    t = cvttsd2si(t, 13, 0); // r13 = scaled
+    t = alu_ri(t, 7, 13, 1000000);
+    let pf_nc = c::len(t) + 2; t = jcc_rel_ph(t, 140); // jl
+    t = alu_ri(t, 0, 12, 1);
+    t = mov_ri(t, 13, 0);
+    t = patch_rel32(t, pf_nc, c::len(t));
+    t = mov_rr(t, 7, 12);
+    let pf_ic = c::len(t) + 1; t = call_ph(t); t = patch_rel32(t, pf_ic, print_i64_raw_off);
+    t = alu_ri(t, 7, 13, 0);
+    let pf_end_nofrac = c::len(t) + 2; t = jcc_rel_ph(t, 142); // jle
+    // Emit '.' + trimmed 6-digit fractional part (no newline)
+    t = mov_rr(t, 0, 13);
     t = mov_ri(t, 10, bss_scratch() + 64);
     t = mov_ri(t, 8, 46); t = mov_b_mr(t, 10, 0, 8); // '.'
     t = mov_ri(t, 1, 10); t = mov_ri(t, 9, 6);
@@ -1437,7 +1468,6 @@ pub fn emit_runtime() -> Vec<i64> {
     t = mov_rr(t, 11, 10); t = alu_rr(t, 1, 11, 9); t = mov_b_mr(t, 11, 0, 2);
     t = alu_ri(t, 5, 9, 1);
     let pf_fbk = c::len(t) + 2; t = jcc_rel_ph(t, 133); t = patch_rel32(t, pf_fbk, pf_flp);
-    // Trim trailing '0's
     t = mov_ri(t, 9, 6);
     let pf_tr = c::len(t);
     t = alu_ri(t, 7, 9, 1); let pf_trd = c::len(t) + 2; t = jcc_rel_ph(t, 142);
@@ -1447,11 +1477,23 @@ pub fn emit_runtime() -> Vec<i64> {
     t = alu_ri(t, 5, 9, 1);
     let pf_trb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, pf_trb, pf_tr);
     t = patch_rel32(t, pf_trd, c::len(t)); t = patch_rel32(t, pf_trd2, c::len(t));
-    t = mov_rr(t, 11, 10); t = alu_rr(t, 1, 11, 9);
-    t = mov_ri(t, 8, 10); t = mov_b_mr(t, 11, 1, 8); // '\n'
-    t = mov_rr(t, 6, 10); t = lea_rm(t, 2, 9, 2);
+    t = mov_rr(t, 6, 10); t = lea_rm(t, 2, 9, 1); // '.' + r9 digits
     t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
-    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+    let pf_ret = c::len(t);
+    t = patch_rel32(t, pf_done_nan, pf_ret);
+    t = patch_rel32(t, pf_done_ninf, pf_ret);
+    t = patch_rel32(t, pf_done_pinf, pf_ret);
+    t = patch_rel32(t, pf_done_zero, pf_ret);
+    t = patch_rel32(t, pf_end_nofrac, pf_ret);
+    t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 37: __mn_print_f64(rdi=f64_bits) ----
+    syms = c::set_at(syms, 37, c::len(t));
+    t = alu_ri(t, 5, 4, 8);
+    let pf_c = c::len(t) + 1; t = call_ph(t); t = patch_rel32(t, pf_c, print_f64_raw_off);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 23);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 1); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = alu_ri(t, 0, 4, 8); t = ret(t);
 
     // ---- 38: __mn_print_bool(rdi=0|1) ----
     syms = c::set_at(syms, 38, c::len(t));
@@ -1870,17 +1912,192 @@ pub fn emit_runtime() -> Vec<i64> {
     t = patch_rel32(t, ts_dn, c::len(t));
     t = movq_rx(t, 0, 0); t = ret(t);
 
-    // ---- 59: __mn_print_tensor(rdi=a) ----
+    // ---- 59: __mn_print_tensor(rdi=a) (Tensor(RxC)[v0, v1, ...]\n matching mnvm.mn) ----
     syms = c::set_at(syms, 59, c::len(t));
-    t = push_r(t, 7); t = alu_ri(t, 5, 4, 8);
-    fx = rt_call(t, fx, 58); t = call_ph(t);
-    t = mov_rr(t, 7, 0);
-    fx = rt_call(t, fx, 37); t = call_ph(t);
-    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 7); t = ret(t);
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14); t = push_r(t, 15);
+    t = mov_rm(t, 12, 7, 0);  // rows
+    t = mov_rm(t, 13, 7, 8);  // cols
+    t = mov_rm(t, 14, 7, 16); // data_ptr
+    t = mov_rr(t, 3, 12); t = imul_rr(t, 3, 13); // total = rows * cols
+    t = mov_ri(t, 15, 0);
+    // "Tensor("
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 15);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 7); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = mov_rr(t, 7, 12);
+    let pt_rc = c::len(t) + 1; t = call_ph(t); t = patch_rel32(t, pt_rc, print_i64_raw_off);
+    // "x"
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 16);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 1); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = mov_rr(t, 7, 13);
+    let pt_cc = c::len(t) + 1; t = call_ph(t); t = patch_rel32(t, pt_cc, print_i64_raw_off);
+    // ")["
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 17);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 2); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    let pt_lp = c::len(t);
+    t = alu_rr(t, 57, 15, 3);
+    let pt_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141); // jge
+    t = alu_ri(t, 7, 15, 0);
+    let pt_nc = c::len(t) + 2; t = jcc_rel_ph(t, 132); // je
+    // ", "
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 18);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 2); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = patch_rel32(t, pt_nc, c::len(t));
+    t = mov_rm(t, 7, 14, 0);
+    t = alu_ri(t, 0, 14, 8);
+    let pt_fc = c::len(t) + 1; t = call_ph(t); t = patch_rel32(t, pt_fc, print_f64_raw_off);
+    t = alu_ri(t, 0, 15, 1);
+    let pt_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, pt_bk, pt_lp);
+    t = patch_rel32(t, pt_dn, c::len(t));
+    // "]\n"
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 19);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 2); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
 
     // ---- 60: __mn_math_sqrt(rdi=f64_bits -> rax=f64_bits) ----
     syms = c::set_at(syms, 60, c::len(t));
     t = movq_xr(t, 0, 7); t = sse_sd(t, 81, 0, 0); t = movq_rx(t, 0, 0); t = ret(t);
+
+    // ---- 61: __mn_math_exp(rdi=f64_bits -> rax=f64_bits) (pure SSE2) ----
+    syms = c::set_at(syms, 61, c::len(t));
+    t = movq_xr(t, 0, 7);
+    // NaN check: ucomisd xmm0, xmm0; jp ret_nan
+    t = ucomisd(t, 0, 0);
+    let ex_nan = c::len(t) + 2; t = jcc_rel_ph(t, 138);
+    // Overflow check: x >= 709.782712893384 -> +inf
+    t = mov_ri(t, 10, 4649454530587146735); t = movq_xr(t, 1, 10);
+    t = ucomisd(t, 0, 1);
+    let ex_ovf = c::len(t) + 2; t = jcc_rel_ph(t, 131);
+    // Underflow check: x <= -746.0 -> 0.0
+    t = mov_ri(t, 10, -4573598935641227264); t = movq_xr(t, 1, 10);
+    t = ucomisd(t, 0, 1);
+    let ex_udf = c::len(t) + 2; t = jcc_rel_ph(t, 134);
+    // k = round(x * INV_LN2)
+    t = mov_ri(t, 10, 4609176140021203710); t = movq_xr(t, 1, 10);
+    t = sse_sd(t, 89, 1, 0);
+    t = alu_ri(t, 7, 7, 0);
+    let ex_pos = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 10, -4620693217682128896); // -0.5
+    let ex_hdone = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, ex_pos, c::len(t));
+    t = mov_ri(t, 10, 4602678819172646912); // +0.5
+    t = patch_rel32(t, ex_hdone, c::len(t));
+    t = movq_xr(t, 2, 10); t = sse_sd(t, 88, 1, 2);
+    t = cvttsd2si(t, 1, 1); // rcx = k
+    t = cvtsi2sd(t, 2, 1);  // xmm2 = f64(k)
+    // r = (x - k * LN2_HI) - k * LN2_LO
+    t = mov_ri(t, 10, 4604418534311723008); t = movq_xr(t, 3, 10);
+    t = sse_sd(t, 89, 3, 2); t = sse_sd(t, 92, 0, 3);
+    t = mov_ri(t, 10, 4461442080421002358); t = movq_xr(t, 3, 10);
+    t = sse_sd(t, 89, 3, 2); t = sse_sd(t, 92, 0, 3);
+    // Horner degree-13 polynomial for exp(r)
+    t = mov_ri(t, 10, 4460272573143870729); t = movq_xr(t, 1, 10); // 1/13!
+    let ex_coeffs: Vec<i64> = c::vector([
+        4477122120089393304, 4493156764026750180, 4508805057796939612, 4523617214285662004,
+        4537941361671905306, 4551452160554016794, 4564047942368979991, 4575957461383581969,
+        4586165620538955093, 4595172819793696085, 4602678819172646912, 4607182418800017408,
+        4607182418800017408
+    ]);
+    let mut eci = 0;
+    while eci < c::len(ex_coeffs) {
+        t = sse_sd(t, 89, 1, 0);
+        t = mov_ri(t, 10, a::gi(ex_coeffs, eci)); t = movq_xr(t, 2, 10);
+        t = sse_sd(t, 88, 1, 2);
+        eci = eci + 1;
+    }
+    // Split 2^k scaling: k1 = k >> 1, k2 = k - k1 (handles k=1024 and subnormals cleanly)
+    t = mov_rr(t, 2, 1); t = shift_ri(t, 7, 2, 1);
+    t = alu_rr(t, 41, 1, 2);
+    t = alu_ri(t, 0, 2, 1023); t = shift_ri(t, 4, 2, 52);
+    t = movq_xr(t, 2, 2); t = sse_sd(t, 89, 1, 2);
+    t = alu_ri(t, 0, 1, 1023); t = shift_ri(t, 4, 1, 52);
+    t = movq_xr(t, 2, 1); t = sse_sd(t, 89, 1, 2);
+    t = movq_rx(t, 0, 1); t = ret(t);
+    t = patch_rel32(t, ex_nan, c::len(t));
+    t = mov_rr(t, 0, 7); t = ret(t);
+    t = patch_rel32(t, ex_ovf, c::len(t));
+    t = mov_ri(t, 0, 9218868437227405312); t = ret(t);
+    t = patch_rel32(t, ex_udf, c::len(t));
+    t = mov_ri(t, 0, 0); t = ret(t);
+
+    // ---- 62: __mn_math_log(rdi=f64_bits -> rax=f64_bits) (pure SSE2) ----
+    syms = c::set_at(syms, 62, c::len(t));
+    t = mov_ri(t, 10, 9223372036854775807); t = alu_rr(t, 33, 10, 7);
+    t = alu_ri(t, 7, 10, 0);
+    let lg_nz = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_ri(t, 0, -4503599627370496); t = ret(t); // -inf
+    t = patch_rel32(t, lg_nz, c::len(t));
+    t = alu_ri(t, 7, 7, 0);
+    let lg_pos = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 0, 9221120237041090560); t = ret(t); // QNaN
+    t = patch_rel32(t, lg_pos, c::len(t));
+    t = mov_ri(t, 11, 9218868437227405312); // +inf
+    t = alu_rr(t, 57, 7, 11);
+    let lg_ninf = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rr(t, 0, 11); t = ret(t);
+    t = patch_rel32(t, lg_ninf, c::len(t));
+    t = alu_rr(t, 57, 7, 11);
+    let lg_fin = c::len(t) + 2; t = jcc_rel_ph(t, 140); // jl
+    t = mov_rr(t, 0, 7); t = ret(t); // +NaN
+    t = patch_rel32(t, lg_fin, c::len(t));
+    t = mov_rr(t, 1, 7); t = shift_ri(t, 5, 1, 52);
+    t = mov_ri(t, 8, -1023);
+    t = alu_ri(t, 7, 1, 0);
+    let lg_norm = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    // Subnormal: multiply by 2^54 and adjust bias to -1077
+    t = movq_xr(t, 0, 7);
+    t = mov_ri(t, 10, 4850376798678024192); t = movq_xr(t, 1, 10);
+    t = sse_sd(t, 89, 0, 1); t = movq_rx(t, 7, 0);
+    t = mov_rr(t, 1, 7); t = shift_ri(t, 5, 1, 52);
+    t = mov_ri(t, 8, -1077);
+    t = patch_rel32(t, lg_norm, c::len(t));
+    t = alu_rr(t, 1, 1, 8); // rcx = e
+    t = mov_rr(t, 9, 7);
+    t = mov_ri(t, 10, 4503599627370495); t = alu_rr(t, 33, 9, 10);
+    t = mov_ri(t, 10, 4607182418800017408); t = alu_rr(t, 9, 9, 10); // m in [1, 2)
+    t = mov_ri(t, 10, 4609047870845172685); // SQRT2
+    t = alu_rr(t, 57, 9, 10);
+    let lg_nosq = c::len(t) + 2; t = jcc_rel_ph(t, 140); // jl
+    t = mov_ri(t, 10, 4503599627370496); t = alu_rr(t, 41, 9, 10);
+    t = alu_ri(t, 0, 1, 1);
+    t = patch_rel32(t, lg_nosq, c::len(t));
+    // t = (m - 1) / (m + 1) in xmm0; u = t*t in xmm1
+    t = mov_ri(t, 10, 4607182418800017408); t = movq_xr(t, 3, 10);
+    t = movq_xr(t, 0, 9); t = sse_sd(t, 92, 0, 3);
+    t = movq_xr(t, 2, 9); t = sse_sd(t, 88, 2, 3);
+    t = sse_sd(t, 94, 0, 2);
+    t = movq_rx(t, 10, 0); t = movq_xr(t, 1, 10); t = sse_sd(t, 89, 1, 1);
+    // Odd series Horner in xmm2 over u (xmm1)
+    t = mov_ri(t, 10, 4587745830934523688); t = movq_xr(t, 2, 10); // 1/19
+    let lg_coeffs: Vec<i64> = c::vector([
+        4588638185040256542, 4589468260265693457, 4590207312512236308, 4591215111030249286,
+        4592670820000712476, 4594314991293244562, 4596373779694328218, 4599676419421066581,
+        4607182418800017408
+    ]);
+    let mut lci = 0;
+    while lci < c::len(lg_coeffs) {
+        t = sse_sd(t, 89, 2, 1);
+        t = mov_ri(t, 10, a::gi(lg_coeffs, lci)); t = movq_xr(t, 3, 10);
+        t = sse_sd(t, 88, 2, 3);
+        lci = lci + 1;
+    }
+    t = sse_sd(t, 89, 2, 0);
+    t = mov_ri(t, 10, 4611686018427387904); t = movq_xr(t, 3, 10); // 2.0
+    t = sse_sd(t, 89, 2, 3);
+    t = cvtsi2sd(t, 3, 1); // f64(e)
+    t = mov_ri(t, 10, 4461442080421002358); t = movq_xr(t, 0, 10); // LN2_LO
+    t = sse_sd(t, 89, 0, 3); t = sse_sd(t, 88, 0, 2);
+    t = mov_ri(t, 10, 4604418534311723008); t = movq_xr(t, 1, 10); // LN2_HI
+    t = sse_sd(t, 89, 1, 3); t = sse_sd(t, 88, 0, 1);
+    t = movq_rx(t, 0, 0); t = ret(t);
+
+    // ---- 63: __mn_hw_gpu_name(-> rax=string "none") ----
+    syms = c::set_at(syms, 63, c::len(t));
+    t = alu_ri(t, 5, 4, 8);
+    t = mov_ri(t, 7, 4);
+    fx = rt_call(t, fx, 4); t = call_ph(t);
+    t = mov_rm(t, 1, 0, 16);
+    t = mov_mi32(t, 1, 8, 1701736302); // "none\0\0\0\0"
+    t = alu_ri(t, 0, 4, 8); t = ret(t);
 
     // Append embedded constant strings right after runtime code and patch their movabs immediates.
     let mut s_offs: Vec<i64> = c::vector([]);
@@ -1899,6 +2116,15 @@ pub fn emit_runtime() -> Vec<i64> {
     s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_some);
     s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_ok);
     s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_err);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_ten);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_x);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_rb_lb);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_com);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_rbrnl);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_nan);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_inf);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_ninf);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_nl1);
     // Pad runtime end to 16-byte alignment so user functions start aligned.
     t = a::push_zeroes(t, a::align_up(c::len(t), 16) - c::len(t));
 

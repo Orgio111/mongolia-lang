@@ -80,6 +80,7 @@ pub fn format_diag(src: Vec<u8>, path: Vec<u8>, code: string, start: i64, lang_m
     let ls = a::gi(lc, 2);
     let le = a::gi(lc, 3);
     let mut out = a::str_to_bytes("Error[");
+    if lang_mn { out = a::str_to_bytes("Алдаа["); }
     out = a::bytes_push_str(out, code);
     out = a::bytes_push_str(out, "] ");
     out = c::append(out, path);

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -402,12 +403,20 @@ print(f"SYNTH_PASS name=HomeostaticHebbianCell w={[round(v, 3) for v in w]}")
         return name, [("draft_unstable_hebb", draft_buggy, 0.80), ("repaired_homeostatic_hebb", repaired_v2, 0.82)]
 
     # General composition fallback for any pair of concept graph nodes
-    name = f"Composed_{concept_a}_{concept_b}"
+    def _ident(s: str) -> str:
+        clean = re.sub(r"[^a-zA-Z0-9_]", "_", s)
+        if not clean or clean[0].isdigit():
+            clean = "_" + clean
+        return clean
+
+    sa = _ident(concept_a)
+    sb = _ident(concept_b)
+    name = f"Composed_{sa}_{sb}"
     code = f'''
-def compose_{concept_a}_{concept_b}(values, alpha=0.5):
-    # Stage 1 ({concept_a}): bounded nonlinear projection / checksum
+def compose_{sa}_{sb}(values, alpha=0.5):
+    # Stage 1 ({sa}): bounded nonlinear projection / checksum
     s1 = [round(v * (1.0 - alpha) + (v / (1.0 + abs(v))), 6) for v in values]
-    # Stage 2 ({concept_b}): running stabilized aggregation
+    # Stage 2 ({sb}): running stabilized aggregation
     acc = 0.0
     out = []
     for x in s1:
@@ -415,7 +424,7 @@ def compose_{concept_a}_{concept_b}(values, alpha=0.5):
         out.append(round(acc, 6))
     return out
 
-res = compose_{concept_a}_{concept_b}([0.0, 1.0, 2.0, 1.0, 0.0], alpha=0.5)
+res = compose_{sa}_{sb}([0.0, 1.0, 2.0, 1.0, 0.0], alpha=0.5)
 assert len(res) == 5 and all(isinstance(v, float) for v in res)
 assert max(res) > 0.0 and res[-1] < max(res)
 print(f"SYNTH_PASS name={name} out={{res}}")

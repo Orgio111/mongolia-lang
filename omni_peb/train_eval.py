@@ -336,14 +336,26 @@ def train_slot_lm(
     }
 
 
+def _to_plain_python(obj):
+    if isinstance(obj, dict):
+        return {str(k): _to_plain_python(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_plain_python(v) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, np.generic):
+        return obj.item()
+    return obj
+
+
 def save_checkpoint(model: OmniPebModel, path: str | Path, metrics: Optional[Dict] = None) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "config": model.config.to_dict(),
+            "config": _to_plain_python(model.config.to_dict()),
             "state_dict": model.state_dict(),
-            "metrics": metrics or {},
+            "metrics": _to_plain_python(metrics or {}),
         },
         p,
     )
@@ -351,7 +363,7 @@ def save_checkpoint(model: OmniPebModel, path: str | Path, metrics: Optional[Dic
 
 def load_checkpoint(path: str | Path, device: Optional[torch.device] = None) -> Tuple[OmniPebModel, Dict]:
     dev = device if device is not None else get_default_device()
-    ckpt = torch.load(path, map_location=dev, weights_only=False)
+    ckpt = torch.load(path, map_location=dev, weights_only=True)
     cfg = OmniPebConfig(**ckpt["config"])
     model = OmniPebModel(cfg).to(dev)
     model.load_state_dict(ckpt["state_dict"])

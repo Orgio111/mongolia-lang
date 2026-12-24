@@ -86,7 +86,8 @@ class GroupedQueryAttention(nn.Module):
             q_idx = torch.arange(past_len, past_len + seq_len, device=device).unsqueeze(1)
             k_idx = torch.arange(total_k, device=device).unsqueeze(0)
             mask = k_idx > q_idx
-            scores = scores.masked_fill(mask.unsqueeze(0).unsqueeze(0), -1e9 if scores.dtype == torch.float64 else -1e4)
+            mask_val = -1e9 if scores.dtype in (torch.float32, torch.float64) else -1e4
+            scores = scores.masked_fill(mask.unsqueeze(0).unsqueeze(0), mask_val)
 
         attn_probs = stable_softmax(scores, dim=-1)
         out = torch.matmul(attn_probs, v_exp)

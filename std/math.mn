@@ -27,29 +27,66 @@ fn gcd_rec(x: i64, y: i64) -> i64 {
     if y == 0 { return x; }
     return gcd_rec(y, x - (x / y) * y);
 }
+fn abs_non_min(v: i64) -> i64 {
+    if v < 0 { return 0 - v; }
+    return v;
+}
 pub fn gcd_i64(a: i64, b: i64) -> i64 {
-    if a < 0 {
-        if b < 0 { return gcd_rec(0 - a, 0 - b); }
-        return gcd_rec(0 - a, b);
+    let min_i64 = -9223372036854775807 - 1;
+    if b == 0 {
+        if a == min_i64 { return a; }
+        return abs_non_min(a);
     }
-    if b < 0 { return gcd_rec(a, 0 - b); }
-    return gcd_rec(a, b);
+    if b == -1 { return 1; }
+    if a == min_i64 {
+        if b == min_i64 { return min_i64; }
+        let r = a - (a / b) * b;
+        return gcd_rec(abs_non_min(b), abs_non_min(r));
+    }
+    let ax = abs_non_min(a);
+    if b == min_i64 {
+        if ax == 0 { return min_i64; }
+        let r = b - (b / ax) * ax;
+        return gcd_rec(ax, abs_non_min(r));
+    }
+    return gcd_rec(ax, abs_non_min(b));
+}
+fn wrap_pi(r: f64) -> f64 {
+    let pi = 3.141592653589793;
+    let two_pi = 6.283185307179586;
+    if pi < r { return r - two_pi; }
+    if r < 0.0 - pi { return r + two_pi; }
+    return r;
+}
+fn reduce_angle(x: f64) -> f64 {
+    let two_pi = 6.283185307179586;
+    let lim = 1000000000000000.0;
+    if x < 0.0 - lim { return x; }
+    if lim < x { return x; }
+    let k = f64(i64(x / two_pi));
+    return wrap_pi(wrap_pi(x - k * two_pi));
 }
 pub fn sin_approx(x: f64) -> f64 {
-    let x2 = x * x;
-    let t1 = x;
+    let r = reduce_angle(x);
+    let x2 = r * r;
+    let t1 = r;
     let t2 = (t1 * x2) / 6.0;
     let t3 = (t2 * x2) / 20.0;
     let t4 = (t3 * x2) / 42.0;
     let t5 = (t4 * x2) / 72.0;
-    return t1 - t2 + t3 - t4 + t5;
+    let t6 = (t5 * x2) / 110.0;
+    let t7 = (t6 * x2) / 156.0;
+    return t1 - t2 + t3 - t4 + t5 - t6 + t7;
 }
 pub fn cos_approx(x: f64) -> f64 {
-    let x2 = x * x;
+    let r = reduce_angle(x);
+    let x2 = r * r;
     let t0 = 1.0;
     let t1 = x2 / 2.0;
     let t2 = (t1 * x2) / 12.0;
     let t3 = (t2 * x2) / 30.0;
     let t4 = (t3 * x2) / 56.0;
-    return t0 - t1 + t2 - t3 + t4;
+    let t5 = (t4 * x2) / 90.0;
+    let t6 = (t5 * x2) / 132.0;
+    return t0 - t1 + t2 - t3 + t4 - t5 + t6;
 }

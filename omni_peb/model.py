@@ -297,7 +297,8 @@ class OmniPebModel(nn.Module):
             window = seq[:, -64:]
             out = self.forward(window, modality="text", k_max=k_max)
             energies.append(out["peb_info"]["energy_final"])
-            last_logits = out["logits"][0, -1]  # [M, V]
+            last_logits = out["logits"][0, -1].clone()  # [M, V]
+            last_logits[:, PAD_TOKEN] = -float("inf")
             if temperature <= 0.0:
                 next_toks = last_logits.argmax(dim=-1)
             else:

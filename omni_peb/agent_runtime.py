@@ -13,6 +13,7 @@ import select
 import socket
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -129,20 +130,37 @@ class SecurityPolicyGate:
                     matched_patterns=[tok],
                 )
 
-        # 4. Path escape check
-        if ".." in command.split() or "../" in command:
+        # 4. Path escape check (including embedded `..` segments)
+        if re.search(r"(^|[\s/\"'=<>|;&(])\.\.($|[\s/\"';|&<>()])", command):
             return PolicyDecision(
                 allowed=False,
                 reason="Path traversal outside sandbox workspace blocked",
                 matched_patterns=["../"],
             )
 
-        # 5. Block absolute writes/deletes outside sandbox
-        for m in re.finditer(r"(/tmp/|/etc/|/var/|/usr/|/root/|/home/)", command):
-            path_start = m.start()
-            token = command[path_start:].split()[0].strip("\"'`;")
+        # 4b. Split-flag recursive force delete guard (e.g., `rm -r -f`, `rm --recursive --force`)
+        if re.search(r"\brm\b", lower) and (
+            (re.search(r"(\s-[a-z]*r|\s--recursive\b)", lower)
+             and re.search(r"(\s-[a-z]*f|\s--force\b)", lower))
+        ):
+            return PolicyDecision(
+                allowed=False,
+                reason="Destructive rm command blocked",
+                matched_patterns=["rm -r -f"],
+            )
+
+        # 5. Block home-relative (`~/`) and absolute paths outside sandbox (no prefix bypass)
+        if re.search(r"(^|[\s\"'=<>|;&(])~(?:/|$|[\s\"';|&<>()])", command):
+            return PolicyDecision(
+                allowed=False,
+                reason="Home directory access outside sandbox root denied",
+                matched_patterns=["~/"],
+            )
+
+        for m in re.finditer(r"(?:^|[\s\"'=<>|;&(])(/(?:[^\s\"'`;|&<>()]*))", command):
+            token = m.group(1)
             resolved = Path(token).resolve()
-            if not str(resolved).startswith(str(self.sandbox_root)):
+            if not resolved.is_relative_to(self.sandbox_root):
                 return PolicyDecision(
                     allowed=False,
                     reason=f"Access outside sandbox root denied: {token}",
@@ -182,40 +200,8 @@ class PTYTerminal:
         rc = 1
         try:
             master_fd, slave_fd = pty.openpty()
-            try:
-                proc = subprocess.Popen(
-                    ["/bin/sh", "-c", command],
-                    stdin=slave_fd,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
-                    cwd=str(self.sandbox_root),
-                    env=safe_env,
-                    close_fds=True,
-                )
-                os.close(slave_fd)
-                slave_fd = -1
-                chunks: List[bytes] = []
-                while True:
-                    ready, _, _ = select.select([master_fd], [], [], 0.05)
-                    if ready:
-                        try:
-                            chunk = os.read(master_fd, 4096)
-                            if not chunk:
-                                break
-                            chunks.append(chunk)
-                        except OSError:
-                            break
-                    if proc.poll() is not None and not ready:
-                        break
-                proc.wait(timeout=self.timeout_s)
-                rc = int(proc.returncode or 0)
-                stdout_bytes = b"".join(chunks)
-            finally:
-                if slave_fd >= 0:
-                    os.close(slave_fd)
-                os.close(master_fd)
-        except (OSError, subprocess.TimeoutExpired):
-            # Fallback to piped subprocess if PTY unavailable or timed out
+        except OSError:
+            # Fallback to piped subprocess only when PTY allocation itself fails.
             try:
                 proc2 = subprocess.run(
                     ["/bin/sh", "-c", command],
@@ -230,30 +216,113 @@ class PTYTerminal:
             except subprocess.TimeoutExpired:
                 rc = 124
                 stdout_bytes = b"TIMEOUT\n"
+            pkt = NativeActionCodec.pack_pty(stdout_bytes, rc)
+            return decision, pkt, rc, stdout_bytes.decode("utf-8", errors="replace")
+
+        proc: Optional[subprocess.Popen[bytes]] = None
+        try:
+            proc = subprocess.Popen(
+                ["/bin/sh", "-c", command],
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                cwd=str(self.sandbox_root),
+                env=safe_env,
+                close_fds=True,
+            )
+            os.close(slave_fd)
+            slave_fd = -1
+            chunks: List[bytes] = []
+            deadline = time.monotonic() + self.timeout_s
+            timed_out = False
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    timed_out = True
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    rc = 124
+                    stdout_bytes = b"TIMEOUT\n"
+                    break
+                ready, _, _ = select.select([master_fd], [], [], min(0.05, remaining))
+                if ready:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    except OSError:
+                        break
+                if proc.poll() is not None and not ready:
+                    break
+            if not timed_out:
+                rem_wait = max(0.05, deadline - time.monotonic())
+                try:
+                    proc.wait(timeout=rem_wait)
+                    rc = int(proc.returncode or 0)
+                    stdout_bytes = b"".join(chunks)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                    rc = 124
+                    stdout_bytes = b"TIMEOUT\n"
+        finally:
+            if slave_fd >= 0:
+                os.close(slave_fd)
+            os.close(master_fd)
 
         pkt = NativeActionCodec.pack_pty(stdout_bytes, rc)
         return decision, pkt, rc, stdout_bytes.decode("utf-8", errors="replace")
 
 
+def _is_non_global_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not ip.is_global
+
+
 def _is_private_or_metadata_host(hostname: str) -> bool:
     if not hostname:
         return True
-    low = hostname.lower()
+    low = hostname.lower().strip("[]")
     if low in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal"):
         return True
     try:
         ip = ipaddress.ip_address(low)
-        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+        return _is_non_global_ip(ip)
     except ValueError:
         try:
             infos = socket.getaddrinfo(low, None)
+            if not infos:
+                return True
             for info in infos:
                 ip = ipaddress.ip_address(info[4][0])
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                if _is_non_global_ip(ip):
                     return True
         except OSError:
-            return False
+            # Fail closed when DNS resolution fails.
+            return True
     return False
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validates every HTTP redirect target against SSRF guards."""
+
+    def __init__(self, allow_local_test: bool):
+        super().__init__()
+        self.allow_local_test = allow_local_test
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme not in ("http", "https"):
+            raise PermissionError(f"SSRF guard blocked redirect scheme: {parsed.scheme}")
+        host = parsed.hostname or ""
+        if not self.allow_local_test and _is_private_or_metadata_host(host):
+            raise PermissionError(f"SSRF guard blocked redirect to private/local host: {host}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class NetFetchClient:
@@ -295,7 +364,8 @@ class NetFetchClient:
 
         pkt = NativeActionCodec.pack_net_fetch(url)
         req = urllib.request.Request(url, headers={"User-Agent": "OMNI-PEB/0.1"})
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+        opener = urllib.request.build_opener(_SafeRedirectHandler(self.allow_local_test))
+        with opener.open(req, timeout=self.timeout_s) as resp:
             raw = resp.read(256 * 1024).decode("utf-8", errors="replace")
         md = self.html_to_markdown(raw)
         tagged = TaggedPayload(

@@ -152,8 +152,8 @@ def _load_rust_lib() -> Optional[ctypes.CDLL]:
             ]
             lib.omni_delta_tile_diff.restype = ctypes.c_ssize_t
             lib.omni_delta_tile_diff.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_char_p,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.POINTER(ctypes.c_uint8),
                 ctypes.c_size_t,
                 ctypes.c_size_t,
                 ctypes.c_size_t,
@@ -343,8 +343,8 @@ class DeltaTilePatcher:
             coords = np.empty((total_tiles, 2), dtype=np.uint16)
             rms = np.empty(total_tiles, dtype=np.float32)
             count = _RUST_LIB.omni_delta_tile_diff(
-                p.tobytes(),
-                c.tobytes(),
+                p.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+                c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
                 h,
                 w,
                 ch,
@@ -413,27 +413,44 @@ class OslotMemmap:
     """Zero-copy memory-mapped reader for `.oslot` files."""
 
     def __init__(self, path: str | os.PathLike[str]):
-        self._file = open(path, "rb")
-        self._mm = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_READ)
-        magic, version, slot_size, num_slots, meta_offset = struct.unpack_from(
-            "<4sHHQQ", self._mm, 0
-        )
-        if magic != OSLT_MAGIC or version != OSLT_VERSION or slot_size != SLOT_SIZE:
+        self._file = None
+        self._mm = None
+        self.slots = None
+        self.meta = None
+        self.num_slots = 0
+        try:
+            self._file = open(path, "rb")
+            file_size = os.fstat(self._file.fileno()).st_size
+            if file_size < OSLT_HEADER_SIZE:
+                raise ValueError("Truncated or empty .oslot file")
+            self._mm = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_READ)
+            magic, version, slot_size, num_slots, meta_offset = struct.unpack_from(
+                "<4sHHQQ", self._mm, 0
+            )
+            if magic != OSLT_MAGIC or version != OSLT_VERSION or slot_size != SLOT_SIZE:
+                raise ValueError("Invalid .oslot header")
+            num_slots_i = int(num_slots)
+            meta_offset_i = int(meta_offset)
+            expected_meta_offset = OSLT_HEADER_SIZE + num_slots_i * SLOT_SIZE * 2
+            expected_total = expected_meta_offset + num_slots_i * OSLT_META_SIZE
+            if meta_offset_i != expected_meta_offset or file_size < expected_total:
+                raise ValueError("Corrupted or truncated .oslot layout")
+            self.num_slots = num_slots_i
+            self.slots = np.frombuffer(
+                self._mm,
+                dtype="<u2",
+                count=self.num_slots * SLOT_SIZE,
+                offset=OSLT_HEADER_SIZE,
+            ).reshape(self.num_slots, SLOT_SIZE)
+            self.meta = np.frombuffer(
+                self._mm,
+                dtype=np.uint8,
+                count=self.num_slots * OSLT_META_SIZE,
+                offset=meta_offset_i,
+            ).reshape(self.num_slots, OSLT_META_SIZE)
+        except Exception:
             self.close()
-            raise ValueError("Invalid .oslot header")
-        self.num_slots = int(num_slots)
-        self.slots = np.frombuffer(
-            self._mm,
-            dtype="<u2",
-            count=self.num_slots * SLOT_SIZE,
-            offset=OSLT_HEADER_SIZE,
-        ).reshape(self.num_slots, SLOT_SIZE)
-        self.meta = np.frombuffer(
-            self._mm,
-            dtype=np.uint8,
-            count=self.num_slots * OSLT_META_SIZE,
-            offset=int(meta_offset),
-        ).reshape(self.num_slots, OSLT_META_SIZE)
+            raise
 
     def __enter__(self) -> "OslotMemmap":
         return self
@@ -442,12 +459,16 @@ class OslotMemmap:
         self.close()
 
     def close(self) -> None:
-        if hasattr(self, "_mm") and not self._mm.closed:
-            del self.slots
-            del self.meta
-            self._mm.close()
-        if hasattr(self, "_file") and not self._file.closed:
-            self._file.close()
+        self.slots = None
+        self.meta = None
+        mm = getattr(self, "_mm", None)
+        if mm is not None and not mm.closed:
+            mm.close()
+        self._mm = None
+        f = getattr(self, "_file", None)
+        if f is not None and not f.closed:
+            f.close()
+        self._file = None
 
 
 class SelfCanonicalChecker:

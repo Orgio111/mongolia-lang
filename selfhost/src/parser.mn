@@ -1108,3 +1108,90 @@ pub fn parse_source_only(src: Vec<u8>) -> Vec<i64> {
     out = c::append(out, m);
     return out;
 }
+
+// Fast BFS scan of a project's transitive local .mn imports to produce a deterministic
+// cache fingerprint covering entry and all imported local modules.
+pub fn collect_project_fingerprint(entry_path: Vec<u8>) -> Vec<u8> {
+    let base_dir = dir_of_path(entry_path);
+    let mut seen: Map<string, i64> = c::str_map();
+    let mut work_offs: Vec<i64> = c::vector([0]);
+    let mut work_lens: Vec<i64> = c::vector([0]);
+    let mut work_pool: Vec<u8> = c::byte_vec();
+    let mut material: Vec<u8> = c::byte_vec();
+    seen = c::put(seen, "", 0);
+    let mut q_idx = 0;
+    while q_idx < c::len(work_offs) && q_idx < 64 {
+        let moff = a::gi(work_offs, q_idx);
+        let mlen = a::gi(work_lens, q_idx);
+        let mname = c::slice(work_pool, moff, moff + mlen);
+        let mut fpath = entry_path;
+        if q_idx != 0 {
+            fpath = mod_path_to_file(base_dir, mname);
+        }
+        let fpath_s = s::from_bytes(fpath);
+        if !fs::file_exists(fpath_s) {
+            material = a::bytes_push_str(material, "MISSING:");
+            material = c::append(material, fpath);
+            material = c::push(material, 10);
+            q_idx = q_idx + 1;
+            continue;
+        }
+        let src = io::read_file(fpath_s);
+        material = c::append(material, fpath);
+        material = c::push(material, 58);
+        material = c::append(material, a::int_to_bytes(c::len(src)));
+        material = c::push(material, 58);
+        material = c::append(material, a::digest_hex(a::digest_bytes(src)));
+        material = c::push(material, 10);
+
+        let n = c::len(src);
+        let mut i = 0;
+        while i < n {
+            let mut ls = i;
+            while i < n && a::gu(src, i) != 10 { i = i + 1; }
+            let le = i;
+            if i < n { i = i + 1; }
+            while ls < le && (a::gu(src, ls) == 32 || a::gu(src, ls) == 9) { ls = ls + 1; }
+            if le - ls >= 4 && a::slice_eq_str(src, ls, 4, "pub ") {
+                ls = ls + 4;
+                while ls < le && (a::gu(src, ls) == 32 || a::gu(src, ls) == 9) { ls = ls + 1; }
+            } else if le - ls >= 15 && a::slice_eq_str(src, ls, 15, "нийтийн ") {
+                ls = ls + 15;
+                while ls < le && (a::gu(src, ls) == 32 || a::gu(src, ls) == 9) { ls = ls + 1; }
+            }
+            let mut imp_start = -1;
+            if le - ls >= 7 && a::slice_eq_str(src, ls, 7, "import ") {
+                imp_start = ls + 7;
+            } else if le - ls >= 13 && a::slice_eq_str(src, ls, 13, "импорт ") {
+                imp_start = ls + 13;
+            }
+            if imp_start >= 0 {
+                let mut p = imp_start;
+                while p < le && (a::gu(src, p) == 32 || a::gu(src, p) == 9) { p = p + 1; }
+                let mut pe = p;
+                while pe < le {
+                    let b = a::gu(src, pe);
+                    if b == 32 || b == 9 || b == 13 || b == 10 || b == 59 { break; }
+                    pe = pe + 1;
+                }
+                if pe > p {
+                    let pb = c::slice(src, p, pe);
+                    let ps = s::from_bytes(pb);
+                    if !is_virtual_std(ps) {
+                        let target_f = mod_path_to_file(base_dir, pb);
+                        if is_optional_std(ps) && !fs::file_exists(s::from_bytes(target_f)) {
+                            // Builtin fallback available without file.
+                        } else if e::unwrap_or(c::lookup(seen, ps), -1) < 0 {
+                            seen = c::put(seen, ps, c::len(work_offs));
+                            work_offs = c::push(work_offs, c::len(work_pool));
+                            work_lens = c::push(work_lens, c::len(pb));
+                            work_pool = c::append(work_pool, pb);
+                        }
+                    }
+                }
+            }
+        }
+        q_idx = q_idx + 1;
+    }
+    return material;
+}

@@ -244,6 +244,8 @@ class SleepConsolidator:
         persist_log: bool = False,
     ) -> SleepCycleResult:
         device = next(self.model.parameters()).device
+        was_training = self.model.training
+        orig_req_grad = {id(p): p.requires_grad for p in self.model.parameters()}
         pre_snapshot = clone_state_dict(self.model)
         pre_target_bpb = _eval_bpb(self.model, candidate.slots, seq_len=self.seq_len, device=device)
         pre_anchor_bpb = _eval_bpb(self.model, self.anchor_slots, seq_len=self.seq_len, device=device)
@@ -252,6 +254,7 @@ class SleepConsolidator:
         # Hard pre-check for unverified/poisoned candidate: never pollute weights!
         if self.gate.require_verified and candidate.r_verify <= 0.0:
             restore_state_dict(self.model, pre_snapshot)
+            self.model.train(was_training)
             return SleepCycleResult(
                 decision="rollback",
                 reason=f"Poisoned/unverified batch blocked pre-training (R_verify={candidate.r_verify})",
@@ -271,6 +274,9 @@ class SleepConsolidator:
         x_mix, y_mix, new_frac, rep_frac = self.replay_buffer.build_50_50_batch(
             candidate, seq_len=self.seq_len, total_batch=4, device=device
         )
+        n_total = x_mix.shape[0]
+        n_new = max(1, min(n_total, round(n_total * new_frac)))
+        n_rep = n_total - n_new
 
         # Freeze reference logits prior to wrapping
         with torch.no_grad():
@@ -280,65 +286,79 @@ class SleepConsolidator:
             safe_y = y_mix.clamp(0, ref_logp_all.shape[-1] - 1)
             ref_tok_logp = ref_logp_all.gather(-1, safe_y.unsqueeze(-1)).squeeze(-1)
 
-        # Wrap backbone projections with rsLoRA (alpha / sqrt(r))
-        for p in self.model.parameters():
-            p.requires_grad_(False)
-        wrapped = self._attach_rslora()
-        lora_params: List[nn.Parameter] = []
-        for _, _, _, ad in wrapped:
-            ad.lora_a.requires_grad_(True)
-            ad.lora_b.requires_grad_(True)
-            lora_params.extend([ad.lora_a, ad.lora_b])
-
-        opt = torch.optim.AdamW(lora_params, lr=self.lr, weight_decay=0.0)
-        self.model.train()
+        wrapped: List[Tuple[nn.Module, str, nn.Module, rsLoRALinear]] = []
+        wrapped_detached = False
         last_kl = 0.0
         steps_done = 0
+        try:
+            # Wrap backbone projections with rsLoRA (alpha / sqrt(r))
+            for p in self.model.parameters():
+                p.requires_grad_(False)
+            wrapped = self._attach_rslora()
+            lora_params: List[nn.Parameter] = []
+            for _, _, _, ad in wrapped:
+                ad.lora_a.requires_grad_(True)
+                ad.lora_b.requires_grad_(True)
+                lora_params.extend([ad.lora_a, ad.lora_b])
 
-        for _ in range(self.steps):
-            opt.zero_grad(set_to_none=True)
-            out = self.model(x_mix, target_slots=y_mix, k_max=1, peb_steps=2)
-            logp_all = stable_log_softmax(out["logits"], dim=-1)
-            cur_tok_logp = logp_all.gather(-1, safe_y.unsqueeze(-1)).squeeze(-1)
-            valid_mask = (y_mix != PAD_TOKEN).to(cur_tok_logp.dtype)
+            opt = torch.optim.AdamW(lora_params, lr=self.lr, weight_decay=0.0)
+            self.model.train()
 
-            kl_elem = schulman_k3_kl(cur_tok_logp, ref_tok_logp)
-            kl_loss = (kl_elem * valid_mask).sum() / valid_mask.sum().clamp_min(1.0)
+            for _ in range(self.steps):
+                opt.zero_grad(set_to_none=True)
+                out = self.model(x_mix, target_slots=y_mix, k_max=1, peb_steps=2)
+                logp_all = stable_log_softmax(out["logits"], dim=-1)
+                cur_tok_logp = logp_all.gather(-1, safe_y.unsqueeze(-1)).squeeze(-1)
+                valid_mask = (y_mix != PAD_TOKEN).to(cur_tok_logp.dtype)
 
-            # QD-GRPO reward weighting over the 4 mixed trajectories (2 new + 2 replay)
-            flat_new = cur_tok_logp.reshape(x_mix.shape[0], -1)
-            flat_ref = ref_tok_logp.reshape(x_mix.shape[0], -1)
-            flat_mask = valid_mask.reshape(x_mix.shape[0], -1)
-            rewards = torch.tensor(
-                [qd_rew, qd_rew, 1.0, 1.0], device=device, dtype=flat_new.dtype
-            )
-            g_loss, _ = grpo_loss(flat_new, flat_ref, flat_ref, rewards, mask=flat_mask, kl_beta=0.04)
+                kl_elem = schulman_k3_kl(cur_tok_logp, ref_tok_logp)
+                kl_loss = (kl_elem * valid_mask).sum() / valid_mask.sum().clamp_min(1.0)
 
-            loss = out["loss_ce"] + self.kl_beta * kl_loss + self.grpo_weight * g_loss
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
-            opt.step()
-            last_kl = float(kl_loss.detach().item())
-            steps_done += 1
+                # QD-GRPO reward weighting over the mixed trajectories (new + replay)
+                flat_new = cur_tok_logp.reshape(n_total, -1)
+                flat_ref = ref_tok_logp.reshape(n_total, -1)
+                flat_mask = valid_mask.reshape(n_total, -1)
+                rewards = torch.tensor(
+                    [qd_rew] * n_new + [1.0] * n_rep, device=device, dtype=flat_new.dtype
+                )
+                g_loss, _ = grpo_loss(flat_new, flat_ref, flat_ref, rewards, mask=flat_mask, kl_beta=0.04)
 
-        post_target_bpb = _eval_bpb(self.model, candidate.slots, seq_len=self.seq_len, device=device)
-        post_anchor_bpb = _eval_bpb(self.model, self.anchor_slots, seq_len=self.seq_len, device=device)
+                loss = out["loss_ce"] + self.kl_beta * kl_loss + self.grpo_weight * g_loss
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
+                opt.step()
+                last_kl = float(kl_loss.detach().item())
+                steps_done += 1
 
-        decision, reason = self.gate.decide(
-            r_verify=candidate.r_verify,
-            pre_target_bpb=pre_target_bpb,
-            post_target_bpb=post_target_bpb,
-            pre_anchor_bpb=pre_anchor_bpb,
-            post_anchor_bpb=post_anchor_bpb,
-            mean_kl=last_kl,
-        )
-
-        if decision == "commit":
+            # Merge into base weights FIRST so post-gate BPB matches the actual merged model
+            # (including BitLinear158 ternary re-quantization when ternary_alpha > 0).
             self._detach_rslora(wrapped, merge=True)
-            self.replay_buffer.add(candidate)
-        else:
-            self._detach_rslora(wrapped, merge=False)
-            restore_state_dict(self.model, pre_snapshot)
+            wrapped_detached = True
+
+            post_target_bpb = _eval_bpb(self.model, candidate.slots, seq_len=self.seq_len, device=device)
+            post_anchor_bpb = _eval_bpb(self.model, self.anchor_slots, seq_len=self.seq_len, device=device)
+
+            decision, reason = self.gate.decide(
+                r_verify=candidate.r_verify,
+                pre_target_bpb=pre_target_bpb,
+                post_target_bpb=post_target_bpb,
+                pre_anchor_bpb=pre_anchor_bpb,
+                post_anchor_bpb=post_anchor_bpb,
+                mean_kl=last_kl,
+            )
+
+            if decision == "commit":
+                self.replay_buffer.add(candidate)
+            else:
+                restore_state_dict(self.model, pre_snapshot)
+        finally:
+            if not wrapped_detached:
+                if wrapped:
+                    self._detach_rslora(wrapped, merge=False)
+                restore_state_dict(self.model, pre_snapshot)
+            for p in self.model.parameters():
+                p.requires_grad_(orig_req_grad.get(id(p), True))
+            self.model.train(was_training)
 
         res = SleepCycleResult(
             decision=decision,

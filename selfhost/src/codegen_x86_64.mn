@@ -694,12 +694,18 @@ fn emit_mir_x86_64(mir: Vec<i64>, emit_rel: bool) -> Vec<u8> {
                         rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 32); it = rt::call_ph(it);
                     } else if bid == 28 {
                         it = load_slot(it, 7, s0); rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 33); it = rt::call_ph(it);
+                    } else if bid == 32 {
+                        it = load_slot(it, 7, s0); rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 61); it = rt::call_ph(it);
+                    } else if bid == 33 {
+                        it = load_slot(it, 7, s0); rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 62); it = rt::call_ph(it);
                     } else if bid == 34 {
                         it = load_slot(it, 7, s0); rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 60); it = rt::call_ph(it);
                     } else if bid == 35 || bid == 36 || bid == 37 || bid == 40 {
                         it = rt::mov_ri(it, 0, 0);
                     } else if bid == 38 {
                         it = rt::mov_ri(it, 0, 1);
+                    } else if bid == 39 {
+                        rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 63); it = rt::call_ph(it);
                     } else if bid == 49 {
                         it = load_slot(it, 7, s0); it = load_slot(it, 6, s1);
                         rt_fx = c::push(rt_fx, tb0 + c::len(it) + 1); rt_fx = c::push(rt_fx, 24); it = rt::call_ph(it);
@@ -848,6 +854,7 @@ fn emit_mir_x86_64(mir: Vec<i64>, emit_rel: bool) -> Vec<u8> {
     let ro_base_va = el::rodata_vaddr(c::len(t));
     let mut rodata: Vec<u8> = c::byte_vec();
     let mut str_vas: Vec<i64> = c::vector([]);
+    let mut str_offs: Vec<i64> = c::vector([]);
     let mut si = 0;
     while si < scount {
         let sb = mr::get_str_bytes(mir, si);
@@ -856,6 +863,7 @@ fn emit_mir_x86_64(mir: Vec<i64>, emit_rel: bool) -> Vec<u8> {
         let hdr_va = ro_base_va + hdr_off;
         let data_va = hdr_va + 32;
         str_vas = c::push(str_vas, hdr_va);
+        str_offs = c::push(str_offs, hdr_off);
         let mut ent: Vec<u8> = c::byte_vec();
         ent = a::push_u64_le(ent, slen);
         ent = a::push_u64_le(ent, 0);        // cap = 0
@@ -887,7 +895,7 @@ fn emit_mir_x86_64(mir: Vec<i64>, emit_rel: bool) -> Vec<u8> {
         return el::emit_elf64_exec(62, t, rodata, 0, sym_offs, sym_names);
     }
 
-    // Relocatable ELF64 .o: build syms_meta (stride 3) & relas (stride 4) for runtime calls.
+    // Relocatable ELF64 .o: build syms_meta (stride 3) & relas (stride 4) for runtime & .rodata.
     let mut syms_meta: Vec<i64> = c::vector([]);
     let mut i = 0;
     while i < c::len(sym_offs) / 2 {
@@ -919,6 +927,26 @@ fn emit_mir_x86_64(mir: Vec<i64>, emit_rel: bool) -> Vec<u8> {
         relas = c::push(relas, 4);  // R_X86_64_PLT32
         relas = c::push(relas, -4);
         rxi = rxi + 2;
+    }
+    if c::len(ro_fx) > 0 {
+        // Use STB_GLOBAL | STT_OBJECT symbol so symtab sh_info = 1 stays ELF64-compliant.
+        let ro_sym_idx = next_sym_idx;
+        next_sym_idx = next_sym_idx + 1;
+        syms_meta = c::push(syms_meta, c::len(sym_names));
+        syms_meta = c::push(syms_meta, 2); // .rodata
+        syms_meta = c::push(syms_meta, 0);
+        sym_names = a::bytes_push_str(sym_names, "__mn_rodata");
+        sym_names = c::push(sym_names, 0);
+        let mut sfi = 0;
+        while sfi < c::len(ro_fx) {
+            let mo = a::gi(ro_fx, sfi);
+            let sid = a::gi(ro_fx, sfi + 1);
+            relas = c::push(relas, mo);
+            relas = c::push(relas, ro_sym_idx);
+            relas = c::push(relas, 1); // R_X86_64_64
+            relas = c::push(relas, a::gi(str_offs, sid));
+            sfi = sfi + 2;
+        }
     }
     return el::emit_elf64_rel(t, rodata, syms_meta, sym_names, relas);
 }

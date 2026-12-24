@@ -4,7 +4,7 @@ All authorized Linux x86-64 implementation, self-hosting bootstrap, Rust/C/Cargo
 
 1. **Review & Merge / Tag Approval (`BLK-01`)**:
    - Inspect `git log main..autonomous/total-rust-independence-v3` and run `bash selfhost/verify_independence.sh`.
-   - When ready, merge `autonomous/total-rust-independence-v3` into `main`, archive a signed release copy of `stage3_mn` (`SHA-256: 820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91`) as an official seed binary so clean machines can bootstrap `stage3_mn -> stage4_mn` directly without compiling Stage 0 Rust first, and push to GitHub.
+   - When ready, merge `audit/fix-omni-peb-and-selfhost-v3` into `main`, archive a signed release copy of `stage3_mn` (`SHA-256: bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d`) as an official seed binary so clean machines can bootstrap `stage3_mn -> stage4_mn` directly without compiling Stage 0 Rust first, and push to GitHub.
 2. **Native Allocator Free-List Recycling**:
    - `runtime_native.mn` currently uses a deterministic `mmap`-backed bump allocator with O(1) in-place COW mutation (`rc == 1`). Adding size-class free-list recycling when `rc` drops to `0` will reduce kernel `mmap` page-fault time during Stage 1 -> Stage 2 compilation (currently ~63s wall time vs ~26s Stage 2 -> Stage 3).
 3. **Native Multi-OS & Physical ARM64 Runners (`BLK-03`)**:

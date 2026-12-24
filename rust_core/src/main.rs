@@ -163,7 +163,13 @@ fn main() {
                 eprintln!("Usage: omni_rust_core encode <input> <output.oslot>");
                 std::process::exit(2);
             }
-            let data = fs::read(&args[2]).expect("failed to read input file");
+            let data = match fs::read(&args[2]) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("Error: failed to read input file '{}': {e}", args[2]);
+                    std::process::exit(1);
+                }
+            };
             let slots = encode_syncslot(&data);
             let meta: Vec<SlotMeta> = (0..slots.len())
                 .map(|i| SlotMeta {
@@ -174,7 +180,10 @@ fn main() {
                     delta_t_ms: 0,
                 })
                 .collect();
-            write_oslot(Path::new(&args[3]), &slots, &meta).expect("failed to write .oslot");
+            if let Err(e) = write_oslot(Path::new(&args[3]), &slots, &meta) {
+                eprintln!("Error: failed to write .oslot '{}': {e}", args[3]);
+                std::process::exit(1);
+            }
             println!(
                 "encoded {} bytes -> {} slots ({})",
                 data.len(),
@@ -187,9 +196,18 @@ fn main() {
                 eprintln!("Usage: omni_rust_core decode <input.oslot> <output>");
                 std::process::exit(2);
             }
-            let (slots, _) = read_oslot(Path::new(&args[2])).expect("failed to read .oslot");
+            let (slots, _) = match read_oslot(Path::new(&args[2])) {
+                Ok(res) => res,
+                Err(e) => {
+                    eprintln!("Error: failed to read .oslot '{}': {e}", args[2]);
+                    std::process::exit(1);
+                }
+            };
             let data = decode_slots(&slots);
-            fs::write(&args[3], &data).expect("failed to write output file");
+            if let Err(e) = fs::write(&args[3], &data) {
+                eprintln!("Error: failed to write output file '{}': {e}", args[3]);
+                std::process::exit(1);
+            }
             println!(
                 "decoded {} slots -> {} bytes ({})",
                 slots.len(),
