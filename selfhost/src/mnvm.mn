@@ -1,0 +1,1380 @@
+module mnvm;
+import std::collections as c;
+import std::error as e;
+import std::fs as fs;
+import std::io as io;
+import std::string as s;
+import arena as a;
+import unicode as u;
+import mir_ssa as mr;
+
+// Independent Mongolia Virtual Machine (U09).
+// Executes typed basic-block MIR (magic 310) directly with checked i64 arithmetic,
+// IEEE-754 f64 bit conversion, byte-content string equality, immutable COW handles,
+// short-circuit ops (50/51), match ops (52/53), tensors, structs/enums, IO/FS/time/random,
+// optional step tracing (mn debug), and per-function call/instruction profiling (mn prof).
+
+pub fn err_name(code: i64) -> string {
+    if code == 1 { return "E_OVERFLOW"; }
+    if code == 2 { return "E_DIV_ZERO"; }
+    if code == 3 { return "E_INDEX"; }
+    if code == 4 { return "E_LIMIT"; }
+    if code == 5 { return "E_ASSERT"; }
+    if code == 6 { return "E_TYPE"; }
+    if code == 7 { return "E_IO"; }
+    if code == 8 { return "E_SHAPE"; }
+    if code == 9 { return "E_UTF8"; }
+    if code == 10 { return "E_TRAP"; }
+    return "E_OK";
+}
+
+fn add_safe(x: i64, y: i64) -> bool {
+    if y > 0 {
+        if x > 9223372036854775807 - y { return false; }
+    }
+    if y < 0 {
+        if x < (-9223372036854775807 - 1) - y { return false; }
+    }
+    return true;
+}
+
+fn sub_safe(x: i64, y: i64) -> bool {
+    if y < 0 {
+        if x > 9223372036854775807 + y { return false; }
+    }
+    if y > 0 {
+        if x < (-9223372036854775807 - 1) + y { return false; }
+    }
+    return true;
+}
+
+fn mul_safe(x: i64, y: i64) -> bool {
+    if x == 0 || y == 0 { return true; }
+    if x > 0 {
+        if y > 0 {
+            if x > 9223372036854775807 / y { return false; }
+        } else if y < -1 {
+            if y < (-9223372036854775807 - 1) / x { return false; }
+        }
+    } else {
+        if y < 0 {
+            if x < 9223372036854775807 / y { return false; }
+        } else if x < -1 {
+            if x < (-9223372036854775807 - 1) / y { return false; }
+        }
+    }
+    return true;
+}
+
+fn bits_to_f64(bits: i64) -> f64 {
+    if bits == 0 { return 0.0; }
+    let mut neg = false;
+    let mut u = bits;
+    if bits < 0 {
+        neg = true;
+        // Clear sign bit cleanly without overflowing INT64_MIN.
+        u = bits - (-9223372036854775807 - 1);
+    }
+    let exp_raw = u / 4503599627370496;
+    let frac = u - exp_raw * 4503599627370496;
+    if exp_raw == 2047 {
+        if frac != 0 { return 0.0 / 0.0; }
+        if neg { return -1.0 / 0.0; }
+        return 1.0 / 0.0;
+    }
+    let mut val = 0.0;
+    let mut exp = 0;
+    if exp_raw == 0 {
+        if frac == 0 {
+            if neg { return -0.0; }
+            return 0.0;
+        }
+        val = f64(frac) / 4503599627370496.0;
+        exp = -1022;
+    } else {
+        val = 1.0 + f64(frac) / 4503599627370496.0;
+        exp = exp_raw - 1023;
+    }
+    while exp > 0 {
+        val = val * 2.0;
+        exp = exp - 1;
+    }
+    while exp < 0 {
+        val = val / 2.0;
+        exp = exp + 1;
+    }
+    if neg { return 0.0 - val; }
+    return val;
+}
+
+fn f64_to_bits(x: f64) -> i64 {
+    if x == 0.0 { return 0; }
+    if x != x { return 9221120237041090560; } // quiet NaN
+    let mut neg = false;
+    let mut v = x;
+    if v < 0.0 {
+        neg = true;
+        v = 0.0 - v;
+    }
+    if v == 1.0 / 0.0 {
+        if neg { return -4503599627370496; }
+        return 9218868437227405312;
+    }
+    let mut exp = 0;
+    while v >= 2.0 && exp < 1024 {
+        v = v / 2.0;
+        exp = exp + 1;
+    }
+    while v < 1.0 && exp > -1074 {
+        v = v * 2.0;
+        exp = exp - 1;
+    }
+    let mut bits = 0;
+    if exp < -1022 {
+        let mut s_v = v;
+        let mut shift = -1022 - exp;
+        while shift > 0 {
+            s_v = s_v / 2.0;
+            shift = shift - 1;
+        }
+        let frac = i64(s_v * 4503599627370496.0 + 0.5);
+        bits = frac;
+    } else {
+        let exp_raw = exp + 1023;
+        if exp_raw >= 2047 {
+            bits = 9218868437227405312;
+        } else {
+            let frac_f = (v - 1.0) * 4503599627370496.0 + 0.5;
+            let mut frac = i64(frac_f);
+            let mut er = exp_raw;
+            if frac >= 4503599627370496 {
+                frac = 0;
+                er = er + 1;
+            }
+            if er >= 2047 {
+                bits = 9218868437227405312;
+            } else {
+                bits = er * 4503599627370496 + frac;
+            }
+        }
+    }
+    if neg {
+        return bits + (-9223372036854775807 - 1);
+    }
+    return bits;
+}
+
+fn h_bytes_eq(h_meta: Vec<i64>, h_bytes: Vec<u8>, h0: i64, h1: i64) -> bool {
+    let o0 = a::gi(h_meta, h0 * 4 + 1);
+    let l0 = a::gi(h_meta, h0 * 4 + 2);
+    let o1 = a::gi(h_meta, h1 * 4 + 1);
+    let l1 = a::gi(h_meta, h1 * 4 + 2);
+    if l0 != l1 { return false; }
+    let mut i = 0;
+    while i < l0 {
+        if a::gu(h_bytes, o0 + i) != a::gu(h_bytes, o1 + i) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn h_get_bytes(h_meta: Vec<i64>, h_bytes: Vec<u8>, h: i64) -> Vec<u8> {
+    let off = a::gi(h_meta, h * 4 + 1);
+    let ln = a::gi(h_meta, h * 4 + 2);
+    return c::slice(h_bytes, off, off + ln);
+}
+
+fn h_valid_utf8(bs: Vec<u8>) -> bool {
+    let n = c::len(bs);
+    let mut p = 0;
+    while p < n {
+        let dec = u::decode_utf8(bs, p);
+        if a::gi(dec, 2) != 0 { return false; }
+        p = a::gi(dec, 1);
+    }
+    return true;
+}
+
+fn h_bytes_cmp(h_meta: Vec<i64>, h_bytes: Vec<u8>, h0: i64, h1: i64) -> i64 {
+    let o0 = a::gi(h_meta, h0 * 4 + 1);
+    let l0 = a::gi(h_meta, h0 * 4 + 2);
+    let o1 = a::gi(h_meta, h1 * 4 + 1);
+    let l1 = a::gi(h_meta, h1 * 4 + 2);
+    let mut lim = l0;
+    if l1 < lim { lim = l1; }
+    let mut i = 0;
+    while i < lim {
+        let b0 = a::gu(h_bytes, o0 + i);
+        let b1 = a::gu(h_bytes, o1 + i);
+        if b0 < b1 { return -1; }
+        if b0 > b1 { return 1; }
+        i = i + 1;
+    }
+    if l0 < l1 { return -1; }
+    if l0 > l1 { return 1; }
+    return 0;
+}
+
+fn format_f64_simple(bits: i64) -> Vec<u8> {
+    let x = bits_to_f64(bits);
+    if x != x { return a::str_to_bytes("NaN"); }
+    if x == 1.0 / 0.0 { return a::str_to_bytes("inf"); }
+    if x == -1.0 / 0.0 { return a::str_to_bytes("-inf"); }
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut v = x;
+    if v < 0.0 {
+        out = c::push(out, 45);
+        v = 0.0 - v;
+    }
+    if v >= 9223372036854774784.0 {
+        return a::bytes_push_str(out, "large");
+    }
+    let ip = i64(v);
+    out = c::append(out, a::int_to_bytes(ip));
+    let rem = v - f64(ip);
+    if rem != 0.0 {
+        out = c::push(out, 46);
+        let scaled = i64(rem * 1000000.0 + 0.5);
+        let mut frac = scaled;
+        let mut digits: Vec<u8> = c::byte_vec();
+        let mut di = 0;
+        while di < 6 {
+            digits = c::push(digits, 48 + a::imod(frac, 10));
+            frac = frac / 10;
+            di = di + 1;
+        }
+        let mut start = 0;
+        while start < 5 && a::gu(digits, start) == 48 {
+            start = start + 1;
+        }
+        let mut j = 5;
+        while j >= start {
+            out = c::push(out, a::gu(digits, j));
+            j = j - 1;
+        }
+    }
+    return out;
+}
+
+fn format_val(
+    tag: i64,
+    val: i64,
+    h_meta: Vec<i64>,
+    h_ints: Vec<i64>,
+    h_bytes: Vec<u8>
+) -> Vec<u8> {
+    if tag == 0 { return a::str_to_bytes("()"); }
+    if tag == 1 { return a::int_to_bytes(val); }
+    if tag == 2 { return format_f64_simple(val); }
+    if tag == 3 {
+        if val != 0 { return a::str_to_bytes("true"); }
+        return a::str_to_bytes("false");
+    }
+    if tag == 4 { return h_get_bytes(h_meta, h_bytes, val); }
+    if tag == 5 {
+        let off = a::gi(h_meta, val * 4 + 1);
+        let ln = a::gi(h_meta, val * 4 + 2);
+        let mut out = a::str_to_bytes("[");
+        let mut i = 0;
+        while i < ln {
+            if i > 0 { out = a::bytes_push_str(out, ", "); }
+            out = c::append(out, a::int_to_bytes(a::gi(h_ints, off + i)));
+            i = i + 1;
+        }
+        return c::push(out, 93);
+    }
+    if tag == 6 {
+        let off = a::gi(h_meta, val * 4 + 1);
+        let ln = a::gi(h_meta, val * 4 + 2);
+        let mut out = a::str_to_bytes("[");
+        let mut i = 0;
+        while i < ln {
+            if i > 0 { out = a::bytes_push_str(out, ", "); }
+            out = c::append(out, a::int_to_bytes(a::gu(h_bytes, off + i)));
+            i = i + 1;
+        }
+        return c::push(out, 93);
+    }
+    if tag == 10 {
+        let is_some = a::gi(h_meta, val * 4 + 1);
+        if is_some == 0 { return a::str_to_bytes("None"); }
+        let mut out = a::str_to_bytes("Some(");
+        out = c::append(out, a::int_to_bytes(a::gi(h_meta, val * 4 + 2)));
+        return c::push(out, 41);
+    }
+    if tag == 11 {
+        let is_ok = a::gi(h_meta, val * 4 + 1);
+        let mut out = a::str_to_bytes("Err(");
+        if is_ok != 0 { out = a::str_to_bytes("Ok("); }
+        out = c::append(out, a::int_to_bytes(a::gi(h_meta, val * 4 + 2)));
+        return c::push(out, 41);
+    }
+    if tag == 13 {
+        let off = a::gi(h_meta, val * 4 + 1);
+        let rows = a::gi(h_meta, val * 4 + 2);
+        let cols = a::gi(h_meta, val * 4 + 3);
+        let mut out = a::str_to_bytes("Tensor(");
+        out = c::append(out, a::int_to_bytes(rows));
+        out = c::push(out, 120);
+        out = c::append(out, a::int_to_bytes(cols));
+        out = a::bytes_push_str(out, ")[");
+        let mut i = 0;
+        while i < rows * cols {
+            if i > 0 { out = a::bytes_push_str(out, ", "); }
+            out = c::append(out, format_f64_simple(a::gi(h_ints, off + i)));
+            i = i + 1;
+        }
+        return c::push(out, 93);
+    }
+    return a::int_to_bytes(val);
+}
+
+pub fn run_mir(mir: Vec<i64>, cli_args: Vec<u8>) -> Vec<i64> {
+    return run_mir_full(mir, cli_args, 50000000, 128, false, false);
+}
+
+pub fn run_mir_full(
+    mir: Vec<i64>,
+    cli_args: Vec<u8>,
+    step_limit: i64,
+    depth_limit: i64,
+    trace_on: bool,
+    prof_on: bool
+) -> Vec<i64> {
+    if c::len(mir) < 8 || a::gi(mir, 0) != 310 {
+        return c::vector([10, 1, 0, 0, 0, 0]);
+    }
+    let fcount = mr::fn_count(mir);
+    let entry = mr::entry_fn(mir);
+    let fbase = mr::fn_base(mir);
+    let bbase = mr::bb_base(mir);
+    let ibase = mr::inst_base(mir);
+    let exbase = mr::extra_base(mir);
+    let scount = mr::str_count(mir);
+
+    // Handle table: stride 4 [kind, a, b, c].
+    let mut h_meta: Vec<i64> = c::vector([]);
+    let mut h_ints: Vec<i64> = c::vector([]);
+    let mut h_bytes: Vec<u8> = c::byte_vec();
+
+    // Pre-intern all MIR string constants as handles 0..scount-1.
+    let mut si = 0;
+    while si < scount {
+        let sb = mr::get_str_bytes(mir, si);
+        let soff = c::len(h_bytes);
+        let slen = c::len(sb);
+        h_bytes = c::append(h_bytes, sb);
+        h_meta = c::push(h_meta, 4);
+        h_meta = c::push(h_meta, soff);
+        h_meta = c::push(h_meta, slen);
+        h_meta = c::push(h_meta, 0);
+        si = si + 1;
+    }
+
+    // Per-function profiling counters.
+    let mut prof_calls: Vec<i64> = c::vector([]);
+    let mut prof_insts: Vec<i64> = c::vector([]);
+    let mut fi = 0;
+    while fi < fcount {
+        prof_calls = c::push(prof_calls, 0);
+        prof_insts = c::push(prof_insts, 0);
+        fi = fi + 1;
+    }
+
+    // Output buffer (UTF-8 stdout lines).
+    let mut out_buf: Vec<u8> = c::byte_vec();
+
+    // Flat frame storage and call stack.
+    let mut slot_tags: Vec<i64> = c::vector([]);
+    let mut slot_vals: Vec<i64> = c::vector([]);
+    let mut fr_fn: Vec<i64> = c::vector([]);
+    let mut fr_bb: Vec<i64> = c::vector([]);
+    let mut fr_ip: Vec<i64> = c::vector([]);
+    let mut fr_dst: Vec<i64> = c::vector([]);
+    let mut fr_base: Vec<i64> = c::vector([]);
+    let mut fr_cnt: Vec<i64> = c::vector([]);
+
+    // Push entry frame.
+    let e_fb = fbase + entry * 8;
+    let e_lcnt = a::gi(mir, e_fb + 4);
+    let e_bb_start = a::gi(mir, e_fb + 5);
+    let mut zi = 0;
+    while zi < e_lcnt {
+        slot_tags = c::push(slot_tags, 0);
+        slot_vals = c::push(slot_vals, 0);
+        zi = zi + 1;
+    }
+    fr_fn = c::push(fr_fn, entry);
+    fr_bb = c::push(fr_bb, e_bb_start);
+    fr_ip = c::push(fr_ip, 0);
+    fr_dst = c::push(fr_dst, -1);
+    fr_base = c::push(fr_base, 0);
+    fr_cnt = c::push(fr_cnt, e_lcnt);
+    if prof_on { prof_calls = c::set_at(prof_calls, entry, 1); }
+
+    let mut err_code = 0;
+    let mut exit_code = 0;
+    let mut steps = 0;
+    let mut calls = 1;
+
+    while c::len(fr_fn) > 0 && err_code == 0 {
+        let top = c::len(fr_fn) - 1;
+        let cur_fn = a::gi(fr_fn, top);
+        let cur_bb = a::gi(fr_bb, top);
+        let mut ip = a::gi(fr_ip, top);
+        let base = a::gi(fr_base, top);
+
+        let bo = bbase + cur_bb * 6;
+        let ist = a::gi(mir, bo);
+        let icn = a::gi(mir, bo + 1);
+
+        if ip < icn {
+            steps = steps + 1;
+            if steps > step_limit {
+                err_code = 4;
+                break;
+            }
+            if prof_on {
+                prof_insts = c::set_at(prof_insts, cur_fn, a::gi(prof_insts, cur_fn) + 1);
+            }
+            let io = ibase + (ist + ip) * 6;
+            let op = a::gi(mir, io);
+            let dst = a::gi(mir, io + 1);
+            let a0 = a::gi(mir, io + 2);
+            let a1 = a::gi(mir, io + 3);
+            let a2 = a::gi(mir, io + 4);
+            let ty = a::gi(mir, io + 5);
+            if trace_on {
+                out_buf = a::bytes_push_str(out_buf, "[trace] fn=");
+                out_buf = c::append(out_buf, a::int_to_bytes(cur_fn));
+                out_buf = a::bytes_push_str(out_buf, " bb=");
+                out_buf = c::append(out_buf, a::int_to_bytes(cur_bb));
+                out_buf = a::bytes_push_str(out_buf, " ip=");
+                out_buf = c::append(out_buf, a::int_to_bytes(ip));
+                out_buf = a::bytes_push_str(out_buf, " op=");
+                out_buf = c::append(out_buf, a::int_to_bytes(op));
+                out_buf = c::push(out_buf, 10);
+            }
+            let mut next_ip = ip + 1;
+
+            if op == 0 {
+                // NOP
+            } else if op == 1 {
+                slot_tags = c::set_at(slot_tags, base + dst, 1);
+                slot_vals = c::set_at(slot_vals, base + dst, a0);
+            } else if op == 2 {
+                let mut bv = 0;
+                if a0 != 0 { bv = 1; }
+                slot_tags = c::set_at(slot_tags, base + dst, 3);
+                slot_vals = c::set_at(slot_vals, base + dst, bv);
+            } else if op == 3 {
+                slot_tags = c::set_at(slot_tags, base + dst, 4);
+                slot_vals = c::set_at(slot_vals, base + dst, a0);
+            } else if op == 4 {
+                slot_tags = c::set_at(slot_tags, base + dst, 2);
+                slot_vals = c::set_at(slot_vals, base + dst, a0);
+            } else if op == 5 || op == 6 {
+                slot_tags = c::set_at(slot_tags, base + dst, a::gi(slot_tags, base + a0));
+                slot_vals = c::set_at(slot_vals, base + dst, a::gi(slot_vals, base + a0));
+            } else if op >= 10 && op <= 13 {
+                let t0 = a::gi(slot_tags, base + a0);
+                let v0 = a::gi(slot_vals, base + a0);
+                let v1 = a::gi(slot_vals, base + a1);
+                if t0 == 2 {
+                    let f0 = bits_to_f64(v0);
+                    let f1 = bits_to_f64(v1);
+                    let mut fr = 0.0;
+                    if op == 10 { fr = f0 + f1; }
+                    else if op == 11 { fr = f0 - f1; }
+                    else if op == 12 { fr = f0 * f1; }
+                    else { fr = f0 / f1; }
+                    slot_tags = c::set_at(slot_tags, base + dst, 2);
+                    slot_vals = c::set_at(slot_vals, base + dst, f64_to_bits(fr));
+                } else {
+                    let mut res = 0;
+                    if op == 10 {
+                        if !add_safe(v0, v1) { err_code = 1; } else { res = v0 + v1; }
+                    } else if op == 11 {
+                        if !sub_safe(v0, v1) { err_code = 1; } else { res = v0 - v1; }
+                    } else if op == 12 {
+                        if !mul_safe(v0, v1) { err_code = 1; } else { res = v0 * v1; }
+                    } else {
+                        if v1 == 0 { err_code = 2; }
+                        else if v0 == -9223372036854775807 - 1 && v1 == -1 { err_code = 1; }
+                        else { res = v0 / v1; }
+                    }
+                    slot_tags = c::set_at(slot_tags, base + dst, 1);
+                    slot_vals = c::set_at(slot_vals, base + dst, res);
+                }
+            } else if op == 14 {
+                let t0 = a::gi(slot_tags, base + a0);
+                let v0 = a::gi(slot_vals, base + a0);
+                if t0 == 2 {
+                    slot_tags = c::set_at(slot_tags, base + dst, 2);
+                    slot_vals = c::set_at(slot_vals, base + dst, f64_to_bits(0.0 - bits_to_f64(v0)));
+                } else if v0 == -9223372036854775807 - 1 {
+                    err_code = 1;
+                } else {
+                    slot_tags = c::set_at(slot_tags, base + dst, 1);
+                    slot_vals = c::set_at(slot_vals, base + dst, 0 - v0);
+                }
+            } else if op == 15 {
+                let v0 = a::gi(slot_vals, base + a0);
+                let mut nv = 1;
+                if v0 != 0 { nv = 0; }
+                slot_tags = c::set_at(slot_tags, base + dst, 3);
+                slot_vals = c::set_at(slot_vals, base + dst, nv);
+            } else if op >= 16 && op <= 21 {
+                let t0 = a::gi(slot_tags, base + a0);
+                let v0 = a::gi(slot_vals, base + a0);
+                let v1 = a::gi(slot_vals, base + a1);
+                let mut bv = false;
+                if t0 == 4 || ty == 4 {
+                    let cmp = h_bytes_cmp(h_meta, h_bytes, v0, v1);
+                    if op == 16 { bv = cmp < 0; }
+                    else if op == 17 { bv = cmp <= 0; }
+                    else if op == 18 { bv = cmp > 0; }
+                    else if op == 19 { bv = cmp >= 0; }
+                    else if op == 20 { bv = cmp == 0; }
+                    else { bv = cmp != 0; }
+                } else if t0 == 2 {
+                    let f0 = bits_to_f64(v0);
+                    let f1 = bits_to_f64(v1);
+                    if op == 16 { bv = f0 < f1; }
+                    else if op == 17 { bv = f0 <= f1; }
+                    else if op == 18 { bv = f0 > f1; }
+                    else if op == 19 { bv = f0 >= f1; }
+                    else if op == 20 { bv = f0 == f1; }
+                    else { bv = f0 != f1; }
+                } else {
+                    if op == 16 { bv = v0 < v1; }
+                    else if op == 17 { bv = v0 <= v1; }
+                    else if op == 18 { bv = v0 > v1; }
+                    else if op == 19 { bv = v0 >= v1; }
+                    else if op == 20 { bv = v0 == v1; }
+                    else { bv = v0 != v1; }
+                }
+                let mut rv = 0;
+                if bv { rv = 1; }
+                slot_tags = c::set_at(slot_tags, base + dst, 3);
+                slot_vals = c::set_at(slot_vals, base + dst, rv);
+            } else if op == 22 {
+                let v0 = a::gi(slot_vals, base + a0);
+                slot_tags = c::set_at(slot_tags, base + dst, 2);
+                slot_vals = c::set_at(slot_vals, base + dst, f64_to_bits(f64(v0)));
+            } else if op == 23 {
+                let v0 = a::gi(slot_vals, base + a0);
+                slot_tags = c::set_at(slot_tags, base + dst, 1);
+                slot_vals = c::set_at(slot_vals, base + dst, i64(bits_to_f64(v0)));
+            } else if op == 24 {
+                let v0 = a::gi(slot_vals, base + a0);
+                let v1 = a::gi(slot_vals, base + a1);
+                let mut rv = 0;
+                if v0 != 0 && v1 != 0 { rv = 1; }
+                slot_tags = c::set_at(slot_tags, base + dst, 3);
+                slot_vals = c::set_at(slot_vals, base + dst, rv);
+            } else if op == 25 {
+                let v0 = a::gi(slot_vals, base + a0);
+                let v1 = a::gi(slot_vals, base + a1);
+                let mut rv = 0;
+                if v0 != 0 || v1 != 0 { rv = 1; }
+                slot_tags = c::set_at(slot_tags, base + dst, 3);
+                slot_vals = c::set_at(slot_vals, base + dst, rv);
+            } else if op == 50 {
+                // Short-circuit &&: if !a0 { dst=false; skip a1; }
+                if a::gi(slot_vals, base + a0) == 0 {
+                    slot_tags = c::set_at(slot_tags, base + dst, 3);
+                    slot_vals = c::set_at(slot_vals, base + dst, 0);
+                    next_ip = ip + 1 + a1;
+                }
+            } else if op == 51 {
+                // Short-circuit ||: if a0 { dst=true; skip a1; }
+                if a::gi(slot_vals, base + a0) != 0 {
+                    slot_tags = c::set_at(slot_tags, base + dst, 3);
+                    slot_vals = c::set_at(slot_vals, base + dst, 1);
+                    next_ip = ip + 1 + a1;
+                }
+            } else if op == 52 {
+                // Match arm guard: if slot[dst] != a0 { skip a1; }
+                if a::gi(slot_vals, base + dst) != a0 {
+                    next_ip = ip + 1 + a1;
+                }
+            } else if op == 53 {
+                // Match arm end skip.
+                next_ip = ip + 1 + a0;
+            } else if op == 31 {
+                let t0 = a::gi(slot_tags, base + a0);
+                let v0 = a::gi(slot_vals, base + a0);
+                out_buf = c::append(out_buf, format_val(t0, v0, h_meta, h_ints, h_bytes));
+                out_buf = c::push(out_buf, 10);
+            } else if op == 42 {
+                if a::gi(slot_vals, base + a0) == 0 { err_code = 5; }
+            } else if op == 43 {
+                exit_code = a::gi(slot_vals, base + a0);
+                break;
+            } else if op == 44 {
+                let h = a::gi(slot_vals, base + a0);
+                let ok_flag = a::gi(h_meta, h * 4 + 1);
+                if ok_flag == 0 {
+                    err_code = 3;
+                } else {
+                    slot_tags = c::set_at(slot_tags, base + dst, 1);
+                    slot_vals = c::set_at(slot_vals, base + dst, a::gi(h_meta, h * 4 + 2));
+                }
+            } else if op == 38 {
+                // DATA_NEW(dst, tag, extra_off, argc)
+                let doff = c::len(h_ints);
+                h_ints = c::push(h_ints, a2);
+                let mut ai = 0;
+                while ai < a2 {
+                    let asl = a::gi(mir, exbase + a1 + ai);
+                    h_ints = c::push(h_ints, a::gi(slot_tags, base + asl));
+                    h_ints = c::push(h_ints, a::gi(slot_vals, base + asl));
+                    ai = ai + 1;
+                }
+                let hid = c::len(h_meta) / 4;
+                h_meta = c::push(h_meta, 12);
+                h_meta = c::push(h_meta, a0);
+                h_meta = c::push(h_meta, doff);
+                h_meta = c::push(h_meta, a2);
+                slot_tags = c::set_at(slot_tags, base + dst, 12);
+                slot_vals = c::set_at(slot_vals, base + dst, hid);
+            } else if op == 39 {
+                let h = a::gi(slot_vals, base + a0);
+                let hk = a::gi(h_meta, h * 4);
+                if hk == 10 || hk == 11 {
+                    slot_tags = c::set_at(slot_tags, base + dst, 1);
+                    slot_vals = c::set_at(slot_vals, base + dst, a::gi(h_meta, h * 4 + 2));
+                } else {
+                    let doff = a::gi(h_meta, h * 4 + 2);
+                    let fcnt = a::gi(h_ints, doff);
+                    if a1 < 0 || a1 >= fcnt { err_code = 3; }
+                    else {
+                        slot_tags = c::set_at(slot_tags, base + dst, a::gi(h_ints, doff + 1 + a1 * 2));
+                        slot_vals = c::set_at(slot_vals, base + dst, a::gi(h_ints, doff + 1 + a1 * 2 + 1));
+                    }
+                }
+            } else if op == 40 {
+                let h = a::gi(slot_vals, base + a0);
+                let hk = a::gi(h_meta, h * 4);
+                let mut dv = a::gi(h_meta, h * 4 + 1);
+                if hk == 10 || hk == 11 {
+                    // For Option/Result: tag 0=Some/Ok, 1=None/Err to match parser order?
+                    // Use exact h_meta flag (1=Some/Ok, 0=None/Err).
+                    dv = a::gi(h_meta, h * 4 + 1);
+                }
+                slot_tags = c::set_at(slot_tags, base + dst, 1);
+                slot_vals = c::set_at(slot_vals, base + dst, dv);
+            } else if op == 41 {
+                // VEC_LIT(dst, extra_off, argc)
+                let voff = c::len(h_ints);
+                let mut ai = 0;
+                while ai < a1 {
+                    let asl = a::gi(mir, exbase + a0 + ai);
+                    h_ints = c::push(h_ints, a::gi(slot_vals, base + asl));
+                    ai = ai + 1;
+                }
+                let hid = c::len(h_meta) / 4;
+                h_meta = c::push(h_meta, 5);
+                h_meta = c::push(h_meta, voff);
+                h_meta = c::push(h_meta, a1);
+                h_meta = c::push(h_meta, 0);
+                slot_tags = c::set_at(slot_tags, base + dst, 5);
+                slot_vals = c::set_at(slot_vals, base + dst, hid);
+            } else if op == 33 {
+                // TENSOR_LIT(dst, rows, cols, extra_off)
+                let toff = c::len(h_ints);
+                let n = a0 * a1;
+                let mut ai = 0;
+                while ai < n {
+                    let asl = a::gi(mir, exbase + a2 + ai);
+                    let at = a::gi(slot_tags, base + asl);
+                    let av = a::gi(slot_vals, base + asl);
+                    if at == 2 { h_ints = c::push(h_ints, av); }
+                    else { h_ints = c::push(h_ints, f64_to_bits(f64(av))); }
+                    ai = ai + 1;
+                }
+                let hid = c::len(h_meta) / 4;
+                h_meta = c::push(h_meta, 13);
+                h_meta = c::push(h_meta, toff);
+                h_meta = c::push(h_meta, a0);
+                h_meta = c::push(h_meta, a1);
+                slot_tags = c::set_at(slot_tags, base + dst, 13);
+                slot_vals = c::set_at(slot_vals, base + dst, hid);
+            } else if op == 34 {
+                let h0 = a::gi(slot_vals, base + a0);
+                let h1 = a::gi(slot_vals, base + a1);
+                let o0 = a::gi(h_meta, h0 * 4 + 1);
+                let r0 = a::gi(h_meta, h0 * 4 + 2);
+                let c0 = a::gi(h_meta, h0 * 4 + 3);
+                let o1 = a::gi(h_meta, h1 * 4 + 1);
+                let r1 = a::gi(h_meta, h1 * 4 + 2);
+                let c1 = a::gi(h_meta, h1 * 4 + 3);
+                if c0 != r1 { err_code = 8; }
+                else {
+                    let toff = c::len(h_ints);
+                    let mut ri = 0;
+                    while ri < r0 {
+                        let mut ci = 0;
+                        while ci < c1 {
+                            let mut acc = 0.0;
+                            let mut ki = 0;
+                            while ki < c0 {
+                                let x0 = bits_to_f64(a::gi(h_ints, o0 + ri * c0 + ki));
+                                let x1 = bits_to_f64(a::gi(h_ints, o1 + ki * c1 + ci));
+                                acc = acc + x0 * x1;
+                                ki = ki + 1;
+                            }
+                            h_ints = c::push(h_ints, f64_to_bits(acc));
+                            ci = ci + 1;
+                        }
+                        ri = ri + 1;
+                    }
+                    let hid = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 13);
+                    h_meta = c::push(h_meta, toff);
+                    h_meta = c::push(h_meta, r0);
+                    h_meta = c::push(h_meta, c1);
+                    slot_tags = c::set_at(slot_tags, base + dst, 13);
+                    slot_vals = c::set_at(slot_vals, base + dst, hid);
+                }
+            } else if op == 35 || op == 36 || op == 37 {
+                let h0 = a::gi(slot_vals, base + a0);
+                let h1 = a::gi(slot_vals, base + a1);
+                let o0 = a::gi(h_meta, h0 * 4 + 1);
+                let r0 = a::gi(h_meta, h0 * 4 + 2);
+                let c0 = a::gi(h_meta, h0 * 4 + 3);
+                let o1 = a::gi(h_meta, h1 * 4 + 1);
+                let r1 = a::gi(h_meta, h1 * 4 + 2);
+                let c1 = a::gi(h_meta, h1 * 4 + 3);
+                if r0 != r1 || c0 != c1 { err_code = 8; }
+                else {
+                    let toff = c::len(h_ints);
+                    let mut i = 0;
+                    while i < r0 * c0 {
+                        let x0 = bits_to_f64(a::gi(h_ints, o0 + i));
+                        let x1 = bits_to_f64(a::gi(h_ints, o1 + i));
+                        let mut rv = x0 + x1;
+                        if op == 36 { rv = x0 - x1; }
+                        else if op == 37 { rv = x0 * x1; }
+                        h_ints = c::push(h_ints, f64_to_bits(rv));
+                        i = i + 1;
+                    }
+                    let hid = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 13);
+                    h_meta = c::push(h_meta, toff);
+                    h_meta = c::push(h_meta, r0);
+                    h_meta = c::push(h_meta, c0);
+                    slot_tags = c::set_at(slot_tags, base + dst, 13);
+                    slot_vals = c::set_at(slot_vals, base + dst, hid);
+                }
+            } else if op == 30 {
+                // CALL(dst, fn_id, extra_off, argc)
+                if c::len(fr_fn) >= depth_limit {
+                    err_code = 4;
+                } else {
+                    fr_ip = c::set_at(fr_ip, top, next_ip);
+                    let t_fb = fbase + a0 * 8;
+                    let t_pc = a::gi(mir, t_fb + 1);
+                    let t_lcnt = a::gi(mir, t_fb + 4);
+                    let t_bb_start = a::gi(mir, t_fb + 5);
+                    let new_base = c::len(slot_tags);
+                    let mut ai = 0;
+                    while ai < t_lcnt {
+                        if ai < a2 && ai < t_pc {
+                            let asl = a::gi(mir, exbase + a1 + ai);
+                            slot_tags = c::push(slot_tags, a::gi(slot_tags, base + asl));
+                            slot_vals = c::push(slot_vals, a::gi(slot_vals, base + asl));
+                        } else {
+                            slot_tags = c::push(slot_tags, 0);
+                            slot_vals = c::push(slot_vals, 0);
+                        }
+                        ai = ai + 1;
+                    }
+                    fr_fn = c::push(fr_fn, a0);
+                    fr_bb = c::push(fr_bb, t_bb_start);
+                    fr_ip = c::push(fr_ip, 0);
+                    fr_dst = c::push(fr_dst, base + dst);
+                    fr_base = c::push(fr_base, new_base);
+                    fr_cnt = c::push(fr_cnt, t_lcnt);
+                    calls = calls + 1;
+                    if prof_on {
+                        prof_calls = c::set_at(prof_calls, a0, a::gi(prof_calls, a0) + 1);
+                    }
+                    continue;
+                }
+            } else if op == 32 {
+                // BUILTIN(dst, bid, extra_off, argc)
+                let bid = a0;
+                let mut rt = 1;
+                let mut rv = 0;
+                let mut s0 = 0;
+                let mut s1 = 0;
+                let mut s2 = 0;
+                if a2 >= 1 { s0 = base + a::gi(mir, exbase + a1); }
+                if a2 >= 2 { s1 = base + a::gi(mir, exbase + a1 + 1); }
+                if a2 >= 3 { s2 = base + a::gi(mir, exbase + a1 + 2); }
+                if bid == 0 {
+                    let voff = c::len(h_ints);
+                    let mut ai = 0;
+                    while ai < a2 {
+                        let asl = base + a::gi(mir, exbase + a1 + ai);
+                        h_ints = c::push(h_ints, a::gi(slot_vals, asl));
+                        ai = ai + 1;
+                    }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 5); h_meta = c::push(h_meta, voff);
+                    h_meta = c::push(h_meta, a2); h_meta = c::push(h_meta, 0);
+                    rt = 5;
+                } else if bid == 1 {
+                    rt = 5;
+                    rv = a::gi(slot_vals, s0);
+                } else if bid == 51 {
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, c::len(h_bytes));
+                    h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    rt = 6;
+                } else if bid == 52 {
+                    let vh = a::gi(slot_vals, s0);
+                    let voff = a::gi(h_meta, vh * 4 + 1);
+                    let vlen = a::gi(h_meta, vh * 4 + 2);
+                    let boff = c::len(h_bytes);
+                    let mut i = 0;
+                    while i < vlen {
+                        let b = a::gi(h_ints, voff + i);
+                        if b < 0 || b > 255 { err_code = 6; }
+                        else { h_bytes = c::push(h_bytes, b); }
+                        i = i + 1;
+                    }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, boff);
+                    h_meta = c::push(h_meta, vlen); h_meta = c::push(h_meta, 0);
+                    rt = 6;
+                } else if bid == 53 {
+                    let bh = a::gi(slot_vals, s0);
+                    let bs = h_get_bytes(h_meta, h_bytes, bh);
+                    if !h_valid_utf8(bs) { err_code = 9; }
+                    else {
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, 4);
+                        h_meta = c::push(h_meta, a::gi(h_meta, bh * 4 + 1));
+                        h_meta = c::push(h_meta, a::gi(h_meta, bh * 4 + 2));
+                        h_meta = c::push(h_meta, 0);
+                        rt = 4;
+                    }
+                } else if bid == 2 {
+                    let vh = a::gi(slot_vals, s0);
+                    let vt = a::gi(slot_tags, s0);
+                    let item = a::gi(slot_vals, s1);
+                    if vt == 6 {
+                        if item < 0 || item > 255 { err_code = 6; }
+                        else {
+                            let old_off = a::gi(h_meta, vh * 4 + 1);
+                            let old_len = a::gi(h_meta, vh * 4 + 2);
+                            let new_off = c::len(h_bytes);
+                            let mut i = 0;
+                            while i < old_len {
+                                h_bytes = c::push(h_bytes, a::gu(h_bytes, old_off + i));
+                                i = i + 1;
+                            }
+                            h_bytes = c::push(h_bytes, item);
+                            rv = c::len(h_meta) / 4;
+                            h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, new_off);
+                            h_meta = c::push(h_meta, old_len + 1); h_meta = c::push(h_meta, 0);
+                            rt = 6;
+                        }
+                    } else {
+                        let old_off = a::gi(h_meta, vh * 4 + 1);
+                        let old_len = a::gi(h_meta, vh * 4 + 2);
+                        let new_off = c::len(h_ints);
+                        let mut i = 0;
+                        while i < old_len {
+                            h_ints = c::push(h_ints, a::gi(h_ints, old_off + i));
+                            i = i + 1;
+                        }
+                        h_ints = c::push(h_ints, item);
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, 5); h_meta = c::push(h_meta, new_off);
+                        h_meta = c::push(h_meta, old_len + 1); h_meta = c::push(h_meta, 0);
+                        rt = 5;
+                    }
+                } else if bid == 58 {
+                    let vh = a::gi(slot_vals, s0);
+                    let vt = a::gi(slot_tags, s0);
+                    let idx = a::gi(slot_vals, s1);
+                    let item = a::gi(slot_vals, s2);
+                    let old_off = a::gi(h_meta, vh * 4 + 1);
+                    let old_len = a::gi(h_meta, vh * 4 + 2);
+                    if idx < 0 || idx >= old_len { err_code = 3; }
+                    else if vt == 6 {
+                        if item < 0 || item > 255 { err_code = 6; }
+                        else {
+                            let new_off = c::len(h_bytes);
+                            let mut i = 0;
+                            while i < old_len {
+                                if i == idx { h_bytes = c::push(h_bytes, item); }
+                                else { h_bytes = c::push(h_bytes, a::gu(h_bytes, old_off + i)); }
+                                i = i + 1;
+                            }
+                            rv = c::len(h_meta) / 4;
+                            h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, new_off);
+                            h_meta = c::push(h_meta, old_len); h_meta = c::push(h_meta, 0);
+                            rt = 6;
+                        }
+                    } else {
+                        let new_off = c::len(h_ints);
+                        let mut i = 0;
+                        while i < old_len {
+                            if i == idx { h_ints = c::push(h_ints, item); }
+                            else { h_ints = c::push(h_ints, a::gi(h_ints, old_off + i)); }
+                            i = i + 1;
+                        }
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, 5); h_meta = c::push(h_meta, new_off);
+                        h_meta = c::push(h_meta, old_len); h_meta = c::push(h_meta, 0);
+                        rt = 5;
+                    }
+                } else if bid == 59 {
+                    let ha = a::gi(slot_vals, s0);
+                    let hb = a::gi(slot_vals, s1);
+                    let vt = a::gi(slot_tags, s0);
+                    let oa = a::gi(h_meta, ha * 4 + 1);
+                    let la = a::gi(h_meta, ha * 4 + 2);
+                    let ob = a::gi(h_meta, hb * 4 + 1);
+                    let lb = a::gi(h_meta, hb * 4 + 2);
+                    if vt == 6 {
+                        let new_off = c::len(h_bytes);
+                        let mut i = 0;
+                        while i < la { h_bytes = c::push(h_bytes, a::gu(h_bytes, oa + i)); i = i + 1; }
+                        i = 0;
+                        while i < lb { h_bytes = c::push(h_bytes, a::gu(h_bytes, ob + i)); i = i + 1; }
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, new_off);
+                        h_meta = c::push(h_meta, la + lb); h_meta = c::push(h_meta, 0);
+                        rt = 6;
+                    } else {
+                        let new_off = c::len(h_ints);
+                        let mut i = 0;
+                        while i < la { h_ints = c::push(h_ints, a::gi(h_ints, oa + i)); i = i + 1; }
+                        i = 0;
+                        while i < lb { h_ints = c::push(h_ints, a::gi(h_ints, ob + i)); i = i + 1; }
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, 5); h_meta = c::push(h_meta, new_off);
+                        h_meta = c::push(h_meta, la + lb); h_meta = c::push(h_meta, 0);
+                        rt = 5;
+                    }
+                } else if bid == 60 {
+                    let vh = a::gi(slot_vals, s0);
+                    let vt = a::gi(slot_tags, s0);
+                    let st = a::gi(slot_vals, s1);
+                    let en = a::gi(slot_vals, s2);
+                    let old_off = a::gi(h_meta, vh * 4 + 1);
+                    let old_len = a::gi(h_meta, vh * 4 + 2);
+                    if st < 0 || en < st || en > old_len { err_code = 3; }
+                    else {
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, vt); h_meta = c::push(h_meta, old_off + st);
+                        h_meta = c::push(h_meta, en - st); h_meta = c::push(h_meta, 0);
+                        rt = vt;
+                    }
+                } else if bid == 3 {
+                    let vh = a::gi(slot_vals, s0);
+                    let vt = a::gi(slot_tags, s0);
+                    let idx = a::gi(slot_vals, s1);
+                    let voff = a::gi(h_meta, vh * 4 + 1);
+                    let vlen = a::gi(h_meta, vh * 4 + 2);
+                    rv = c::len(h_meta) / 4;
+                    if idx < 0 || idx >= vlen {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 0);
+                        h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    } else if vt == 6 {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 1);
+                        h_meta = c::push(h_meta, a::gu(h_bytes, voff + idx)); h_meta = c::push(h_meta, 0);
+                    } else {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 1);
+                        h_meta = c::push(h_meta, a::gi(h_ints, voff + idx)); h_meta = c::push(h_meta, 0);
+                    }
+                    rt = 10;
+                } else if bid == 4 {
+                    let vh = a::gi(slot_vals, s0);
+                    rv = a::gi(h_meta, vh * 4 + 2);
+                    rt = 1;
+                } else if bid == 5 {
+                    let cnt = a::gi(slot_vals, s0);
+                    if cnt < 0 { err_code = 3; }
+                    else {
+                        let voff = c::len(h_ints);
+                        let mut i = 0;
+                        while i < cnt { h_ints = c::push(h_ints, i); i = i + 1; }
+                        rv = c::len(h_meta) / 4;
+                        h_meta = c::push(h_meta, 5); h_meta = c::push(h_meta, voff);
+                        h_meta = c::push(h_meta, cnt); h_meta = c::push(h_meta, 0);
+                        rt = 5;
+                    }
+                } else if bid == 6 {
+                    let vh = a::gi(slot_vals, s0);
+                    let voff = a::gi(h_meta, vh * 4 + 1);
+                    let vlen = a::gi(h_meta, vh * 4 + 2);
+                    let mut acc = 0;
+                    let mut i = 0;
+                    while i < vlen && err_code == 0 {
+                        let item = a::gi(h_ints, voff + i);
+                        if !add_safe(acc, item) { err_code = 1; }
+                        else { acc = acc + item; }
+                        i = i + 1;
+                    }
+                    rv = acc;
+                    rt = 1;
+                } else if bid == 7 || bid == 50 {
+                    let mut mk = 7;
+                    if bid == 50 { mk = 8; }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, mk); h_meta = c::push(h_meta, c::len(h_ints));
+                    h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    rt = mk;
+                } else if bid == 8 {
+                    let mh = a::gi(slot_vals, s0);
+                    let mt = a::gi(slot_tags, s0);
+                    let key = a::gi(slot_vals, s1);
+                    let val = a::gi(slot_vals, s2);
+                    let moff = a::gi(h_meta, mh * 4 + 1);
+                    let mcnt = a::gi(h_meta, mh * 4 + 2);
+                    let new_off = c::len(h_ints);
+                    let mut replaced = false;
+                    let mut i = 0;
+                    while i < mcnt {
+                        let ek = a::gi(h_ints, moff + i * 2);
+                        let ev = a::gi(h_ints, moff + i * 2 + 1);
+                        let mut eq = ek == key;
+                        if mt == 8 { eq = h_bytes_eq(h_meta, h_bytes, ek, key); }
+                        h_ints = c::push(h_ints, ek);
+                        if eq {
+                            h_ints = c::push(h_ints, val);
+                            replaced = true;
+                        } else {
+                            h_ints = c::push(h_ints, ev);
+                        }
+                        i = i + 1;
+                    }
+                    let mut ncnt = mcnt;
+                    if !replaced {
+                        h_ints = c::push(h_ints, key);
+                        h_ints = c::push(h_ints, val);
+                        ncnt = ncnt + 1;
+                    }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, mt); h_meta = c::push(h_meta, new_off);
+                    h_meta = c::push(h_meta, ncnt); h_meta = c::push(h_meta, 0);
+                    rt = mt;
+                } else if bid == 9 {
+                    let mh = a::gi(slot_vals, s0);
+                    let mt = a::gi(slot_tags, s0);
+                    let key = a::gi(slot_vals, s1);
+                    let moff = a::gi(h_meta, mh * 4 + 1);
+                    let mcnt = a::gi(h_meta, mh * 4 + 2);
+                    let mut found = 0;
+                    let mut fval = 0;
+                    let mut i = 0;
+                    while i < mcnt {
+                        let ek = a::gi(h_ints, moff + i * 2);
+                        let mut eq = ek == key;
+                        if mt == 8 { eq = h_bytes_eq(h_meta, h_bytes, ek, key); }
+                        if eq {
+                            found = 1;
+                            fval = a::gi(h_ints, moff + i * 2 + 1);
+                            break;
+                        }
+                        i = i + 1;
+                    }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, found);
+                    h_meta = c::push(h_meta, fval); h_meta = c::push(h_meta, 0);
+                    rt = 10;
+                } else if bid == 10 {
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 9); h_meta = c::push(h_meta, c::len(h_ints));
+                    h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    rt = 9;
+                } else if bid == 11 {
+                    let sh = a::gi(slot_vals, s0);
+                    let key = a::gi(slot_vals, s1);
+                    let soff = a::gi(h_meta, sh * 4 + 1);
+                    let scnt = a::gi(h_meta, sh * 4 + 2);
+                    let new_off = c::len(h_ints);
+                    let mut exists = false;
+                    let mut i = 0;
+                    while i < scnt {
+                        let ek = a::gi(h_ints, soff + i);
+                        if ek == key { exists = true; }
+                        h_ints = c::push(h_ints, ek);
+                        i = i + 1;
+                    }
+                    let mut ncnt = scnt;
+                    if !exists {
+                        h_ints = c::push(h_ints, key);
+                        ncnt = ncnt + 1;
+                    }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 9); h_meta = c::push(h_meta, new_off);
+                    h_meta = c::push(h_meta, ncnt); h_meta = c::push(h_meta, 0);
+                    rt = 9;
+                } else if bid == 12 {
+                    let sh = a::gi(slot_vals, s0);
+                    let key = a::gi(slot_vals, s1);
+                    let soff = a::gi(h_meta, sh * 4 + 1);
+                    let scnt = a::gi(h_meta, sh * 4 + 2);
+                    let mut found = 0;
+                    let mut i = 0;
+                    while i < scnt {
+                        if a::gi(h_ints, soff + i) == key { found = 1; break; }
+                        i = i + 1;
+                    }
+                    rv = found;
+                    rt = 3;
+                } else if bid == 13 {
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 1);
+                    h_meta = c::push(h_meta, a::gi(slot_vals, s0)); h_meta = c::push(h_meta, 0);
+                    rt = 10;
+                } else if bid == 14 {
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 0);
+                    h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    rt = 10;
+                } else if bid == 15 || bid == 19 {
+                    let oh = a::gi(slot_vals, s0);
+                    if a::gi(h_meta, oh * 4 + 1) != 0 { rv = a::gi(h_meta, oh * 4 + 2); }
+                    else { rv = a::gi(slot_vals, s1); }
+                    rt = 1;
+                } else if bid == 16 || bid == 17 {
+                    let mut okf = 1;
+                    if bid == 17 { okf = 0; }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 11); h_meta = c::push(h_meta, okf);
+                    h_meta = c::push(h_meta, a::gi(slot_vals, s0)); h_meta = c::push(h_meta, 0);
+                    rt = 11;
+                } else if bid == 18 || bid == 26 {
+                    let oh = a::gi(slot_vals, s0);
+                    rv = a::gi(h_meta, oh * 4 + 1);
+                    rt = 3;
+                } else if bid == 27 {
+                    let num = a::gi(slot_vals, s0);
+                    let den = a::gi(slot_vals, s1);
+                    rv = c::len(h_meta) / 4;
+                    if den == 0 {
+                        h_meta = c::push(h_meta, 11); h_meta = c::push(h_meta, 0);
+                        h_meta = c::push(h_meta, 2); h_meta = c::push(h_meta, 0);
+                    } else if num == -9223372036854775807 - 1 && den == -1 {
+                        h_meta = c::push(h_meta, 11); h_meta = c::push(h_meta, 0);
+                        h_meta = c::push(h_meta, 1); h_meta = c::push(h_meta, 0);
+                    } else {
+                        h_meta = c::push(h_meta, 11); h_meta = c::push(h_meta, 1);
+                        h_meta = c::push(h_meta, num / den); h_meta = c::push(h_meta, 0);
+                    }
+                    rt = 11;
+                } else if bid == 28 {
+                    let rh = a::gi(slot_vals, s0);
+                    rv = c::len(h_meta) / 4;
+                    if a::gi(h_meta, rh * 4 + 1) != 0 {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 0);
+                        h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    } else {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 1);
+                        h_meta = c::push(h_meta, a::gi(h_meta, rh * 4 + 2)); h_meta = c::push(h_meta, 0);
+                    }
+                    rt = 10;
+                } else if bid == 20 {
+                    let bs = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s0));
+                    let mut cnt = 0;
+                    let mut p = 0;
+                    while p < c::len(bs) {
+                        let dec = u::decode_utf8(bs, p);
+                        if a::gi(dec, 2) != 0 { break; }
+                        p = a::gi(dec, 1);
+                        cnt = cnt + 1;
+                    }
+                    rv = cnt;
+                    rt = 1;
+                } else if bid == 21 {
+                    rv = a::gi(h_meta, a::gi(slot_vals, s0) * 4 + 2);
+                    rt = 1;
+                } else if bid == 49 {
+                    let sh = a::gi(slot_vals, s0);
+                    let idx = a::gi(slot_vals, s1);
+                    let soff = a::gi(h_meta, sh * 4 + 1);
+                    let slen = a::gi(h_meta, sh * 4 + 2);
+                    rv = c::len(h_meta) / 4;
+                    if idx < 0 || idx >= slen {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 0);
+                        h_meta = c::push(h_meta, 0); h_meta = c::push(h_meta, 0);
+                    } else {
+                        h_meta = c::push(h_meta, 10); h_meta = c::push(h_meta, 1);
+                        h_meta = c::push(h_meta, a::gu(h_bytes, soff + idx)); h_meta = c::push(h_meta, 0);
+                    }
+                    rt = 10;
+                } else if bid == 22 {
+                    let th = a::gi(slot_vals, s0);
+                    let toff0 = a::gi(h_meta, th * 4 + 1);
+                    let r0 = a::gi(h_meta, th * 4 + 2);
+                    let c0 = a::gi(h_meta, th * 4 + 3);
+                    let toff = c::len(h_ints);
+                    let mut ci = 0;
+                    while ci < c0 {
+                        let mut ri = 0;
+                        while ri < r0 {
+                            h_ints = c::push(h_ints, a::gi(h_ints, toff0 + ri * c0 + ci));
+                            ri = ri + 1;
+                        }
+                        ci = ci + 1;
+                    }
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 13); h_meta = c::push(h_meta, toff);
+                    h_meta = c::push(h_meta, c0); h_meta = c::push(h_meta, r0);
+                    rt = 13;
+                } else if bid == 23 {
+                    let th = a::gi(slot_vals, s0);
+                    let toff0 = a::gi(h_meta, th * 4 + 1);
+                    let n = a::gi(h_meta, th * 4 + 2) * a::gi(h_meta, th * 4 + 3);
+                    let mut acc = 0.0;
+                    let mut i = 0;
+                    while i < n {
+                        acc = acc + bits_to_f64(a::gi(h_ints, toff0 + i));
+                        i = i + 1;
+                    }
+                    rv = f64_to_bits(acc);
+                    rt = 2;
+                } else if bid == 24 {
+                    rv = a::gi(h_meta, a::gi(slot_vals, s0) * 4 + 2);
+                    rt = 1;
+                } else if bid == 25 {
+                    rv = a::gi(h_meta, a::gi(slot_vals, s0) * 4 + 3);
+                    rt = 1;
+                } else if bid == 32 {
+                    rv = f64_to_bits(std::math::exp(bits_to_f64(a::gi(slot_vals, s0))));
+                    rt = 2;
+                } else if bid == 33 {
+                    rv = f64_to_bits(std::math::log(bits_to_f64(a::gi(slot_vals, s0))));
+                    rt = 2;
+                } else if bid == 34 {
+                    rv = f64_to_bits(std::math::sqrt(bits_to_f64(a::gi(slot_vals, s0))));
+                    rt = 2;
+                } else if bid == 35 || bid == 36 || bid == 37 || bid == 40 {
+                    rv = 0; rt = 3;
+                } else if bid == 38 {
+                    rv = 1; rt = 1;
+                } else if bid == 39 {
+                    let gs = a::str_to_bytes("none");
+                    let off = c::len(h_bytes);
+                    h_bytes = c::append(h_bytes, gs);
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 4); h_meta = c::push(h_meta, off);
+                    h_meta = c::push(h_meta, c::len(gs)); h_meta = c::push(h_meta, 0);
+                    rt = 4;
+                } else if bid == 54 {
+                    let off = c::len(h_bytes);
+                    h_bytes = c::append(h_bytes, cli_args);
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, off);
+                    h_meta = c::push(h_meta, c::len(cli_args)); h_meta = c::push(h_meta, 0);
+                    rt = 6;
+                } else if bid == 56 {
+                    let pb = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s0));
+                    let data = io::read_file(s::from_bytes(pb));
+                    let off = c::len(h_bytes);
+                    h_bytes = c::append(h_bytes, data);
+                    rv = c::len(h_meta) / 4;
+                    h_meta = c::push(h_meta, 6); h_meta = c::push(h_meta, off);
+                    h_meta = c::push(h_meta, c::len(data)); h_meta = c::push(h_meta, 0);
+                    rt = 6;
+                } else if bid == 57 {
+                    let pb = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s0));
+                    let db = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s1));
+                    let ok = io::write_file(s::from_bytes(pb), db);
+                    if ok { rv = 1; } else { rv = 0; }
+                    rt = 3;
+                } else if bid == 61 {
+                    let pb = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s0));
+                    if fs::file_exists(s::from_bytes(pb)) { rv = 1; } else { rv = 0; }
+                    rt = 3;
+                } else if bid == 62 {
+                    let pb = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s0));
+                    if fs::remove_file(s::from_bytes(pb)) { rv = 1; } else { rv = 0; }
+                    rt = 3;
+                } else if bid == 63 {
+                    let pb = h_get_bytes(h_meta, h_bytes, a::gi(slot_vals, s0));
+                    if fs::ensure_dir(s::from_bytes(pb)) { rv = 1; } else { rv = 0; }
+                    rt = 3;
+                } else if bid == 64 {
+                    rv = std::time::monotonic_ns(); rt = 1;
+                } else if bid == 65 {
+                    rv = std::time::unix_ms(); rt = 1;
+                } else if bid == 66 {
+                    rv = std::random::entropy_i64(); rt = 1;
+                }
+                slot_tags = c::set_at(slot_tags, base + dst, rt);
+                slot_vals = c::set_at(slot_vals, base + dst, rv);
+            }
+            fr_ip = c::set_at(fr_ip, top, next_ip);
+        } else {
+            // Execute basic-block terminator.
+            let top_op = a::gi(mir, bo + 2);
+            let ta = a::gi(mir, bo + 3);
+            let tb = a::gi(mir, bo + 4);
+            let tc = a::gi(mir, bo + 5);
+            if top_op == 0 {
+                fr_bb = c::set_at(fr_bb, top, ta);
+                fr_ip = c::set_at(fr_ip, top, 0);
+            } else if top_op == 1 {
+                let mut tgt = tc;
+                if a::gi(slot_vals, base + ta) != 0 { tgt = tb; }
+                fr_bb = c::set_at(fr_bb, top, tgt);
+                fr_ip = c::set_at(fr_ip, top, 0);
+            } else if top_op == 2 || top_op == 3 {
+                let mut rt = 0;
+                let mut rv = 0;
+                if top_op == 2 {
+                    rt = a::gi(slot_tags, base + ta);
+                    rv = a::gi(slot_vals, base + ta);
+                }
+                let caller_dst = a::gi(fr_dst, top);
+                let lcnt = a::gi(fr_cnt, top);
+                slot_tags = c::slice(slot_tags, 0, c::len(slot_tags) - lcnt);
+                slot_vals = c::slice(slot_vals, 0, c::len(slot_vals) - lcnt);
+                fr_fn = c::slice(fr_fn, 0, top);
+                fr_bb = c::slice(fr_bb, 0, top);
+                fr_ip = c::slice(fr_ip, 0, top);
+                fr_dst = c::slice(fr_dst, 0, top);
+                fr_base = c::slice(fr_base, 0, top);
+                fr_cnt = c::slice(fr_cnt, 0, top);
+                if caller_dst >= 0 {
+                    slot_tags = c::set_at(slot_tags, caller_dst, rt);
+                    slot_vals = c::set_at(slot_vals, caller_dst, rv);
+                } else if top_op == 2 {
+                    exit_code = rv;
+                }
+            } else {
+                err_code = 10;
+            }
+        }
+    }
+
+    let mut n_prof = 0;
+    if prof_on { n_prof = fcount; }
+    let mut res: Vec<i64> = c::vector([err_code, exit_code, steps, calls, c::len(out_buf)]);
+    let mut oi = 0;
+    while oi < c::len(out_buf) {
+        res = c::push(res, a::gu(out_buf, oi));
+        oi = oi + 1;
+    }
+    res = c::push(res, n_prof);
+    if prof_on {
+        fi = 0;
+        while fi < fcount {
+            res = c::push(res, fi);
+            res = c::push(res, a::gi(prof_calls, fi));
+            res = c::push(res, a::gi(prof_insts, fi));
+            fi = fi + 1;
+        }
+    }
+    return res;
+}

@@ -1,0 +1,4 @@
+[package]
+name = "mongolia-selfhost"
+version = "0.4.0-dev.3"
+entry = "src/main.mn"

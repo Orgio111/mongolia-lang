@@ -1,0 +1,289 @@
+module elf_linker;
+import std::collections as c;
+import arena as a;
+
+// Pure .mn ELF64 Relocatable Object Writer & Static Executable Linker (U12).
+// Produces deterministic, zero-timestamp ET_REL (.o) and static ET_EXEC binaries
+// with zero PT_INTERP, zero dynamic libraries, non-executable PT_GNU_STACK,
+// and full .symtab/.strtab symbol tables for nm / readelf / mn-debug.
+
+pub fn exec_base_vaddr() -> i64 { return 4194304; }       // 0x400000
+pub fn text_file_off() -> i64 { return 256; }             // 0x100
+pub fn text_vaddr() -> i64 { return 4194560; }            // 0x400100
+pub fn bss_vaddr() -> i64 { return 33554432; }            // 0x2000000 (32 MiB)
+pub fn bss_size() -> i64 { return 65536; }                // 64 KiB RW globals + scratch
+
+pub fn rodata_vaddr(text_len: i64) -> i64 {
+    return exec_base_vaddr() + a::align_up(text_file_off() + text_len, 16);
+}
+
+fn push_ehdr(
+    out: Vec<u8>,
+    etype: i64,
+    machine: i64,
+    entry: i64,
+    phoff: i64,
+    shoff: i64,
+    phnum: i64,
+    shnum: i64,
+    shstrndx: i64
+) -> Vec<u8> {
+    let mut o = out;
+    // e_ident: \x7fELF, ELFCLASS64(2), ELFDATA2LSB(1), EV_CURRENT(1), SYSV(0)...
+    o = c::push(o, 127); o = c::push(o, 69); o = c::push(o, 76); o = c::push(o, 70);
+    o = c::push(o, 2);   o = c::push(o, 1);  o = c::push(o, 1);  o = c::push(o, 0);
+    o = a::push_zeroes(o, 8);
+    o = a::push_u16_le(o, etype);
+    o = a::push_u16_le(o, machine);
+    o = a::push_u32_le(o, 1);         // e_version
+    o = a::push_u64_le(o, entry);
+    o = a::push_u64_le(o, phoff);
+    o = a::push_u64_le(o, shoff);
+    o = a::push_u32_le(o, 0);         // e_flags
+    o = a::push_u16_le(o, 64);        // e_ehsize
+    let mut phentsize = 0;
+    if phnum > 0 { phentsize = 56; }
+    o = a::push_u16_le(o, phentsize);
+    o = a::push_u16_le(o, phnum);
+    o = a::push_u16_le(o, 64);        // e_shentsize
+    o = a::push_u16_le(o, shnum);
+    o = a::push_u16_le(o, shstrndx);
+    return o;
+}
+
+fn push_phdr(
+    out: Vec<u8>,
+    ptype: i64,
+    pflags: i64,
+    poff: i64,
+    pvaddr: i64,
+    ppaddr: i64,
+    pfilesz: i64,
+    pmemsz: i64,
+    palign: i64
+) -> Vec<u8> {
+    let mut o = a::push_u32_le(out, ptype);
+    o = a::push_u32_le(o, pflags);
+    o = a::push_u64_le(o, poff);
+    o = a::push_u64_le(o, pvaddr);
+    o = a::push_u64_le(o, ppaddr);
+    o = a::push_u64_le(o, pfilesz);
+    o = a::push_u64_le(o, pmemsz);
+    o = a::push_u64_le(o, palign);
+    return o;
+}
+
+fn push_shdr(
+    out: Vec<u8>,
+    name: i64,
+    stype: i64,
+    sflags: i64,
+    saddr: i64,
+    soff: i64,
+    ssize: i64,
+    slink: i64,
+    sinfo: i64,
+    saddralign: i64,
+    sentsize: i64
+) -> Vec<u8> {
+    let mut o = a::push_u32_le(out, name);
+    o = a::push_u32_le(o, stype);
+    o = a::push_u64_le(o, sflags);
+    o = a::push_u64_le(o, saddr);
+    o = a::push_u64_le(o, soff);
+    o = a::push_u64_le(o, ssize);
+    o = a::push_u32_le(o, slink);
+    o = a::push_u32_le(o, sinfo);
+    o = a::push_u64_le(o, saddralign);
+    o = a::push_u64_le(o, sentsize);
+    return o;
+}
+
+fn push_sym(out: Vec<u8>, name_off: i64, info: i64, shndx: i64, val: i64, size: i64) -> Vec<u8> {
+    let mut o = a::push_u32_le(out, name_off);
+    o = c::push(o, info);
+    o = c::push(o, 0); // st_other
+    o = a::push_u16_le(o, shndx);
+    o = a::push_u64_le(o, val);
+    o = a::push_u64_le(o, size);
+    return o;
+}
+
+fn build_shstrtab(include_rela: bool) -> Vec<u8> {
+    // 0: ""
+    // 1: ".text"
+    // 7: ".rodata"
+    // 15: ".symtab"
+    // 23: ".strtab"
+    // 31: ".shstrtab"
+    // 41: ".rela.text"
+    let mut s: Vec<u8> = c::byte_vec();
+    s = c::push(s, 0);
+    s = a::bytes_push_str(s, ".text"); s = c::push(s, 0);
+    s = a::bytes_push_str(s, ".rodata"); s = c::push(s, 0);
+    s = a::bytes_push_str(s, ".symtab"); s = c::push(s, 0);
+    s = a::bytes_push_str(s, ".strtab"); s = c::push(s, 0);
+    s = a::bytes_push_str(s, ".shstrtab"); s = c::push(s, 0);
+    if include_rela {
+        s = a::bytes_push_str(s, ".rela.text"); s = c::push(s, 0);
+    }
+    return s;
+}
+
+// Emit static ELF64 ET_EXEC binary (machine: 62 = x86-64, 183 = AArch64).
+// sym_offs: stride 2 [name_off_in_sym_names, text_relative_off]
+pub fn emit_elf64_exec(
+    machine: i64,
+    text: Vec<u8>,
+    rodata: Vec<u8>,
+    entry_off: i64,
+    sym_offs: Vec<i64>,
+    sym_names: Vec<u8>
+) -> Vec<u8> {
+    let t_off = text_file_off();
+    let t_len = c::len(text);
+    let ro_off = a::align_up(t_off + t_len, 16);
+    let ro_len = c::len(rodata);
+    let rx_end = a::align_up(ro_off + ro_len, 16);
+    let base = exec_base_vaddr();
+    let entry_va = text_vaddr() + entry_off;
+
+    // Build .strtab (must start with NUL byte) and .symtab (index 0 = STN_UNDEF).
+    let mut strtab: Vec<u8> = c::byte_vec();
+    strtab = c::push(strtab, 0);
+    strtab = c::append(strtab, sym_names);
+    let mut symtab: Vec<u8> = c::byte_vec();
+    symtab = push_sym(symtab, 0, 0, 0, 0, 0);
+    let sc = c::len(sym_offs) / 2;
+    let mut si = 0;
+    while si < sc {
+        let noff = a::gi(sym_offs, si * 2) + 1;
+        let toff = a::gi(sym_offs, si * 2 + 1);
+        symtab = push_sym(symtab, noff, 18, 1, text_vaddr() + toff, 0); // STB_GLOBAL | STT_FUNC
+        si = si + 1;
+    }
+    let shstr = build_shstrtab(false);
+
+    let sym_off = rx_end;
+    let sym_sz = c::len(symtab);
+    let str_off = a::align_up(sym_off + sym_sz, 8);
+    let str_sz = c::len(strtab);
+    let shstr_off = str_off + str_sz;
+    let shstr_sz = c::len(shstr);
+    let shoff = a::align_up(shstr_off + shstr_sz, 8);
+
+    let mut out: Vec<u8> = c::byte_vec();
+    out = push_ehdr(out, 2, machine, entry_va, 64, shoff, 3, 6, 5);
+    // PT_LOAD #0: RX (ELF header + phdrs + .text + .rodata)
+    out = push_phdr(out, 1, 5, 0, base, base, rx_end, rx_end, 4096);
+    // PT_LOAD #1: RW (.bss zero-initialized, offset=0 satisfies 0 mod 4096 == bss_vaddr mod 4096)
+    out = push_phdr(out, 1, 6, 0, bss_vaddr(), bss_vaddr(), 0, bss_size(), 4096);
+    // PT_GNU_STACK: non-executable stack (PF_R | PF_W = 6)
+    out = push_phdr(out, 1685382481, 6, 0, 0, 0, 0, 0, 16);
+    out = a::push_zeroes(out, t_off - c::len(out));
+    out = c::append(out, text);
+    out = a::push_zeroes(out, ro_off - c::len(out));
+    out = c::append(out, rodata);
+    out = a::push_zeroes(out, sym_off - c::len(out));
+    out = c::append(out, symtab);
+    out = a::push_zeroes(out, str_off - c::len(out));
+    out = c::append(out, strtab);
+    out = c::append(out, shstr);
+    out = a::push_zeroes(out, shoff - c::len(out));
+
+    // Section headers: [0]=NULL, [1]=.text, [2]=.rodata, [3]=.symtab, [4]=.strtab, [5]=.shstrtab
+    let mut shdrs: Vec<u8> = c::byte_vec();
+    shdrs = push_shdr(shdrs, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    shdrs = push_shdr(shdrs, 1, 1, 6, text_vaddr(), t_off, t_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 7, 1, 2, base + ro_off, ro_off, ro_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 15, 2, 0, 0, sym_off, sym_sz, 4, 1, 8, 24);
+    shdrs = push_shdr(shdrs, 23, 3, 0, 0, str_off, str_sz, 0, 0, 1, 0);
+    shdrs = push_shdr(shdrs, 31, 3, 0, 0, shstr_off, shstr_sz, 0, 0, 1, 0);
+    out = c::append(out, shdrs);
+    return out;
+}
+
+// Emit relocatable ELF64 ET_REL (.o) object for x86-64.
+// syms_meta: stride 3 [name_off_in_sym_names, shndx(0=UNDEF,1=.text,2=.rodata), value]
+// relas: stride 4 [r_offset, sym_idx(1-based), r_type(2=PC32,4=PLT32), r_addend]
+pub fn emit_elf64_rel(
+    text: Vec<u8>,
+    rodata: Vec<u8>,
+    syms_meta: Vec<i64>,
+    sym_names: Vec<u8>,
+    relas: Vec<i64>
+) -> Vec<u8> {
+    let mut strtab: Vec<u8> = c::byte_vec();
+    strtab = c::push(strtab, 0);
+    strtab = c::append(strtab, sym_names);
+
+    let mut symtab: Vec<u8> = c::byte_vec();
+    symtab = push_sym(symtab, 0, 0, 0, 0, 0);
+    let sc = c::len(syms_meta) / 3;
+    let mut si = 0;
+    while si < sc {
+        let noff = a::gi(syms_meta, si * 3) + 1;
+        let shndx = a::gi(syms_meta, si * 3 + 1);
+        let val = a::gi(syms_meta, si * 3 + 2);
+        let mut info = 16; // STB_GLOBAL | STT_NOTYPE
+        if shndx == 1 { info = 18; } // STT_FUNC
+        else if shndx == 2 { info = 17; } // STT_OBJECT
+        symtab = push_sym(symtab, noff, info, shndx, val, 0);
+        si = si + 1;
+    }
+
+    let mut rela_bin: Vec<u8> = c::byte_vec();
+    let rc = c::len(relas) / 4;
+    let mut ri = 0;
+    while ri < rc {
+        let roff = a::gi(relas, ri * 4);
+        let sym_i = a::gi(relas, ri * 4 + 1);
+        let rtype = a::gi(relas, ri * 4 + 2);
+        let addend = a::gi(relas, ri * 4 + 3);
+        let r_info = sym_i * 4294967296 + rtype; // (sym << 32) | type
+        rela_bin = a::push_u64_le(rela_bin, roff);
+        rela_bin = a::push_u64_le(rela_bin, r_info);
+        rela_bin = a::push_u64_le(rela_bin, addend);
+        ri = ri + 1;
+    }
+
+    let shstr = build_shstrtab(true);
+    let t_off = 64;
+    let t_len = c::len(text);
+    let ro_off = a::align_up(t_off + t_len, 16);
+    let ro_len = c::len(rodata);
+    let sym_off = a::align_up(ro_off + ro_len, 8);
+    let sym_sz = c::len(symtab);
+    let str_off = sym_off + sym_sz;
+    let str_sz = c::len(strtab);
+    let shstr_off = str_off + str_sz;
+    let shstr_sz = c::len(shstr);
+    let rela_off = a::align_up(shstr_off + shstr_sz, 8);
+    let rela_sz = c::len(rela_bin);
+    let shoff = a::align_up(rela_off + rela_sz, 8);
+
+    let mut out: Vec<u8> = c::byte_vec();
+    out = push_ehdr(out, 1, 62, 0, 0, shoff, 0, 7, 5);
+    out = c::append(out, text);
+    out = a::push_zeroes(out, ro_off - c::len(out));
+    out = c::append(out, rodata);
+    out = a::push_zeroes(out, sym_off - c::len(out));
+    out = c::append(out, symtab);
+    out = c::append(out, strtab);
+    out = c::append(out, shstr);
+    out = a::push_zeroes(out, rela_off - c::len(out));
+    out = c::append(out, rela_bin);
+    out = a::push_zeroes(out, shoff - c::len(out));
+
+    // [0]=NULL, [1]=.text, [2]=.rodata, [3]=.symtab, [4]=.strtab, [5]=.shstrtab, [6]=.rela.text
+    let mut shdrs: Vec<u8> = c::byte_vec();
+    shdrs = push_shdr(shdrs, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    shdrs = push_shdr(shdrs, 1, 1, 6, 0, t_off, t_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 7, 1, 2, 0, ro_off, ro_len, 0, 0, 16, 0);
+    shdrs = push_shdr(shdrs, 15, 2, 0, 0, sym_off, sym_sz, 4, 1, 8, 24);
+    shdrs = push_shdr(shdrs, 23, 3, 0, 0, str_off, str_sz, 0, 0, 1, 0);
+    shdrs = push_shdr(shdrs, 31, 3, 0, 0, shstr_off, shstr_sz, 0, 0, 1, 0);
+    shdrs = push_shdr(shdrs, 41, 4, 64, 0, rela_off, rela_sz, 3, 1, 8, 24);
+    out = c::append(out, shdrs);
+    return out;
+}

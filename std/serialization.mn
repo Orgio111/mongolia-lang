@@ -1,0 +1,68 @@
+module std::serialization;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+
+pub fn put_u32_le(buf: Vec<u8>, v: i64) -> Vec<u8> {
+    let mut x = v;
+    if x < 0 { x = x + 4294967296; }
+    let b0 = x - (x / 256) * 256;
+    x = x / 256;
+    let b1 = x - (x / 256) * 256;
+    x = x / 256;
+    let b2 = x - (x / 256) * 256;
+    x = x / 256;
+    let b3 = x - (x / 256) * 256;
+    let mut out = buf;
+    out = c::push(out, b0);
+    out = c::push(out, b1);
+    out = c::push(out, b2);
+    out = c::push(out, b3);
+    return out;
+}
+pub fn get_u32_le(buf: Vec<u8>, off: i64) -> i64 {
+    let b0 = e::unwrap_or(c::get(buf, off), 0);
+    let b1 = e::unwrap_or(c::get(buf, off + 1), 0);
+    let b2 = e::unwrap_or(c::get(buf, off + 2), 0);
+    let b3 = e::unwrap_or(c::get(buf, off + 3), 0);
+    return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216;
+}
+pub fn put_str(buf: Vec<u8>, text: string) -> Vec<u8> {
+    let n = s::bytes(text);
+    let mut out = put_u32_le(buf, n);
+    let mut i = 0;
+    while i < n {
+        out = c::push(out, e::unwrap_or(s::byte_at(text, i), 0));
+        i = i + 1;
+    }
+    return out;
+}
+pub fn put_json_escaped(buf: Vec<u8>, text: string) -> Vec<u8> {
+    let mut out = c::push(buf, 34);
+    let n = s::bytes(text);
+    let mut i = 0;
+    while i < n {
+        let b = e::unwrap_or(s::byte_at(text, i), 0);
+        if b == 34 {
+            out = c::push(out, 92);
+            out = c::push(out, 34);
+        } else if b == 92 {
+            out = c::push(out, 92);
+            out = c::push(out, 92);
+        } else if b == 10 {
+            out = c::push(out, 92);
+            out = c::push(out, 110);
+        } else if b == 13 {
+            out = c::push(out, 92);
+            out = c::push(out, 114);
+        } else if b == 9 {
+            out = c::push(out, 92);
+            out = c::push(out, 116);
+        } else {
+            out = c::push(out, b);
+        }
+        i = i + 1;
+    }
+    out = c::push(out, 34);
+    return out;
+}

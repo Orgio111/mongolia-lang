@@ -1,0 +1,1939 @@
+module runtime_native;
+import std::collections as c;
+import arena as a;
+import elf_linker as el;
+
+// Pure Linux x86-64 Direct-Syscall Runtime & Machine-Code Emitter Helpers (U10).
+// Zero libc, zero external assembler/linker dependencies.
+// RW .bss layout at elf_linker::bss_vaddr() (0x2000000):
+//   +0x00: heap_cur          +0x08: heap_end
+//   +0x10: saved_argc        +0x18: saved_argv
+//   +0x20: cached_args_ptr   +0x28: static_none_cell (16 bytes of 0)
+//   +0x100..+0x8100: 32 KiB scratch buffer (paths, stat, formatting, read chunks)
+
+pub fn bss_heap_cur() -> i64 { return el::bss_vaddr(); }
+pub fn bss_heap_end() -> i64 { return el::bss_vaddr() + 8; }
+pub fn bss_argc() -> i64 { return el::bss_vaddr() + 16; }
+pub fn bss_argv() -> i64 { return el::bss_vaddr() + 24; }
+pub fn bss_args_cache() -> i64 { return el::bss_vaddr() + 32; }
+pub fn bss_none_cell() -> i64 { return el::bss_vaddr() + 40; }
+pub fn bss_scratch() -> i64 { return el::bss_vaddr() + 256; }
+
+// ---- Shared x86-64 Encoding Helpers (reused by codegen_x86_64.mn) ----
+
+pub fn modrm(md: i64, reg: i64, rm: i64) -> i64 {
+    return md * 64 + a::imod(reg, 8) * 8 + a::imod(rm, 8);
+}
+
+pub fn rex(w: i64, r: i64, x: i64, b: i64) -> i64 {
+    return 64 + w * 8 + (r / 8) * 4 + (x / 8) * 2 + (b / 8);
+}
+
+pub fn emit_mem(out: Vec<u8>, reg: i64, base: i64, disp: i64) -> Vec<u8> {
+    let mut o = out;
+    let bl = a::imod(base, 8);
+    if disp == 0 && bl != 5 {
+        o = c::push(o, modrm(0, reg, base));
+        if bl == 4 { o = c::push(o, 36); }
+    } else if disp >= -128 && disp <= 127 {
+        o = c::push(o, modrm(1, reg, base));
+        if bl == 4 { o = c::push(o, 36); }
+        o = c::push(o, a::imod(disp, 256));
+    } else {
+        o = c::push(o, modrm(2, reg, base));
+        if bl == 4 { o = c::push(o, 36); }
+        o = a::push_u32_le(o, disp);
+    }
+    return o;
+}
+
+pub fn mov_rr(out: Vec<u8>, dst: i64, src: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, src, 0, dst));
+    o = c::push(o, 137); // 0x89
+    return c::push(o, modrm(3, src, dst));
+}
+
+pub fn mov_ri(out: Vec<u8>, dst: i64, imm: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, 0, 0, dst));
+    o = c::push(o, 184 + a::imod(dst, 8)); // 0xB8 + r
+    return a::push_u64_le(o, imm);
+}
+
+pub fn mov_rm(out: Vec<u8>, dst: i64, base: i64, disp: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, dst, 0, base));
+    o = c::push(o, 139); // 0x8B
+    return emit_mem(o, dst, base, disp);
+}
+
+pub fn mov_mr(out: Vec<u8>, base: i64, disp: i64, src: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, src, 0, base));
+    o = c::push(o, 137); // 0x89
+    return emit_mem(o, src, base, disp);
+}
+
+pub fn mov_zb_rm(out: Vec<u8>, dst: i64, base: i64, disp: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, dst, 0, base));
+    o = c::push(o, 15);  // 0x0F
+    o = c::push(o, 182); // 0xB6
+    return emit_mem(o, dst, base, disp);
+}
+
+pub fn mov_b_mr(out: Vec<u8>, base: i64, disp: i64, src: i64) -> Vec<u8> {
+    let mut o = out;
+    if src >= 4 || base >= 8 {
+        o = c::push(o, rex(0, src, 0, base));
+    }
+    o = c::push(o, 136); // 0x88
+    return emit_mem(o, src, base, disp);
+}
+
+pub fn mov_mi32(out: Vec<u8>, base: i64, disp: i64, imm: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, 0, 0, base));
+    o = c::push(o, 199); // 0xC7 /0
+    o = emit_mem(o, 0, base, disp);
+    return a::push_u32_le(o, imm);
+}
+
+pub fn lea_rm(out: Vec<u8>, dst: i64, base: i64, disp: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, dst, 0, base));
+    o = c::push(o, 141); // 0x8D
+    return emit_mem(o, dst, base, disp);
+}
+
+// op: add=1, or=9, and=33, sub=41, xor=49, cmp=57, test=133
+pub fn alu_rr(out: Vec<u8>, op: i64, dst: i64, src: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, src, 0, dst));
+    o = c::push(o, op);
+    return c::push(o, modrm(3, src, dst));
+}
+
+// sub: add=0, or=1, and=4, sub=5, xor=6, cmp=7
+pub fn alu_ri(out: Vec<u8>, sub_op: i64, dst: i64, imm: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, 0, 0, dst));
+    if imm >= -128 && imm <= 127 {
+        o = c::push(o, 131); // 0x83
+        o = c::push(o, modrm(3, sub_op, dst));
+        return c::push(o, a::imod(imm, 256));
+    }
+    o = c::push(o, 129); // 0x81
+    o = c::push(o, modrm(3, sub_op, dst));
+    return a::push_u32_le(o, imm);
+}
+
+pub fn imul_rr(out: Vec<u8>, dst: i64, src: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, dst, 0, src));
+    o = c::push(o, 15);  // 0x0F
+    o = c::push(o, 175); // 0xAF
+    return c::push(o, modrm(3, dst, src));
+}
+
+// sub: 4=shl, 5=shr, 7=sar
+pub fn shift_ri(out: Vec<u8>, sub_op: i64, dst: i64, imm: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, 0, 0, dst));
+    o = c::push(o, 193); // 0xC1
+    o = c::push(o, modrm(3, sub_op, dst));
+    return c::push(o, a::imod(imm, 256));
+}
+
+pub fn neg_r(out: Vec<u8>, r: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, 0, 0, r));
+    o = c::push(o, 247); // 0xF7 /3
+    return c::push(o, modrm(3, 3, r));
+}
+
+pub fn push_r(out: Vec<u8>, r: i64) -> Vec<u8> {
+    let mut o = out;
+    if r >= 8 { o = c::push(o, 65); } // 0x41
+    return c::push(o, 80 + a::imod(r, 8));
+}
+
+pub fn pop_r(out: Vec<u8>, r: i64) -> Vec<u8> {
+    let mut o = out;
+    if r >= 8 { o = c::push(o, 65); }
+    return c::push(o, 88 + a::imod(r, 8));
+}
+
+pub fn ret(out: Vec<u8>) -> Vec<u8> { return c::push(out, 195); }
+pub fn syscall(out: Vec<u8>) -> Vec<u8> {
+    let mut o = c::push(out, 15);
+    return c::push(o, 5);
+}
+pub fn cqo(out: Vec<u8>) -> Vec<u8> {
+    let mut o = c::push(out, 72);
+    return c::push(o, 153); // 48 99
+}
+pub fn idiv_r(out: Vec<u8>, r: i64) -> Vec<u8> {
+    let mut o = c::push(out, rex(1, 0, 0, r));
+    o = c::push(o, 247);
+    return c::push(o, modrm(3, 7, r));
+}
+pub fn rep_movsb(out: Vec<u8>) -> Vec<u8> {
+    let mut o = c::push(out, 243);
+    return c::push(o, 164); // F3 A4
+}
+
+pub fn jmp_rel_ph(out: Vec<u8>) -> Vec<u8> {
+    let mut o = c::push(out, 233); // E9
+    return a::push_u32_le(o, 0);
+}
+// cc2: 0x80=o, 0x82=b, 0x83=ae, 0x84=e, 0x85=ne, 0x86=be, 0x87=a, 0x8b=np, 0x8c=l, 0x8d=ge, 0x8e=le, 0x8f=g
+pub fn jcc_rel_ph(out: Vec<u8>, cc2: i64) -> Vec<u8> {
+    let mut o = c::push(out, 15);
+    o = c::push(o, cc2);
+    return a::push_u32_le(o, 0);
+}
+pub fn call_ph(out: Vec<u8>) -> Vec<u8> {
+    let mut o = c::push(out, 232); // E8
+    return a::push_u32_le(o, 0);
+}
+pub fn setcc_al(out: Vec<u8>, cc2: i64) -> Vec<u8> {
+    let mut o = c::push(out, 15);
+    o = c::push(o, cc2); // 0x90..0x9F
+    o = c::push(o, 192); // modrm(3, 0, 0)
+    // movzx rax, al
+    o = c::push(o, 72); o = c::push(o, 15); o = c::push(o, 182);
+    return c::push(o, 192);
+}
+
+pub fn patch_rel32(buf: Vec<u8>, disp_off: i64, target_off: i64) -> Vec<u8> {
+    let rel = target_off - (disp_off + 4);
+    let mut o = buf;
+    o = c::set_at(o, disp_off, a::imod(rel, 256));
+    let r1 = a::idiv_floor(rel, 256);
+    o = c::set_at(o, disp_off + 1, a::imod(r1, 256));
+    let r2 = a::idiv_floor(r1, 256);
+    o = c::set_at(o, disp_off + 2, a::imod(r2, 256));
+    let r3 = a::idiv_floor(r2, 256);
+    o = c::set_at(o, disp_off + 3, a::imod(r3, 256));
+    return o;
+}
+
+// SSE2 helpers: movq xmm, r64 (66 rex.w 0F 6E /r) & movq r64, xmm (66 rex.w 0F 7E /r)
+pub fn movq_xr(out: Vec<u8>, xdst: i64, rsrc: i64) -> Vec<u8> {
+    let mut o = c::push(out, 102);
+    o = c::push(o, rex(1, xdst, 0, rsrc));
+    o = c::push(o, 15); o = c::push(o, 110);
+    return c::push(o, modrm(3, xdst, rsrc));
+}
+pub fn movq_rx(out: Vec<u8>, rdst: i64, xsrc: i64) -> Vec<u8> {
+    let mut o = c::push(out, 102);
+    o = c::push(o, rex(1, xsrc, 0, rdst));
+    o = c::push(o, 15); o = c::push(o, 126);
+    return c::push(o, modrm(3, xsrc, rdst));
+}
+// op: addsd=0x58(88), subsd=0x5C(92), mulsd=0x59(89), divsd=0x5E(94), sqrtsd=0x51(81)
+pub fn sse_sd(out: Vec<u8>, op: i64, xdst: i64, xsrc: i64) -> Vec<u8> {
+    let mut o = c::push(out, 242); // F2
+    o = c::push(o, 15); o = c::push(o, op);
+    return c::push(o, modrm(3, xdst, xsrc));
+}
+pub fn ucomisd(out: Vec<u8>, x0: i64, x1: i64) -> Vec<u8> {
+    let mut o = c::push(out, 102); o = c::push(o, 15); o = c::push(o, 46); // 66 0F 2E
+    return c::push(o, modrm(3, x0, x1));
+}
+pub fn cvtsi2sd(out: Vec<u8>, xdst: i64, rsrc: i64) -> Vec<u8> {
+    let mut o = c::push(out, 242); o = c::push(o, rex(1, xdst, 0, rsrc));
+    o = c::push(o, 15); o = c::push(o, 42); // 2A
+    return c::push(o, modrm(3, xdst, rsrc));
+}
+pub fn cvttsd2si(out: Vec<u8>, rdst: i64, xsrc: i64) -> Vec<u8> {
+    let mut o = c::push(out, 242); o = c::push(o, rex(1, rdst, 0, xsrc));
+    o = c::push(o, 15); o = c::push(o, 44); // 2C
+    return c::push(o, modrm(3, rdst, xsrc));
+}
+
+fn load_abs(out: Vec<u8>, dst: i64, addr: i64) -> Vec<u8> {
+    let mut o = mov_ri(out, 11, addr);
+    return mov_rm(o, dst, 11, 0);
+}
+fn store_abs(out: Vec<u8>, addr: i64, src: i64) -> Vec<u8> {
+    let mut o = mov_ri(out, 11, addr);
+    return mov_mr(o, 11, 0, src);
+}
+
+// Helper to emit a call to a runtime ID (records [disp_off, rt_id] in fixups).
+fn rt_call(out: Vec<u8>, fixups: Vec<i64>, id: i64) -> Vec<i64> {
+    let disp = c::len(out) + 1;
+    let mut fx = c::push(fixups, disp);
+    fx = c::push(fx, id);
+    return fx;
+}
+
+// Emits the complete x86-64 runtime into `text`, appending fixed literal strings to `rodata`.
+// Returns flat Vec<i64>:
+//   [0]=new_text_len, [1]=new_ro_len, [2]=main_call_disp_off, [3]=n_rt_syms (64),
+//   [4..4+n_rt_syms]=entry offsets of runtime helpers 0..63,
+//   followed by `text` bytes, then `rodata` bytes.
+//   To avoid duplicating big arrays on return, caller reads helper offsets and appends.
+pub fn emit_runtime() -> Vec<i64> {
+    let mut t: Vec<u8> = c::byte_vec();
+    let mut syms: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < 64 { syms = c::push(syms, 0); i = i + 1; }
+    let mut fx: Vec<i64> = c::vector([]);
+
+    // Fixed runtime message offsets stored as raw bytes inside .text tail (no rodata vaddr chicken-egg!).
+    // Wait: using RIP-relative strings placed right after exit_group inside .text avoids needing
+    // final text_len during runtime emission! Brilliant!
+    let mut msg_trap_pfx = a::str_to_bytes("Error[E_");
+    let mut msg_nl = a::str_to_bytes("]\n");
+    let mut msg_true = a::str_to_bytes("true\n");
+    let mut msg_false = a::str_to_bytes("false\n");
+    let mut msg_unit = a::str_to_bytes("()\n");
+    let mut msg_none = a::str_to_bytes("None\n");
+    let mut msg_some = a::str_to_bytes("Some(");
+    let mut msg_ok = a::str_to_bytes("Ok(");
+    let mut msg_err = a::str_to_bytes("Err(");
+    let mut msg_rpnl = a::str_to_bytes(")\n");
+    let mut msg_com = a::str_to_bytes(", ");
+    let mut msg_rbrnl = a::str_to_bytes("]\n");
+    let mut msg_ten = a::str_to_bytes("Tensor(");
+    let mut msg_x = a::str_to_bytes("x");
+    let mut msg_tr_ov = a::str_to_bytes("Error[E_OVERFLOW]\n");
+    let mut msg_tr_dz = a::str_to_bytes("Error[E_DIV_ZERO]\n");
+    let mut msg_tr_ix = a::str_to_bytes("Error[E_INDEX]\n");
+    let mut msg_tr_ty = a::str_to_bytes("Error[E_TYPE]\n");
+    let mut msg_tr_as = a::str_to_bytes("Error[E_ASSERT]\n");
+    let mut msg_tr_io = a::str_to_bytes("Error[E_IO]\n");
+    let mut msg_tr_sh = a::str_to_bytes("Error[E_SHAPE]\n");
+    let mut msg_tr_u8 = a::str_to_bytes("Error[E_UTF8]\n");
+    let mut msg_tr_gn = a::str_to_bytes("Error[E_TRAP]\n");
+
+    let tv = el::text_vaddr();
+
+    // Helper: emit inline write of constant byte blob appended at the end of runtime.
+    let mut str_fixups: Vec<i64> = c::vector([]); // [mov_imm_off, str_id]
+
+    // ---- 0: _start ----
+    syms = c::set_at(syms, 0, c::len(t));
+    // rdi = [rsp] (argc), rsi = lea [rsp + 8] (argv)
+    t = mov_rm(t, 7, 4, 0);
+    t = lea_rm(t, 6, 4, 8);
+    t = store_abs(t, bss_argc(), 7);
+    t = store_abs(t, bss_argv(), 6);
+    t = alu_ri(t, 4, 4, -16); // and rsp, -16
+    // Initial 256 MiB anonymous mmap: sys_mmap(0, 268435456, 3, 34, -1, 0)
+    t = mov_ri(t, 0, 9);
+    t = mov_ri(t, 7, 0);
+    t = mov_ri(t, 6, 268435456);
+    t = mov_ri(t, 2, 3);
+    t = mov_ri(t, 10, 34);
+    t = mov_ri(t, 8, -1);
+    t = mov_ri(t, 9, 0);
+    t = syscall(t);
+    // Check rax >= -4095 unsigned (failure)
+    t = mov_ri(t, 11, -4095);
+    t = alu_rr(t, 57, 0, 11);
+    let mmap_fail_j = c::len(t) + 2;
+    t = jcc_rel_ph(t, 131); // jae
+    t = store_abs(t, bss_heap_cur(), 0);
+    t = mov_ri(t, 11, 268435456);
+    t = alu_rr(t, 1, 0, 11);
+    t = store_abs(t, bss_heap_end(), 0);
+    let main_call_disp = c::len(t) + 1;
+    t = call_ph(t);
+    // exit_group(0)
+    t = mov_ri(t, 0, 231);
+    t = mov_ri(t, 7, 0);
+    t = syscall(t);
+    t = patch_rel32(t, mmap_fail_j, c::len(t));
+    t = mov_ri(t, 7, 10);
+    fx = rt_call(t, fx, 1); t = call_ph(t);
+
+    // ---- 1: __mn_trap(rdi = code) ----
+    // 1=OVERFLOW, 2=DIV_ZERO, 3=INDEX, 5=ASSERT, 6=TYPE, 7=IO, 8=SHAPE, 9=UTF8, else TRAP
+    syms = c::set_at(syms, 1, c::len(t));
+    let mut trap_msg_j: Vec<i64> = c::vector([]);
+    t = alu_ri(t, 7, 7, 1); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 2); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 3); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 5); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 6); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 7); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 8); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 7, 9); trap_msg_j = c::push(trap_msg_j, c::len(t) + 2); t = jcc_rel_ph(t, 132);
+    // default
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 8);
+    t = mov_ri(t, 6, 0);
+    t = mov_ri(t, 2, c::len(msg_tr_gn));
+    let mut trap_end_j: Vec<i64> = c::vector([]);
+    trap_end_j = c::push(trap_end_j, c::len(t) + 1); t = jmp_rel_ph(t);
+    let trap_ids: Vec<i64> = c::vector([0, 1, 2, 4, 3, 5, 6, 7]);
+    let trap_lens: Vec<i64> = c::vector([
+        c::len(msg_tr_ov), c::len(msg_tr_dz), c::len(msg_tr_ix), c::len(msg_tr_as),
+        c::len(msg_tr_ty), c::len(msg_tr_io), c::len(msg_tr_sh), c::len(msg_tr_u8)
+    ]);
+    let mut ti = 0;
+    while ti < 8 {
+        t = patch_rel32(t, a::gi(trap_msg_j, ti), c::len(t));
+        str_fixups = c::push(str_fixups, c::len(t) + 2);
+        str_fixups = c::push(str_fixups, a::gi(trap_ids, ti));
+        t = mov_ri(t, 6, 0);
+        t = mov_ri(t, 2, a::gi(trap_lens, ti));
+        trap_end_j = c::push(trap_end_j, c::len(t) + 1); t = jmp_rel_ph(t);
+        ti = ti + 1;
+    }
+    let trap_wr_off = c::len(t);
+    ti = 0;
+    while ti < c::len(trap_end_j) {
+        t = patch_rel32(t, a::gi(trap_end_j, ti), trap_wr_off);
+        ti = ti + 1;
+    }
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 2); t = syscall(t);
+    t = mov_ri(t, 0, 231); t = mov_ri(t, 7, 1); t = syscall(t);
+
+    // ---- 2: __mn_alloc(rdi = bytes -> rax) ----
+    syms = c::set_at(syms, 2, c::len(t));
+    t = alu_ri(t, 0, 7, 7);    // add rdi, 7
+    t = alu_ri(t, 4, 7, -8);   // and rdi, -8
+    t = alu_ri(t, 7, 7, 0);
+    let al_nz = c::len(t) + 2; t = jcc_rel_ph(t, 133); // jne
+    t = mov_ri(t, 7, 8);
+    t = patch_rel32(t, al_nz, c::len(t));
+    t = load_abs(t, 0, bss_heap_cur()); // rax = cur
+    t = mov_rr(t, 1, 0);
+    t = alu_rr(t, 1, 1, 7);    // rcx = cur + size
+    let al_ov = c::len(t) + 2; t = jcc_rel_ph(t, 130); // jb (carry overflow)
+    t = load_abs(t, 2, bss_heap_end());
+    t = alu_rr(t, 57, 1, 2);   // cmp next, end
+    let al_grow = c::len(t) + 2; t = jcc_rel_ph(t, 135); // ja
+    t = store_abs(t, bss_heap_cur(), 1);
+    t = ret(t);
+    // Grow arena via mmap(max(256 MiB, align_up(size, 4096)))
+    t = patch_rel32(t, al_ov, c::len(t));
+    t = patch_rel32(t, al_grow, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7);       // rbx = needed
+    t = mov_ri(t, 6, 4095);
+    t = alu_rr(t, 1, 6, 3);
+    t = alu_ri(t, 4, 6, -4096); // rsi = align_up(needed, 4096)
+    t = mov_ri(t, 11, 268435456);
+    t = alu_rr(t, 57, 6, 11);
+    let gr_ok = c::len(t) + 2; t = jcc_rel_ph(t, 131); // jae
+    t = mov_rr(t, 6, 11);
+    t = patch_rel32(t, gr_ok, c::len(t));
+    t = mov_rr(t, 12, 6);      // r12 = mmap size
+    t = mov_ri(t, 0, 9);
+    t = mov_ri(t, 7, 0);
+    t = mov_ri(t, 2, 3);
+    t = mov_ri(t, 10, 34);
+    t = mov_ri(t, 8, -1);
+    t = mov_ri(t, 9, 0);
+    t = syscall(t);
+    t = mov_ri(t, 11, -4095);
+    t = alu_rr(t, 57, 0, 11);
+    let gr_fail = c::len(t) + 2; t = jcc_rel_ph(t, 131);
+    t = mov_rr(t, 1, 0);
+    t = alu_rr(t, 1, 1, 3);
+    t = store_abs(t, bss_heap_cur(), 1);
+    t = mov_rr(t, 2, 0);
+    t = alu_rr(t, 1, 2, 12);
+    t = store_abs(t, bss_heap_end(), 2);
+    t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+    t = patch_rel32(t, gr_fail, c::len(t));
+    t = mov_ri(t, 7, 10);
+    fx = rt_call(t, fx, 1); t = call_ph(t);
+
+    // ---- 3: __mn_vec_new(rdi = len -> rax) ----
+    // 32-byte header: [len, cap=max(16,len), data_ptr, shared=0]
+    syms = c::set_at(syms, 3, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7); // rbx = len
+    t = mov_rr(t, 12, 7);
+    t = alu_ri(t, 7, 12, 16);
+    let vn_ok = c::len(t) + 2; t = jcc_rel_ph(t, 141); // jge
+    t = mov_ri(t, 12, 16);
+    t = patch_rel32(t, vn_ok, c::len(t));
+    t = mov_rr(t, 7, 12);
+    t = shift_ri(t, 4, 7, 3); // cap * 8
+    t = alu_ri(t, 0, 7, 40); // + 8 (hw) + 32 (hdr)
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    // rax = hdr, data_ptr = rax + 32
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 3);  // len
+    t = mov_mr(t, 0, 8, 12); // cap
+    t = mov_mr(t, 0, 16, 1); // data_ptr
+    t = mov_mi32(t, 0, 24, 0); // shared = 0
+    t = mov_mr(t, 1, 0, 3);  // high_water = len
+    t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 4: __mn_bytes_new(rdi = len -> rax) ----
+    syms = c::set_at(syms, 4, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7);
+    t = mov_rr(t, 12, 7);
+    t = alu_ri(t, 7, 12, 16);
+    let bn_ok = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 12, 16);
+    t = patch_rel32(t, bn_ok, c::len(t));
+    t = mov_rr(t, 7, 12);
+    t = alu_ri(t, 0, 7, 40); // cap + 8 (hw) + 32 (hdr)
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 3);
+    t = mov_mr(t, 0, 8, 12);
+    t = mov_mr(t, 0, 16, 1);
+    t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 3);
+    t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 5: __mn_vec_push(rdi = v, rsi = item -> rax) ----
+    syms = c::set_at(syms, 5, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 3, 7);  // rbx = v
+    t = mov_rr(t, 12, 6); // r12 = item
+    t = mov_rm(t, 13, 3, 0);  // len
+    t = mov_rm(t, 14, 3, 8);  // cap
+    t = mov_rm(t, 1, 3, 16);  // data_ptr
+    t = alu_rr(t, 57, 13, 14); // cmp len, cap
+    let vp_grow = c::len(t) + 2; t = jcc_rel_ph(t, 141); // jge
+    t = mov_rm(t, 2, 1, 0);   // hw
+    t = alu_rr(t, 57, 2, 13); // cmp hw, len
+    let vp_grow2 = c::len(t) + 2; t = jcc_rel_ph(t, 133); // jne
+    // Fast path: append in place at [data + 8 + len*8], bump hw, allocate 32-byte header.
+    t = lea_rm(t, 11, 13, 1);
+    t = mov_mr(t, 1, 0, 11);
+    t = mov_rr(t, 10, 13);
+    t = shift_ri(t, 4, 10, 3);
+    t = alu_rr(t, 1, 10, 1);
+    t = mov_mr(t, 10, 8, 12);
+    t = mov_ri(t, 7, 32);
+    t = push_r(t, 1); t = push_r(t, 13);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = pop_r(t, 13); t = pop_r(t, 1);
+    t = lea_rm(t, 11, 13, 1);
+    t = mov_mr(t, 0, 0, 11);
+    t = mov_mr(t, 0, 8, 14);
+    t = mov_mr(t, 0, 16, 1);
+    t = mov_mi32(t, 0, 24, 0);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+    // Slow path: new_cap = max(16, (len + 1) * 2), copy len*8 bytes
+    t = patch_rel32(t, vp_grow, c::len(t));
+    t = patch_rel32(t, vp_grow2, c::len(t));
+    t = lea_rm(t, 14, 13, 1);
+    t = shift_ri(t, 4, 14, 1);
+    t = alu_ri(t, 7, 14, 16);
+    let vp_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 14, 16);
+    t = patch_rel32(t, vp_c2, c::len(t));
+    t = mov_rr(t, 7, 14);
+    t = shift_ri(t, 4, 7, 3);
+    t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 7, 0, 40); // dst payload
+    t = mov_rm(t, 6, 3, 16);
+    t = alu_ri(t, 0, 6, 8);  // src payload
+    t = mov_rr(t, 1, 13);
+    t = shift_ri(t, 4, 1, 3);
+    t = push_r(t, 0); t = push_r(t, 7);
+    t = rep_movsb(t);
+    t = pop_r(t, 7); t = pop_r(t, 0);
+    t = mov_rr(t, 10, 13); t = shift_ri(t, 4, 10, 3); t = alu_rr(t, 1, 10, 7);
+    t = mov_mr(t, 10, 0, 12);
+    t = lea_rm(t, 11, 13, 1);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 11);
+    t = mov_mr(t, 0, 8, 14);
+    t = mov_mr(t, 0, 16, 1);
+    t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 11);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 6: __mn_bytes_push(rdi = bvec, rsi = byte -> rax) ----
+    syms = c::set_at(syms, 6, c::len(t));
+    // Check 0 <= rsi <= 255 unsigned
+    t = alu_ri(t, 7, 6, 255);
+    let bp_ok = c::len(t) + 2; t = jcc_rel_ph(t, 134); // jbe
+    t = mov_ri(t, 7, 6); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, bp_ok, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6);
+    t = mov_rm(t, 13, 3, 0); t = mov_rm(t, 14, 3, 8); t = mov_rm(t, 1, 3, 16);
+    t = alu_rr(t, 57, 13, 14);
+    let bp_grow = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 2, 1, 0);
+    t = alu_rr(t, 57, 2, 13);
+    let bp_grow2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = lea_rm(t, 11, 13, 1);
+    t = mov_mr(t, 1, 0, 11);
+    t = mov_rr(t, 10, 13); t = alu_rr(t, 1, 10, 1);
+    t = mov_b_mr(t, 10, 8, 12);
+    t = mov_ri(t, 7, 32);
+    t = push_r(t, 1); t = push_r(t, 13);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = pop_r(t, 13); t = pop_r(t, 1);
+    t = lea_rm(t, 11, 13, 1);
+    t = mov_mr(t, 0, 0, 11); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+    t = patch_rel32(t, bp_grow, c::len(t));
+    t = patch_rel32(t, bp_grow2, c::len(t));
+    t = lea_rm(t, 14, 13, 1);
+    t = shift_ri(t, 4, 14, 1);
+    t = alu_ri(t, 7, 14, 16);
+    let bp_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 14, 16);
+    t = patch_rel32(t, bp_c2, c::len(t));
+    t = mov_rr(t, 7, 14); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 13);
+    t = push_r(t, 0); t = push_r(t, 7);
+    t = rep_movsb(t);
+    t = pop_r(t, 7); t = pop_r(t, 0);
+    t = mov_rr(t, 10, 13); t = alu_rr(t, 1, 10, 7);
+    t = mov_b_mr(t, 10, 0, 12);
+    t = lea_rm(t, 11, 13, 1);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 11); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 11);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 7: __mn_vec_set_at(rdi=v, rsi=idx, rdx=val -> rax) (always copies!) ----
+    syms = c::set_at(syms, 7, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_rr(t, 57, 6, 10);
+    let vs_ok = c::len(t) + 2; t = jcc_rel_ph(t, 130); // jb (unsigned)
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, vs_ok, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6); t = mov_rr(t, 13, 2); t = mov_rr(t, 14, 10);
+    t = mov_rr(t, 7, 14); t = shift_ri(t, 4, 7, 3); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 14); t = shift_ri(t, 4, 1, 3);
+    t = push_r(t, 0); t = push_r(t, 7);
+    t = rep_movsb(t);
+    t = pop_r(t, 7); t = pop_r(t, 0);
+    t = mov_rr(t, 10, 12); t = shift_ri(t, 4, 10, 3); t = alu_rr(t, 1, 10, 7);
+    t = mov_mr(t, 10, 0, 13);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 14); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 14);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 8: __mn_bytes_set_at(rdi=bvec, rsi=idx, rdx=byte -> rax) (always copies!) ----
+    syms = c::set_at(syms, 8, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_rr(t, 57, 6, 10);
+    let bs_ok = c::len(t) + 2; t = jcc_rel_ph(t, 130);
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, bs_ok, c::len(t));
+    t = alu_ri(t, 7, 2, 255);
+    let bs_tok = c::len(t) + 2; t = jcc_rel_ph(t, 134);
+    t = mov_ri(t, 7, 6); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, bs_tok, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6); t = mov_rr(t, 13, 2); t = mov_rr(t, 14, 10);
+    t = mov_rr(t, 7, 14); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 14);
+    t = push_r(t, 0); t = push_r(t, 7);
+    t = rep_movsb(t);
+    t = pop_r(t, 7); t = pop_r(t, 0);
+    t = mov_rr(t, 10, 12); t = alu_rr(t, 1, 10, 7);
+    t = mov_b_mr(t, 10, 0, 13);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 14); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 14);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 9: __mn_vec_set_at_cow(rdi=v, rsi=idx, rdx=val -> rax) ----
+    // Mutates in place in O(1) ONLY if cap > 0 && shared == 0! Otherwise delegates to copy path.
+    syms = c::set_at(syms, 9, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_rr(t, 57, 6, 10);
+    let vc_ok = c::len(t) + 2; t = jcc_rel_ph(t, 130);
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, vc_ok, c::len(t));
+    t = mov_rm(t, 10, 7, 8);  // cap
+    t = alu_ri(t, 7, 10, 0);
+    let vc_cp1 = c::len(t) + 2; t = jcc_rel_ph(t, 132); // je
+    t = mov_rm(t, 10, 7, 24); // shared
+    t = alu_ri(t, 7, 10, 0);
+    let vc_cp2 = c::len(t) + 2; t = jcc_rel_ph(t, 133); // jne
+    t = mov_rm(t, 1, 7, 16);  // data_ptr
+    t = mov_rr(t, 10, 6); t = shift_ri(t, 4, 10, 3); t = alu_rr(t, 1, 10, 1);
+    t = mov_mr(t, 10, 8, 2);
+    t = mov_rr(t, 0, 7);
+    t = ret(t);
+    t = patch_rel32(t, vc_cp1, c::len(t));
+    t = patch_rel32(t, vc_cp2, c::len(t));
+    let vc_jmp = c::len(t) + 1;
+    fx = c::push(fx, vc_jmp); fx = c::push(fx, 7);
+    t = jmp_rel_ph(t);
+
+    // ---- 10: __mn_bytes_set_at_cow(rdi=bvec, rsi=idx, rdx=byte -> rax) ----
+    syms = c::set_at(syms, 10, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_rr(t, 57, 6, 10);
+    let bc_ok = c::len(t) + 2; t = jcc_rel_ph(t, 130);
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, bc_ok, c::len(t));
+    t = alu_ri(t, 7, 2, 255);
+    let bc_tok = c::len(t) + 2; t = jcc_rel_ph(t, 134);
+    t = mov_ri(t, 7, 6); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, bc_tok, c::len(t));
+    t = mov_rm(t, 10, 7, 8);
+    t = alu_ri(t, 7, 10, 0);
+    let bc_cp1 = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = mov_rm(t, 10, 7, 24);
+    t = alu_ri(t, 7, 10, 0);
+    let bc_cp2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rm(t, 1, 7, 16);
+    t = mov_rr(t, 10, 6); t = alu_rr(t, 1, 10, 1);
+    t = mov_b_mr(t, 10, 8, 2);
+    t = mov_rr(t, 0, 7);
+    t = ret(t);
+    t = patch_rel32(t, bc_cp1, c::len(t));
+    t = patch_rel32(t, bc_cp2, c::len(t));
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 8);
+    t = jmp_rel_ph(t);
+
+    // ---- 11: __mn_vec_append(rdi=a, rsi=b -> rax) (O(1) amortized COW doubling!) ----
+    syms = c::set_at(syms, 11, c::len(t));
+    t = mov_rm(t, 10, 6, 0); // len_b
+    t = alu_ri(t, 7, 10, 0);
+    let va_nz = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rr(t, 0, 7); t = ret(t);
+    t = patch_rel32(t, va_nz, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14); t = push_r(t, 15);
+    t = alu_ri(t, 5, 4, 8); // align rsp 16
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6);
+    t = mov_rm(t, 13, 3, 0);  // len_a
+    t = mov_rm(t, 14, 3, 8);  // cap_a
+    t = mov_rr(t, 15, 13); t = alu_rr(t, 1, 15, 10); // total = len_a + len_b
+    t = alu_rr(t, 57, 15, 14); // total <= cap_a ?
+    let va_slow1 = c::len(t) + 2; t = jcc_rel_ph(t, 143); // jg
+    t = mov_rm(t, 1, 3, 16);  // data_a
+    t = mov_rm(t, 2, 1, 0);   // hw
+    t = alu_rr(t, 57, 2, 13); // hw == len_a ?
+    let va_slow2 = c::len(t) + 2; t = jcc_rel_ph(t, 133); // jne
+    // Fast path
+    t = mov_mr(t, 1, 0, 15);
+    t = mov_rr(t, 7, 13); t = shift_ri(t, 4, 7, 3); t = alu_rr(t, 1, 7, 1); t = alu_ri(t, 0, 7, 8);
+    t = mov_rm(t, 6, 12, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rm(t, 1, 12, 0); t = shift_ri(t, 4, 1, 3);
+    t = push_r(t, 3);
+    t = rep_movsb(t);
+    t = pop_r(t, 3);
+    t = mov_ri(t, 7, 32);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_rm(t, 1, 3, 16);
+    t = mov_mr(t, 0, 0, 15); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+    // Slow path: new_cap = max(16, total * 2)
+    t = patch_rel32(t, va_slow1, c::len(t));
+    t = patch_rel32(t, va_slow2, c::len(t));
+    t = mov_rr(t, 14, 15);
+    t = shift_ri(t, 4, 14, 1);
+    t = alu_ri(t, 7, 14, 16);
+    let va_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 14, 16);
+    t = patch_rel32(t, va_c2, c::len(t));
+    t = mov_rr(t, 7, 14); t = shift_ri(t, 4, 7, 3); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 13); t = shift_ri(t, 4, 1, 3);
+    t = push_r(t, 0);
+    t = rep_movsb(t);
+    t = mov_rm(t, 6, 12, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rm(t, 1, 12, 0); t = shift_ri(t, 4, 1, 3);
+    t = rep_movsb(t);
+    t = pop_r(t, 0);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 15); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 15);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 12: __mn_bytes_append(rdi=a, rsi=b -> rax) (O(1) amortized COW doubling!) ----
+    syms = c::set_at(syms, 12, c::len(t));
+    t = mov_rm(t, 10, 6, 0);
+    t = alu_ri(t, 7, 10, 0);
+    let ba_nz = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rr(t, 0, 7); t = ret(t);
+    t = patch_rel32(t, ba_nz, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14); t = push_r(t, 15);
+    t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6);
+    t = mov_rm(t, 13, 3, 0); t = mov_rm(t, 14, 3, 8);
+    t = mov_rr(t, 15, 13); t = alu_rr(t, 1, 15, 10);
+    t = alu_rr(t, 57, 15, 14);
+    let ba_slow1 = c::len(t) + 2; t = jcc_rel_ph(t, 143);
+    t = mov_rm(t, 1, 3, 16); t = mov_rm(t, 2, 1, 0);
+    t = alu_rr(t, 57, 2, 13);
+    let ba_slow2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_mr(t, 1, 0, 15);
+    t = mov_rr(t, 7, 13); t = alu_rr(t, 1, 7, 1); t = alu_ri(t, 0, 7, 8);
+    t = mov_rm(t, 6, 12, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rm(t, 1, 12, 0);
+    t = push_r(t, 3);
+    t = rep_movsb(t);
+    t = pop_r(t, 3);
+    t = mov_ri(t, 7, 32);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_rm(t, 1, 3, 16);
+    t = mov_mr(t, 0, 0, 15); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+    t = patch_rel32(t, ba_slow1, c::len(t));
+    t = patch_rel32(t, ba_slow2, c::len(t));
+    t = mov_rr(t, 14, 15);
+    t = shift_ri(t, 4, 14, 1);
+    t = alu_ri(t, 7, 14, 16);
+    let ba_c2 = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 14, 16);
+    t = patch_rel32(t, ba_c2, c::len(t));
+    t = mov_rr(t, 7, 14); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 13);
+    t = push_r(t, 0);
+    t = rep_movsb(t);
+    t = mov_rm(t, 6, 12, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rm(t, 1, 12, 0);
+    t = rep_movsb(t);
+    t = pop_r(t, 0);
+    t = lea_rm(t, 1, 0, 32);
+    t = mov_mr(t, 0, 0, 15); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 15);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 13: __mn_vec_slice(rdi=v, rsi=st, rdx=en -> rax) (O(1) zero-copy view!) ----
+    syms = c::set_at(syms, 13, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_ri(t, 7, 6, 0); let sl_bad1 = c::len(t) + 2; t = jcc_rel_ph(t, 140); // jl
+    t = alu_rr(t, 57, 2, 6); let sl_bad2 = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    t = alu_rr(t, 57, 2, 10); let sl_bad3 = c::len(t) + 2; t = jcc_rel_ph(t, 143); // jg
+    // Mark parent shared=1 so set_at_cow never mutates the underlying slice!
+    t = mov_mi32(t, 7, 24, 1);
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rm(t, 3, 7, 16);
+    t = mov_rr(t, 10, 6); t = shift_ri(t, 4, 10, 3); t = alu_rr(t, 1, 3, 10); // data_ptr + st*8
+    t = mov_rr(t, 12, 2); t = alu_rr(t, 41, 12, 6); // len = en - st
+    t = mov_ri(t, 7, 32); fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_mr(t, 0, 0, 12); t = mov_mi32(t, 0, 8, 0); t = mov_mr(t, 0, 16, 3); t = mov_mi32(t, 0, 24, 1);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+    t = patch_rel32(t, sl_bad1, c::len(t)); t = patch_rel32(t, sl_bad2, c::len(t)); t = patch_rel32(t, sl_bad3, c::len(t));
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+
+    // ---- 14: __mn_bytes_slice(rdi=bvec, rsi=st, rdx=en -> rax) (O(1) zero-copy view!) ----
+    syms = c::set_at(syms, 14, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_ri(t, 7, 6, 0); let bsl_bad1 = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    t = alu_rr(t, 57, 2, 6); let bsl_bad2 = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    t = alu_rr(t, 57, 2, 10); let bsl_bad3 = c::len(t) + 2; t = jcc_rel_ph(t, 143);
+    t = mov_mi32(t, 7, 24, 1);
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rm(t, 3, 7, 16); t = alu_rr(t, 1, 3, 6);
+    t = mov_rr(t, 12, 2); t = alu_rr(t, 41, 12, 6);
+    t = mov_ri(t, 7, 32); fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_mr(t, 0, 0, 12); t = mov_mi32(t, 0, 8, 0); t = mov_mr(t, 0, 16, 3); t = mov_mi32(t, 0, 24, 1);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+    t = patch_rel32(t, bsl_bad1, c::len(t)); t = patch_rel32(t, bsl_bad2, c::len(t)); t = patch_rel32(t, bsl_bad3, c::len(t));
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+
+    // ---- 15: __mn_vec_get(rdi=v, rsi=idx -> rax=Option) ----
+    syms = c::set_at(syms, 15, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_rr(t, 57, 6, 10);
+    let vg_none = c::len(t) + 2; t = jcc_rel_ph(t, 131); // jae
+    t = mov_rm(t, 1, 7, 16);
+    t = shift_ri(t, 4, 6, 3); t = alu_rr(t, 1, 1, 6);
+    t = mov_rm(t, 6, 1, 8);
+    t = mov_ri(t, 7, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34);
+    t = jmp_rel_ph(t);
+    t = patch_rel32(t, vg_none, c::len(t));
+    t = mov_ri(t, 0, bss_none_cell());
+    t = ret(t);
+
+    // ---- 16: __mn_bytes_get(rdi=bvec, rsi=idx -> rax=Option) ----
+    syms = c::set_at(syms, 16, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_rr(t, 57, 6, 10);
+    let bg_none = c::len(t) + 2; t = jcc_rel_ph(t, 131);
+    t = mov_rm(t, 1, 7, 16);
+    t = alu_rr(t, 1, 1, 6);
+    t = mov_zb_rm(t, 6, 1, 8);
+    t = mov_ri(t, 7, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34);
+    t = jmp_rel_ph(t);
+    t = patch_rel32(t, bg_none, c::len(t));
+    t = mov_ri(t, 0, bss_none_cell());
+    t = ret(t);
+
+    // ---- 17: __mn_vec_range(rdi=n -> rax) ----
+    syms = c::set_at(syms, 17, c::len(t));
+    t = alu_ri(t, 7, 7, 0);
+    let rg_ok = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 7, 3); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, rg_ok, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7);
+    fx = rt_call(t, fx, 3); t = call_ph(t);
+    t = mov_rm(t, 1, 0, 16);
+    t = mov_ri(t, 12, 0);
+    let rg_lp = c::len(t);
+    t = alu_rr(t, 57, 12, 3);
+    let rg_done = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 10, 12); t = shift_ri(t, 4, 10, 3); t = alu_rr(t, 1, 10, 1);
+    t = mov_mr(t, 10, 8, 12);
+    t = alu_ri(t, 0, 12, 1);
+    let rg_back = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, rg_back, rg_lp);
+    t = patch_rel32(t, rg_done, c::len(t));
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 18: __mn_vec_sum(rdi=v -> rax) ----
+    syms = c::set_at(syms, 18, c::len(t));
+    t = mov_rm(t, 1, 7, 0);
+    t = mov_rm(t, 6, 7, 16);
+    t = mov_ri(t, 0, 0);
+    t = mov_ri(t, 2, 0);
+    let sm_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 1);
+    let sm_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 10, 6, 8);
+    t = alu_rr(t, 1, 0, 10);
+    let sm_ov = c::len(t) + 2; t = jcc_rel_ph(t, 128); // jo
+    t = alu_ri(t, 0, 6, 8);
+    t = alu_ri(t, 0, 2, 1);
+    let sm_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, sm_bk, sm_lp);
+    t = patch_rel32(t, sm_dn, c::len(t));
+    t = ret(t);
+    t = patch_rel32(t, sm_ov, c::len(t));
+    t = mov_ri(t, 7, 1); fx = rt_call(t, fx, 1); t = call_ph(t);
+
+    // ---- 19: __mn_to_bytes(rdi=vec_i64 -> rax=bvec) ----
+    syms = c::set_at(syms, 19, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7);
+    t = mov_rm(t, 12, 3, 0);
+    t = mov_rr(t, 7, 12);
+    fx = rt_call(t, fx, 4); t = call_ph(t);
+    t = mov_rm(t, 6, 3, 16);
+    t = mov_rm(t, 7, 0, 16);
+    t = mov_ri(t, 1, 0);
+    let tb_lp = c::len(t);
+    t = alu_rr(t, 57, 1, 12);
+    let tb_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 10, 6, 8);
+    t = alu_ri(t, 7, 10, 255);
+    let tb_ok = c::len(t) + 2; t = jcc_rel_ph(t, 134);
+    t = mov_ri(t, 7, 6); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, tb_ok, c::len(t));
+    t = mov_b_mr(t, 7, 8, 10);
+    t = alu_ri(t, 0, 6, 8);
+    t = alu_ri(t, 0, 7, 1);
+    t = alu_ri(t, 0, 1, 1);
+    let tb_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, tb_bk, tb_lp);
+    t = patch_rel32(t, tb_dn, c::len(t));
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 20: __mn_from_bytes(rdi=bvec -> rax=string) (strict UTF-8 check!) ----
+    syms = c::set_at(syms, 20, c::len(t));
+    t = mov_rm(t, 1, 7, 0);   // len
+    t = mov_rm(t, 6, 7, 16);  // data_ptr
+    t = mov_ri(t, 2, 0);      // i = 0
+    let mut u8_bad: Vec<i64> = c::vector([]);
+    let u8_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 1);
+    let u8_ok = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 10, 6); t = alu_rr(t, 1, 10, 2);
+    t = mov_zb_rm(t, 8, 10, 8); // b0
+    // < 0x80
+    t = alu_ri(t, 7, 8, 128);
+    let u8_m1 = c::len(t) + 2; t = jcc_rel_ph(t, 131); // jae
+    t = alu_ri(t, 0, 2, 1);
+    let u8_c1 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, u8_c1, u8_lp);
+    t = patch_rel32(t, u8_m1, c::len(t));
+    // 2-byte: 0xC2..=0xDF
+    t = alu_ri(t, 7, 8, 194); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 130); // jb -> bad
+    t = alu_ri(t, 7, 8, 223);
+    let u8_m2 = c::len(t) + 2; t = jcc_rel_ph(t, 135); // ja -> check 3/4
+    t = lea_rm(t, 11, 2, 2); t = alu_rr(t, 57, 11, 1); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 143);
+    t = mov_zb_rm(t, 9, 10, 9); t = alu_ri(t, 4, 9, 192); t = alu_ri(t, 7, 9, 128); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 0, 2, 2);
+    let u8_c2 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, u8_c2, u8_lp);
+    t = patch_rel32(t, u8_m2, c::len(t));
+    // 3-byte: 0xE0..=0xEF (check overlong/surrogate on second byte)
+    t = alu_ri(t, 7, 8, 239);
+    let u8_m3 = c::len(t) + 2; t = jcc_rel_ph(t, 135);
+    t = lea_rm(t, 11, 2, 3); t = alu_rr(t, 57, 11, 1); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 143);
+    t = mov_zb_rm(t, 9, 10, 9); t = mov_rr(t, 11, 9); t = alu_ri(t, 4, 11, 192); t = alu_ri(t, 7, 11, 128); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 133);
+    t = mov_zb_rm(t, 11, 10, 10); t = alu_ri(t, 4, 11, 192); t = alu_ri(t, 7, 11, 128); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 133);
+    // Reject E0 < A0 and ED >= A0
+    t = alu_ri(t, 7, 8, 224); let u8_ne0 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 7, 9, 160); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 130);
+    t = patch_rel32(t, u8_ne0, c::len(t));
+    t = alu_ri(t, 7, 8, 237); let u8_ned = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 7, 9, 160); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 131);
+    t = patch_rel32(t, u8_ned, c::len(t));
+    t = alu_ri(t, 0, 2, 3);
+    let u8_c3 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, u8_c3, u8_lp);
+    t = patch_rel32(t, u8_m3, c::len(t));
+    // 4-byte: 0xF0..=0xF4
+    t = alu_ri(t, 7, 8, 244); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 135);
+    t = lea_rm(t, 11, 2, 4); t = alu_rr(t, 57, 11, 1); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 143);
+    t = mov_zb_rm(t, 9, 10, 9); t = mov_rr(t, 11, 9); t = alu_ri(t, 4, 11, 192); t = alu_ri(t, 7, 11, 128); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 133);
+    t = mov_zb_rm(t, 11, 10, 10); t = alu_ri(t, 4, 11, 192); t = alu_ri(t, 7, 11, 128); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 133);
+    t = mov_zb_rm(t, 11, 10, 11); t = alu_ri(t, 4, 11, 192); t = alu_ri(t, 7, 11, 128); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 7, 8, 240); let u8_nf0 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 7, 9, 144); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 130);
+    t = patch_rel32(t, u8_nf0, c::len(t));
+    t = alu_ri(t, 7, 8, 244); let u8_nf4 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 7, 9, 144); u8_bad = c::push(u8_bad, c::len(t) + 2); t = jcc_rel_ph(t, 131);
+    t = patch_rel32(t, u8_nf4, c::len(t));
+    t = alu_ri(t, 0, 2, 4);
+    let u8_c4 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, u8_c4, u8_lp);
+    t = patch_rel32(t, u8_ok, c::len(t));
+    // Mark source bvec shared=1 and return fresh header [len, 0, data_ptr, 1]
+    t = mov_mi32(t, 7, 24, 1);
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rm(t, 3, 7, 0); t = mov_rm(t, 12, 7, 16);
+    t = mov_ri(t, 7, 32); fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_mr(t, 0, 0, 3); t = mov_mi32(t, 0, 8, 0); t = mov_mr(t, 0, 16, 12); t = mov_mi32(t, 0, 24, 1);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+    let u8_fail_off = c::len(t);
+    let mut ui = 0;
+    while ui < c::len(u8_bad) { t = patch_rel32(t, a::gi(u8_bad, ui), u8_fail_off); ui = ui + 1; }
+    t = mov_ri(t, 7, 9); fx = rt_call(t, fx, 1); t = call_ph(t);
+
+    // ---- 21: __mn_str_eq(rdi=a, rsi=b -> rax=0|1) ----
+    syms = c::set_at(syms, 21, c::len(t));
+    t = mov_rm(t, 1, 7, 0);
+    t = mov_rm(t, 2, 6, 0);
+    t = alu_rr(t, 57, 1, 2);
+    let se_no = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rm(t, 7, 7, 16);
+    t = mov_rm(t, 6, 6, 16);
+    t = mov_ri(t, 2, 0);
+    let se_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 1);
+    let se_yes = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_zb_rm(t, 8, 7, 8);
+    t = mov_zb_rm(t, 9, 6, 8);
+    t = alu_rr(t, 57, 8, 9);
+    let se_no2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 0, 7, 1); t = alu_ri(t, 0, 6, 1); t = alu_ri(t, 0, 2, 1);
+    let se_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, se_bk, se_lp);
+    t = patch_rel32(t, se_yes, c::len(t)); t = mov_ri(t, 0, 1); t = ret(t);
+    t = patch_rel32(t, se_no, c::len(t)); t = patch_rel32(t, se_no2, c::len(t)); t = mov_ri(t, 0, 0); t = ret(t);
+
+    // ---- 22: __mn_str_cmp(rdi=a, rsi=b -> rax=-1|0|1) ----
+    syms = c::set_at(syms, 22, c::len(t));
+    t = mov_rm(t, 10, 7, 0); // l0
+    t = mov_rm(t, 11, 6, 0); // l1
+    t = mov_rr(t, 1, 10);
+    t = alu_rr(t, 57, 11, 1);
+    let sc_m = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 1, 11);
+    t = patch_rel32(t, sc_m, c::len(t));
+    t = mov_rm(t, 7, 7, 16); t = mov_rm(t, 6, 6, 16);
+    t = mov_ri(t, 2, 0);
+    let sc_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 1);
+    let sc_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_zb_rm(t, 8, 7, 8); t = mov_zb_rm(t, 9, 6, 8);
+    t = alu_rr(t, 57, 8, 9);
+    let sc_lt = c::len(t) + 2; t = jcc_rel_ph(t, 130);
+    let sc_gt = c::len(t) + 2; t = jcc_rel_ph(t, 135);
+    t = alu_ri(t, 0, 7, 1); t = alu_ri(t, 0, 6, 1); t = alu_ri(t, 0, 2, 1);
+    let sc_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, sc_bk, sc_lp);
+    t = patch_rel32(t, sc_dn, c::len(t));
+    t = alu_rr(t, 57, 10, 11);
+    let sc_lt2 = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    let sc_gt2 = c::len(t) + 2; t = jcc_rel_ph(t, 143);
+    t = mov_ri(t, 0, 0); t = ret(t);
+    t = patch_rel32(t, sc_lt, c::len(t)); t = patch_rel32(t, sc_lt2, c::len(t)); t = mov_ri(t, 0, -1); t = ret(t);
+    t = patch_rel32(t, sc_gt, c::len(t)); t = patch_rel32(t, sc_gt2, c::len(t)); t = mov_ri(t, 0, 1); t = ret(t);
+
+    // ---- 23: __mn_str_chars(rdi=s -> rax) ----
+    syms = c::set_at(syms, 23, c::len(t));
+    t = mov_rm(t, 1, 7, 0); t = mov_rm(t, 6, 7, 16);
+    t = mov_ri(t, 0, 0); t = mov_ri(t, 2, 0);
+    let ch_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 1);
+    let ch_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_zb_rm(t, 8, 6, 8);
+    t = alu_ri(t, 4, 8, 192);
+    t = alu_ri(t, 7, 8, 128);
+    let ch_sk = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 0, 0, 1);
+    t = patch_rel32(t, ch_sk, c::len(t));
+    t = alu_ri(t, 0, 6, 1); t = alu_ri(t, 0, 2, 1);
+    let ch_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, ch_bk, ch_lp);
+    t = patch_rel32(t, ch_dn, c::len(t)); t = ret(t);
+
+    // ---- 24: __mn_str_byte_at(rdi=s, rsi=idx -> rax=Option) ----
+    syms = c::set_at(syms, 24, c::len(t));
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 16); t = jmp_rel_ph(t);
+
+    // ---- 25: __mn_map_new(-> rax) ----
+    syms = c::set_at(syms, 25, c::len(t));
+    t = mov_ri(t, 7, 32); fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_mi32(t, 0, 0, 0); t = mov_mi32(t, 0, 8, 0); t = mov_mi32(t, 0, 16, 0); t = mov_mi32(t, 0, 24, 1);
+    t = ret(t);
+
+    // ---- 26: __mn_map_put(rdi=map, rsi=k, rdx=v -> rax) (sorted [k, v] pairs, binary search COW!) ----
+    syms = c::set_at(syms, 26, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14); t = push_r(t, 15);
+    t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6); t = mov_rr(t, 13, 2);
+    t = mov_rm(t, 14, 3, 0); // len
+    t = mov_rm(t, 15, 3, 16); // data_ptr (pairs at +8)
+    // Binary search lo=rax=0, hi=rcx=len
+    t = mov_ri(t, 0, 0); t = mov_rr(t, 1, 14);
+    let mp_bs = c::len(t);
+    t = alu_rr(t, 57, 0, 1);
+    let mp_bsd = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 2, 0); t = alu_rr(t, 1, 2, 1); t = shift_ri(t, 5, 2, 1); // mid
+    t = mov_rr(t, 10, 2); t = shift_ri(t, 4, 10, 4); t = alu_rr(t, 1, 10, 15);
+    t = mov_rm(t, 11, 10, 8);
+    t = alu_rr(t, 57, 11, 12);
+    let mp_ge = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = lea_rm(t, 0, 2, 1);
+    let mp_b1 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, mp_b1, mp_bs);
+    t = patch_rel32(t, mp_ge, c::len(t));
+    t = mov_rr(t, 1, 2);
+    let mp_b2 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, mp_b2, mp_bs);
+    t = patch_rel32(t, mp_bsd, c::len(t));
+    // rax = insertion index `pos`. Check if pos < len && key[pos] == k.
+    t = mov_rr(t, 15, 0); // save pos in r15 (reload data_ptr from [rbx+16])
+    t = mov_ri(t, 10, 1); // extra = 1 (insert)
+    t = alu_rr(t, 57, 15, 14);
+    let mp_ins = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 1, 3, 16);
+    t = mov_rr(t, 11, 15); t = shift_ri(t, 4, 11, 4); t = alu_rr(t, 1, 11, 1);
+    t = mov_rm(t, 2, 11, 8);
+    t = alu_rr(t, 57, 2, 12);
+    let mp_ins2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_ri(t, 10, 0); // replace!
+    t = patch_rel32(t, mp_ins, c::len(t));
+    t = patch_rel32(t, mp_ins2, c::len(t));
+    t = push_r(t, 10); // save extra (1=insert, 0=replace)
+    t = alu_ri(t, 5, 4, 8); // keep 16-byte aligned before call
+    t = mov_rr(t, 7, 14); t = alu_rr(t, 1, 7, 10); // new_len = len + extra
+    t = shift_ri(t, 4, 7, 4); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 10);
+    t = lea_rm(t, 7, 0, 40); // dst payload
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8); // src payload
+    // Copy prefix [0..pos)
+    t = mov_rr(t, 1, 15); t = shift_ri(t, 4, 1, 4);
+    t = push_r(t, 0); t = push_r(t, 6);
+    t = rep_movsb(t);
+    t = pop_r(t, 6);
+    // Write [k, v] at dst
+    t = mov_mr(t, 7, 0, 12);
+    t = mov_mr(t, 7, 8, 13);
+    t = alu_ri(t, 0, 7, 16);
+    // Source suffix starts at pos + (1 - extra)
+    t = mov_rr(t, 11, 15); t = alu_ri(t, 0, 11, 1); t = alu_rr(t, 41, 11, 10);
+    t = shift_ri(t, 4, 11, 4); t = alu_rr(t, 1, 6, 11);
+    t = mov_rr(t, 1, 14); t = alu_rr(t, 41, 1, 15); t = alu_ri(t, 0, 1, -1); t = alu_rr(t, 1, 1, 10);
+    t = alu_ri(t, 7, 1, 0);
+    let mp_ns = c::len(t) + 2; t = jcc_rel_ph(t, 142); // jle
+    t = shift_ri(t, 4, 1, 4);
+    t = rep_movsb(t);
+    t = patch_rel32(t, mp_ns, c::len(t));
+    t = pop_r(t, 0);
+    t = lea_rm(t, 1, 0, 32);
+    t = alu_rr(t, 1, 14, 10); // new_len
+    t = mov_mr(t, 0, 0, 14); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 14);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 27: __mn_map_lookup(rdi=map, rsi=k -> rax=Option) (binary search!) ----
+    syms = c::set_at(syms, 27, c::len(t));
+    t = mov_rm(t, 1, 7, 0);  // hi = len
+    t = mov_rm(t, 7, 7, 16); // data_ptr
+    t = mov_ri(t, 0, 0);     // lo = 0
+    let ml_lp = c::len(t);
+    t = alu_rr(t, 57, 0, 1);
+    let ml_no = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 2, 0); t = alu_rr(t, 1, 2, 1); t = shift_ri(t, 5, 2, 1);
+    t = mov_rr(t, 10, 2); t = shift_ri(t, 4, 10, 4); t = alu_rr(t, 1, 10, 7);
+    t = mov_rm(t, 11, 10, 8);
+    t = alu_rr(t, 57, 11, 6);
+    let ml_hi = c::len(t) + 2; t = jcc_rel_ph(t, 143); // jg
+    let ml_lo = c::len(t) + 2; t = jcc_rel_ph(t, 140); // jl
+    // found!
+    t = mov_rm(t, 6, 10, 16);
+    t = mov_ri(t, 7, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34); t = jmp_rel_ph(t);
+    t = patch_rel32(t, ml_lo, c::len(t)); t = lea_rm(t, 0, 2, 1);
+    let ml_b1 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, ml_b1, ml_lp);
+    t = patch_rel32(t, ml_hi, c::len(t)); t = mov_rr(t, 1, 2);
+    let ml_b2 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, ml_b2, ml_lp);
+    t = patch_rel32(t, ml_no, c::len(t));
+    t = mov_ri(t, 0, bss_none_cell()); t = ret(t);
+
+    // ---- 28: __mn_strmap_put(rdi=map, rsi=key_str, rdx=val -> rax) (binary search with __mn_str_cmp!) ----
+    syms = c::set_at(syms, 28, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14); t = push_r(t, 15);
+    t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6); t = mov_rr(t, 13, 2);
+    t = mov_rm(t, 14, 3, 0); // len
+    t = mov_ri(t, 15, 0); // lo
+    t = push_r(t, 14); // [rsp] = hi
+    t = alu_ri(t, 5, 4, 8);
+    let smp_bs = c::len(t);
+    t = mov_rm(t, 1, 4, 8);
+    t = alu_rr(t, 57, 15, 1);
+    let smp_bsd = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 2, 15); t = alu_rr(t, 1, 2, 1); t = shift_ri(t, 5, 2, 1);
+    t = push_r(t, 2); t = alu_ri(t, 5, 4, 8);
+    t = mov_rm(t, 10, 3, 16);
+    t = mov_rr(t, 11, 2); t = shift_ri(t, 4, 11, 4); t = alu_rr(t, 1, 10, 11);
+    t = mov_rm(t, 7, 10, 8); t = mov_rr(t, 6, 12);
+    fx = rt_call(t, fx, 22); t = call_ph(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 2);
+    t = alu_ri(t, 7, 0, 0);
+    let smp_ge = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = lea_rm(t, 15, 2, 1);
+    let smp_b1 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, smp_b1, smp_bs);
+    t = patch_rel32(t, smp_ge, c::len(t));
+    t = mov_mr(t, 4, 8, 2);
+    let smp_b2 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, smp_b2, smp_bs);
+    t = patch_rel32(t, smp_bsd, c::len(t));
+    t = alu_ri(t, 0, 4, 16);
+    // r15 = pos. Check if pos < len && str_cmp(key[pos], k) == 0.
+    t = mov_ri(t, 10, 1);
+    t = alu_rr(t, 57, 15, 14);
+    let smp_ins = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 1, 3, 16);
+    t = mov_rr(t, 11, 15); t = shift_ri(t, 4, 11, 4); t = alu_rr(t, 1, 11, 1);
+    t = mov_rm(t, 7, 11, 8); t = mov_rr(t, 6, 12);
+    fx = rt_call(t, fx, 21); t = call_ph(t);
+    t = mov_ri(t, 10, 1);
+    t = alu_ri(t, 7, 0, 0);
+    let smp_ins2 = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = mov_ri(t, 10, 0);
+    t = patch_rel32(t, smp_ins, c::len(t));
+    t = patch_rel32(t, smp_ins2, c::len(t));
+    t = push_r(t, 10); t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 7, 14); t = alu_rr(t, 1, 7, 10);
+    t = shift_ri(t, 4, 7, 4); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 10);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 3, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 15); t = shift_ri(t, 4, 1, 4);
+    t = push_r(t, 0); t = push_r(t, 6);
+    t = rep_movsb(t);
+    t = pop_r(t, 6);
+    t = mov_mr(t, 7, 0, 12); t = mov_mr(t, 7, 8, 13); t = alu_ri(t, 0, 7, 16);
+    t = mov_rr(t, 11, 15); t = alu_ri(t, 0, 11, 1); t = alu_rr(t, 41, 11, 10);
+    t = shift_ri(t, 4, 11, 4); t = alu_rr(t, 1, 6, 11);
+    t = mov_rr(t, 1, 14); t = alu_rr(t, 41, 1, 15); t = alu_ri(t, 0, 1, -1); t = alu_rr(t, 1, 1, 10);
+    t = alu_ri(t, 7, 1, 0);
+    let smp_ns = c::len(t) + 2; t = jcc_rel_ph(t, 142);
+    t = shift_ri(t, 4, 1, 4); t = rep_movsb(t);
+    t = patch_rel32(t, smp_ns, c::len(t));
+    t = pop_r(t, 0);
+    t = lea_rm(t, 1, 0, 32);
+    t = alu_rr(t, 1, 14, 10);
+    t = mov_mr(t, 0, 0, 14); t = mov_mr(t, 0, 8, 14); t = mov_mr(t, 0, 16, 1); t = mov_mi32(t, 0, 24, 0);
+    t = mov_mr(t, 1, 0, 14);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = ret(t);
+
+    // ---- 29: __mn_strmap_lookup(rdi=map, rsi=key_str -> rax=Option) ----
+    syms = c::set_at(syms, 29, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rm(t, 3, 7, 16);  // data_ptr
+    t = mov_rm(t, 12, 7, 0);  // hi = len
+    t = mov_ri(t, 13, 0);     // lo = 0
+    t = mov_rr(t, 14, 6);     // key_str
+    let sml_lp = c::len(t);
+    t = alu_rr(t, 57, 13, 12);
+    let sml_no = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 2, 13); t = alu_rr(t, 1, 2, 12); t = shift_ri(t, 5, 2, 1);
+    t = push_r(t, 2); t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 10, 2); t = shift_ri(t, 4, 10, 4); t = alu_rr(t, 1, 10, 3);
+    t = mov_rm(t, 7, 10, 8); t = mov_rr(t, 6, 14);
+    fx = rt_call(t, fx, 22); t = call_ph(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 2);
+    t = alu_ri(t, 7, 0, 0);
+    let sml_hi = c::len(t) + 2; t = jcc_rel_ph(t, 143);
+    let sml_lo = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    t = mov_rr(t, 10, 2); t = shift_ri(t, 4, 10, 4); t = alu_rr(t, 1, 10, 3);
+    t = mov_rm(t, 6, 10, 16);
+    t = mov_ri(t, 7, 1);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34); t = jmp_rel_ph(t);
+    t = patch_rel32(t, sml_lo, c::len(t)); t = lea_rm(t, 13, 2, 1);
+    let sml_b1 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, sml_b1, sml_lp);
+    t = patch_rel32(t, sml_hi, c::len(t)); t = mov_rr(t, 12, 2);
+    let sml_b2 = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, sml_b2, sml_lp);
+    t = patch_rel32(t, sml_no, c::len(t));
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3);
+    t = mov_ri(t, 0, bss_none_cell()); t = ret(t);
+
+    // ---- 30: __mn_set_insert(rdi=set, rsi=key -> rax) (uses __mn_map_put with val=1!) ----
+    syms = c::set_at(syms, 30, c::len(t));
+    t = mov_ri(t, 2, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 26); t = jmp_rel_ph(t);
+
+    // ---- 31: __mn_set_contains(rdi=set, rsi=key -> rax=0|1) ----
+    syms = c::set_at(syms, 31, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    fx = rt_call(t, fx, 27); t = call_ph(t);
+    t = mov_rm(t, 0, 0, 0); // is_some!
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 32: __mn_checked_div(rdi=a, rsi=b -> rax=Result) ----
+    syms = c::set_at(syms, 32, c::len(t));
+    t = alu_ri(t, 7, 6, 0);
+    let cd_dz = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = mov_ri(t, 10, -9223372036854775807 - 1);
+    t = alu_rr(t, 57, 7, 10);
+    let cd_ok = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 7, 6, -1);
+    let cd_ov = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = patch_rel32(t, cd_ok, c::len(t));
+    t = mov_rr(t, 0, 7); t = cqo(t); t = idiv_r(t, 6);
+    t = mov_rr(t, 6, 0); t = mov_ri(t, 7, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34); t = jmp_rel_ph(t);
+    t = patch_rel32(t, cd_dz, c::len(t));
+    t = mov_ri(t, 7, 0); t = mov_ri(t, 6, 2);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34); t = jmp_rel_ph(t);
+    t = patch_rel32(t, cd_ov, c::len(t));
+    t = mov_ri(t, 7, 0); t = mov_ri(t, 6, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34); t = jmp_rel_ph(t);
+
+    // ---- 33: __mn_err_code(rdi=res -> rax=Option) ----
+    syms = c::set_at(syms, 33, c::len(t));
+    t = mov_rm(t, 10, 7, 0);
+    t = alu_ri(t, 7, 10, 0);
+    let ec_none = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rm(t, 6, 7, 8); t = mov_ri(t, 7, 1);
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 34); t = jmp_rel_ph(t);
+    t = patch_rel32(t, ec_none, c::len(t));
+    t = mov_ri(t, 0, bss_none_cell()); t = ret(t);
+
+    // ---- 34: __mn_opt_new(rdi=tag, rsi=val -> rax) (16 bytes [tag, val]) ----
+    syms = c::set_at(syms, 34, c::len(t));
+    t = push_r(t, 7); t = push_r(t, 6);
+    t = mov_ri(t, 7, 16); fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = pop_r(t, 6); t = pop_r(t, 7);
+    t = mov_mr(t, 0, 0, 7); t = mov_mr(t, 0, 8, 6);
+    t = ret(t);
+
+    // ---- 35: __mn_data_new(rdi=tag, rsi=field_cnt -> rax) ----
+    syms = c::set_at(syms, 35, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6);
+    t = mov_rr(t, 7, 12); t = shift_ri(t, 4, 7, 3); t = alu_ri(t, 0, 7, 16);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_mr(t, 0, 0, 3); t = mov_mr(t, 0, 8, 12);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 36: __mn_print_i64(rdi=val) (formats decimal + '\n' into scratch, sys_write fd 1) ----
+    syms = c::set_at(syms, 36, c::len(t));
+    t = mov_ri(t, 10, bss_scratch() + 64); // write backwards from end
+    t = mov_rr(t, 11, 10);
+    t = alu_ri(t, 5, 11, 1); t = mov_ri(t, 8, 10); t = mov_b_mr(t, 11, 0, 8); // '\n'
+    t = mov_ri(t, 9, 0); // neg flag
+    t = mov_rr(t, 0, 7);
+    t = alu_ri(t, 7, 0, 0);
+    let pi_pos = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 9, 1);
+    t = mov_ri(t, 8, -9223372036854775807 - 1);
+    t = alu_rr(t, 57, 0, 8);
+    let pi_nmin = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    // INT64_MIN special case: divide unsigned trick by printing '8' then -922337203685477580
+    t = alu_ri(t, 5, 11, 1); t = mov_ri(t, 8, 56); t = mov_b_mr(t, 11, 0, 8);
+    t = mov_ri(t, 0, 922337203685477580);
+    let pi_go = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, pi_nmin, c::len(t));
+    t = neg_r(t, 0);
+    t = patch_rel32(t, pi_pos, c::len(t));
+    t = patch_rel32(t, pi_go, c::len(t));
+    t = mov_ri(t, 1, 10);
+    let pi_lp = c::len(t);
+    t = cqo(t); t = idiv_r(t, 1);
+    t = alu_ri(t, 0, 2, 48);
+    t = alu_ri(t, 5, 11, 1); t = mov_b_mr(t, 11, 0, 2);
+    t = alu_ri(t, 7, 0, 0);
+    let pi_bk = c::len(t) + 2; t = jcc_rel_ph(t, 133); t = patch_rel32(t, pi_bk, pi_lp);
+    t = alu_ri(t, 7, 9, 0);
+    let pi_ns = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 5, 11, 1); t = mov_ri(t, 8, 45); t = mov_b_mr(t, 11, 0, 8);
+    t = patch_rel32(t, pi_ns, c::len(t));
+    t = mov_rr(t, 6, 11); t = mov_rr(t, 2, 10); t = alu_rr(t, 41, 2, 11);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = ret(t);
+
+    // ---- 37: __mn_print_f64(rdi=f64_bits) ----
+    syms = c::set_at(syms, 37, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7);
+    // If sign bit set, print '-' and clear sign bit.
+    t = alu_ri(t, 7, 3, 0);
+    let pf_pos = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 10, bss_scratch()); t = mov_ri(t, 8, 45); t = mov_b_mr(t, 10, 0, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_rr(t, 6, 10); t = mov_ri(t, 2, 1); t = syscall(t);
+    t = mov_ri(t, 11, 9223372036854775807); t = alu_rr(t, 33, 3, 11);
+    t = patch_rel32(t, pf_pos, c::len(t));
+    // Convert to int part via cvttsd2si; print int + optional .frac (up to 6 digits)
+    t = movq_xr(t, 0, 3);
+    t = cvttsd2si(t, 7, 0);
+    t = mov_rr(t, 12, 7);
+    // Compute remainder: rem = x - f64(int_part)
+    t = cvtsi2sd(t, 1, 12);
+    t = sse_sd(t, 92, 0, 1); // xmm0 = rem
+    t = mov_ri(t, 11, 1000000); t = cvtsi2sd(t, 2, 11);
+    t = sse_sd(t, 89, 0, 2); // xmm0 = rem * 1e6
+    t = cvttsd2si(t, 1, 0); // scaled
+    t = alu_ri(t, 7, 1, 0);
+    let pf_frac = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rr(t, 7, 12); fx = rt_call(t, fx, 36); t = call_ph(t);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+    t = patch_rel32(t, pf_frac, c::len(t));
+    // Print int part without newline, '.', trimmed 6-digit frac + '\n'
+    t = push_r(t, 1); t = alu_ri(t, 5, 4, 8);
+    t = mov_ri(t, 10, bss_scratch() + 64); t = mov_rr(t, 11, 10);
+    t = mov_rr(t, 0, 12); t = mov_ri(t, 1, 10);
+    let pf_ilp = c::len(t);
+    t = cqo(t); t = idiv_r(t, 1); t = alu_ri(t, 0, 2, 48);
+    t = alu_ri(t, 5, 11, 1); t = mov_b_mr(t, 11, 0, 2);
+    t = alu_ri(t, 7, 0, 0);
+    let pf_ibk = c::len(t) + 2; t = jcc_rel_ph(t, 133); t = patch_rel32(t, pf_ibk, pf_ilp);
+    t = mov_rr(t, 6, 11); t = mov_rr(t, 2, 10); t = alu_rr(t, 41, 2, 11);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 0); // rax = scaled
+    t = mov_ri(t, 10, bss_scratch() + 64);
+    t = mov_ri(t, 8, 46); t = mov_b_mr(t, 10, 0, 8); // '.'
+    t = mov_ri(t, 1, 10); t = mov_ri(t, 9, 6);
+    let pf_flp = c::len(t);
+    t = cqo(t); t = idiv_r(t, 1); t = alu_ri(t, 0, 2, 48);
+    t = mov_rr(t, 11, 10); t = alu_rr(t, 1, 11, 9); t = mov_b_mr(t, 11, 0, 2);
+    t = alu_ri(t, 5, 9, 1);
+    let pf_fbk = c::len(t) + 2; t = jcc_rel_ph(t, 133); t = patch_rel32(t, pf_fbk, pf_flp);
+    // Trim trailing '0's
+    t = mov_ri(t, 9, 6);
+    let pf_tr = c::len(t);
+    t = alu_ri(t, 7, 9, 1); let pf_trd = c::len(t) + 2; t = jcc_rel_ph(t, 142);
+    t = mov_rr(t, 11, 10); t = alu_rr(t, 1, 11, 9);
+    t = mov_zb_rm(t, 8, 11, 0); t = alu_ri(t, 7, 8, 48);
+    let pf_trd2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = alu_ri(t, 5, 9, 1);
+    let pf_trb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, pf_trb, pf_tr);
+    t = patch_rel32(t, pf_trd, c::len(t)); t = patch_rel32(t, pf_trd2, c::len(t));
+    t = mov_rr(t, 11, 10); t = alu_rr(t, 1, 11, 9);
+    t = mov_ri(t, 8, 10); t = mov_b_mr(t, 11, 1, 8); // '\n'
+    t = mov_rr(t, 6, 10); t = lea_rm(t, 2, 9, 2);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 38: __mn_print_bool(rdi=0|1) ----
+    syms = c::set_at(syms, 38, c::len(t));
+    t = alu_ri(t, 7, 7, 0);
+    let pb_tr = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 10);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 6);
+    let pb_wr = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, pb_tr, c::len(t));
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 9);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 5);
+    t = patch_rel32(t, pb_wr, c::len(t));
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t); t = ret(t);
+
+    // ---- 39: __mn_print_str(rdi=str_ptr) ----
+    syms = c::set_at(syms, 39, c::len(t));
+    t = mov_rm(t, 2, 7, 0);
+    t = mov_rm(t, 6, 7, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 8, 10); t = mov_b_mr(t, 6, 0, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_ri(t, 2, 1); t = syscall(t);
+    t = ret(t);
+
+    // ---- 40: __mn_print_vec(rdi=vec_ptr) ----
+    syms = c::set_at(syms, 40, c::len(t));
+    t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 8, 91); t = mov_b_mr(t, 6, 0, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_ri(t, 2, 1); t = syscall(t);
+    t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 8, 93); t = mov_b_mr(t, 6, 0, 8); t = mov_ri(t, 8, 10); t = mov_b_mr(t, 6, 1, 8);
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = mov_ri(t, 2, 2); t = syscall(t);
+    t = ret(t);
+
+    // ---- 41: __mn_print_bytes(rdi=bvec_ptr) ----
+    syms = c::set_at(syms, 41, c::len(t));
+    fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 40); t = jmp_rel_ph(t);
+
+    // ---- 42: __mn_print_opt(rdi=opt_ptr) ----
+    syms = c::set_at(syms, 42, c::len(t));
+    t = mov_rm(t, 10, 7, 0); t = alu_ri(t, 7, 10, 0);
+    let po_s = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 11);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 5); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t); t = ret(t);
+    t = patch_rel32(t, po_s, c::len(t));
+    t = push_r(t, 7); t = alu_ri(t, 5, 4, 8);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 12);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 5); t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 7);
+    t = mov_rm(t, 7, 7, 8); fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 36); t = jmp_rel_ph(t);
+
+    // ---- 43: __mn_print_res(rdi=res_ptr) ----
+    syms = c::set_at(syms, 43, c::len(t));
+    t = push_r(t, 7); t = alu_ri(t, 5, 4, 8);
+    t = mov_rm(t, 10, 7, 0); t = alu_ri(t, 7, 10, 0);
+    let pr_ok = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 14);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 4);
+    let pr_w = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, pr_ok, c::len(t));
+    str_fixups = c::push(str_fixups, c::len(t) + 2); str_fixups = c::push(str_fixups, 13);
+    t = mov_ri(t, 6, 0); t = mov_ri(t, 2, 3);
+    t = patch_rel32(t, pr_w, c::len(t));
+    t = mov_ri(t, 0, 1); t = mov_ri(t, 7, 1); t = syscall(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 7);
+    t = mov_rm(t, 7, 7, 8); fx = c::push(fx, c::len(t) + 1); fx = c::push(fx, 36); t = jmp_rel_ph(t);
+
+    // Helper macro pattern: copy path_str (rdi) into bss_scratch() NUL-terminated.
+    // ---- 44: __mn_read_file(rdi=path_str -> rax=Vec<u8>) ----
+    syms = c::set_at(syms, 44, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rm(t, 1, 7, 0);
+    t = mov_rm(t, 6, 7, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_ri(t, 7, bss_scratch());
+    t = push_r(t, 1);
+    t = rep_movsb(t);
+    t = pop_r(t, 1);
+    t = mov_ri(t, 8, 0); t = mov_b_mr(t, 7, 0, 8); // NUL
+    // openat(AT_FDCWD=-100, scratch, O_RDONLY=0, 0)
+    t = mov_ri(t, 0, 257); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 2, 0); t = mov_ri(t, 10, 0); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0);
+    let rf_ok = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 7, 7); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, rf_ok, c::len(t));
+    t = mov_rr(t, 3, 0); // rbx = fd
+    // Start with 1 MiB capacity buffer (auto-doubled if file > 1 MiB).
+    t = mov_ri(t, 12, 1048576); // cap
+    t = mov_ri(t, 13, 0);       // len
+    t = mov_ri(t, 7, 1048616);  // 1 MiB + 40
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = mov_rr(t, 14, 0);       // r14 = hdr
+    t = lea_rm(t, 1, 14, 32);
+    t = mov_mr(t, 14, 16, 1);
+    let rf_lp = c::len(t);
+    t = mov_rr(t, 2, 12); t = alu_rr(t, 41, 2, 13); // avail = cap - len
+    t = alu_ri(t, 7, 2, 0);
+    let rf_avail = c::len(t) + 2; t = jcc_rel_ph(t, 143);
+    // Double buffer!
+    t = push_r(t, 14); t = shift_ri(t, 4, 12, 1);
+    t = mov_rr(t, 7, 12); t = alu_ri(t, 0, 7, 40);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = pop_r(t, 14);
+    t = lea_rm(t, 7, 0, 40);
+    t = mov_rm(t, 6, 14, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_rr(t, 1, 13);
+    t = push_r(t, 0); t = rep_movsb(t); t = pop_r(t, 0);
+    t = mov_rr(t, 14, 0); t = lea_rm(t, 1, 14, 32); t = mov_mr(t, 14, 16, 1);
+    t = mov_rr(t, 2, 12); t = alu_rr(t, 41, 2, 13);
+    t = patch_rel32(t, rf_avail, c::len(t));
+    t = mov_rm(t, 6, 14, 16); t = alu_ri(t, 0, 6, 8); t = alu_rr(t, 1, 6, 13);
+    t = mov_ri(t, 0, 0); t = mov_rr(t, 7, 3); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0);
+    let rf_dn = c::len(t) + 2; t = jcc_rel_ph(t, 142); // <= 0 done
+    t = alu_rr(t, 1, 13, 0);
+    let rf_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, rf_bk, rf_lp);
+    t = patch_rel32(t, rf_dn, c::len(t));
+    t = mov_ri(t, 0, 3); t = mov_rr(t, 7, 3); t = syscall(t); // close
+    t = mov_rm(t, 1, 14, 16);
+    t = mov_mr(t, 14, 0, 13); t = mov_mr(t, 14, 8, 12); t = mov_mi32(t, 14, 24, 0); t = mov_mr(t, 1, 0, 13);
+    t = mov_rr(t, 0, 14);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 45: __mn_write_file(rdi=path_str, rsi=bvec -> rax=0|1) ----
+    syms = c::set_at(syms, 45, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 12, 6); // bvec
+    t = mov_rm(t, 1, 7, 0);
+    t = mov_rm(t, 6, 7, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_ri(t, 7, bss_scratch());
+    t = rep_movsb(t);
+    t = mov_ri(t, 8, 0); t = mov_b_mr(t, 7, 0, 8);
+    // Check if data starts with \x7fELF (0x464c457f) -> mode 0o755 (493) else 0o644 (420).
+    t = mov_ri(t, 14, 420);
+    t = mov_rm(t, 10, 12, 0); t = alu_ri(t, 7, 10, 4);
+    let wf_ne = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    t = mov_rm(t, 11, 12, 16);
+    t = mov_zb_rm(t, 8, 11, 8);  t = alu_ri(t, 7, 8, 127); let wf_n1 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_zb_rm(t, 8, 11, 9);  t = alu_ri(t, 7, 8, 69);  let wf_n2 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_zb_rm(t, 8, 11, 10); t = alu_ri(t, 7, 8, 76);  let wf_n3 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_zb_rm(t, 8, 11, 11); t = alu_ri(t, 7, 8, 70);  let wf_n4 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_ri(t, 14, 493); // 0o755!
+    t = patch_rel32(t, wf_ne, c::len(t)); t = patch_rel32(t, wf_n1, c::len(t));
+    t = patch_rel32(t, wf_n2, c::len(t)); t = patch_rel32(t, wf_n3, c::len(t)); t = patch_rel32(t, wf_n4, c::len(t));
+    // openat(-100, scratch, O_WRONLY|O_CREAT|O_TRUNC=577, mode)
+    t = mov_ri(t, 0, 257); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 2, 577); t = mov_rr(t, 10, 14); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0);
+    let wf_fail = c::len(t) + 2; t = jcc_rel_ph(t, 140);
+    t = mov_rr(t, 3, 0);
+    t = mov_rm(t, 13, 12, 0); // rem
+    t = mov_rm(t, 12, 12, 16); t = alu_ri(t, 0, 12, 8); // ptr
+    let wf_lp = c::len(t);
+    t = alu_ri(t, 7, 13, 0);
+    let wf_dn = c::len(t) + 2; t = jcc_rel_ph(t, 142);
+    t = mov_ri(t, 0, 1); t = mov_rr(t, 7, 3); t = mov_rr(t, 6, 12); t = mov_rr(t, 2, 13); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0);
+    let wf_err = c::len(t) + 2; t = jcc_rel_ph(t, 142);
+    t = alu_rr(t, 1, 12, 0); t = alu_rr(t, 41, 13, 0);
+    let wf_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, wf_bk, wf_lp);
+    t = patch_rel32(t, wf_dn, c::len(t));
+    t = mov_ri(t, 0, 3); t = mov_rr(t, 7, 3); t = syscall(t);
+    // If ELF, chmod(path, 0o755) so overwriting an existing non-exec file also becomes executable!
+    t = alu_ri(t, 7, 14, 493);
+    let wf_nc = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_ri(t, 0, 90); t = mov_ri(t, 7, bss_scratch()); t = mov_ri(t, 6, 493); t = syscall(t);
+    t = patch_rel32(t, wf_nc, c::len(t));
+    t = mov_ri(t, 0, 1);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+    t = patch_rel32(t, wf_err, c::len(t));
+    t = mov_ri(t, 0, 3); t = mov_rr(t, 7, 3); t = syscall(t);
+    t = patch_rel32(t, wf_fail, c::len(t));
+    t = mov_ri(t, 0, 0);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 46: __mn_fs_exists(rdi=path_str -> rax=0|1) ----
+    syms = c::set_at(syms, 46, c::len(t));
+    t = mov_rm(t, 1, 7, 0); t = mov_rm(t, 6, 7, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_ri(t, 7, bss_scratch()); t = rep_movsb(t);
+    t = mov_ri(t, 8, 0); t = mov_b_mr(t, 7, 0, 8);
+    // newfstatat(-100, scratch, scratch+1024, AT_SYMLINK_NOFOLLOW=256)
+    t = mov_ri(t, 0, 262); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch());
+    t = mov_ri(t, 2, bss_scratch() + 1024); t = mov_ri(t, 10, 256); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0); t = setcc_al(t, 148); t = ret(t); // sete
+
+    // ---- 47: __mn_fs_remove(rdi=path_str -> rax=0|1) ----
+    syms = c::set_at(syms, 47, c::len(t));
+    t = mov_rm(t, 1, 7, 0); t = mov_rm(t, 6, 7, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_ri(t, 7, bss_scratch()); t = rep_movsb(t);
+    t = mov_ri(t, 8, 0); t = mov_b_mr(t, 7, 0, 8);
+    t = mov_ri(t, 0, 263); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 2, 0); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0); let rm_ok = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 0, -21); let rm_no = c::len(t) + 2; t = jcc_rel_ph(t, 133); // -EISDIR -> retry AT_REMOVEDIR
+    t = mov_ri(t, 0, 263); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 2, 512); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0); let rm_ok2 = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = patch_rel32(t, rm_no, c::len(t)); t = mov_ri(t, 0, 0); t = ret(t);
+    t = patch_rel32(t, rm_ok, c::len(t)); t = patch_rel32(t, rm_ok2, c::len(t)); t = mov_ri(t, 0, 1); t = ret(t);
+
+    // ---- 48: __mn_fs_mkdir(rdi=path_str -> rax=0|1) (creates parents recursively!) ----
+    syms = c::set_at(syms, 48, c::len(t));
+    t = mov_rm(t, 1, 7, 0); t = mov_rm(t, 6, 7, 16); t = alu_ri(t, 0, 6, 8);
+    t = mov_ri(t, 7, bss_scratch()); t = push_r(t, 1); t = rep_movsb(t); t = pop_r(t, 1);
+    t = mov_ri(t, 8, 0); t = mov_b_mr(t, 7, 0, 8);
+    t = mov_ri(t, 9, 1);
+    let mk_lp = c::len(t);
+    t = alu_rr(t, 57, 9, 1);
+    let mk_end = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 10, bss_scratch()); t = alu_rr(t, 1, 10, 9);
+    t = mov_zb_rm(t, 8, 10, 0); t = alu_ri(t, 7, 8, 47);
+    let mk_sk = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_ri(t, 8, 0); t = mov_b_mr(t, 10, 0, 8);
+    t = push_r(t, 1); t = push_r(t, 9); t = push_r(t, 10);
+    t = mov_ri(t, 0, 258); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 2, 493); t = syscall(t);
+    t = pop_r(t, 10); t = pop_r(t, 9); t = pop_r(t, 1);
+    t = mov_ri(t, 8, 47); t = mov_b_mr(t, 10, 0, 8);
+    t = patch_rel32(t, mk_sk, c::len(t));
+    t = alu_ri(t, 0, 9, 1);
+    let mk_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, mk_bk, mk_lp);
+    t = patch_rel32(t, mk_end, c::len(t));
+    t = mov_ri(t, 0, 258); t = mov_ri(t, 7, -100); t = mov_ri(t, 6, bss_scratch()); t = mov_ri(t, 2, 493); t = syscall(t);
+    t = alu_ri(t, 7, 0, 0); let mk_ok = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 0, -17); let mk_ok2 = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = mov_ri(t, 0, 0); t = ret(t);
+    t = patch_rel32(t, mk_ok, c::len(t)); t = patch_rel32(t, mk_ok2, c::len(t)); t = mov_ri(t, 0, 1); t = ret(t);
+
+    // ---- 49: __mn_args(-> rax=Vec<u8>) ('\n'-separated argv[1..argc-1]) ----
+    syms = c::set_at(syms, 49, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = load_abs(t, 3, bss_argc());
+    t = load_abs(t, 12, bss_argv());
+    t = mov_ri(t, 7, 0); fx = rt_call(t, fx, 4); t = call_ph(t);
+    t = mov_rr(t, 13, 0); // out bvec
+    t = mov_ri(t, 14, 1); // i = 1
+    let ag_lp = c::len(t);
+    t = alu_rr(t, 57, 14, 3);
+    let ag_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = alu_ri(t, 7, 14, 1);
+    let ag_nsep = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = mov_rr(t, 7, 13); t = mov_ri(t, 6, 10); fx = rt_call(t, fx, 6); t = call_ph(t);
+    t = mov_rr(t, 13, 0);
+    t = patch_rel32(t, ag_nsep, c::len(t));
+    // Push bytes of argv[i] until NUL
+    t = mov_rr(t, 10, 14); t = shift_ri(t, 4, 10, 3); t = alu_rr(t, 1, 10, 12);
+    t = mov_rm(t, 1, 10, 0); // ptr
+    let ag_ch = c::len(t);
+    t = mov_zb_rm(t, 6, 1, 0);
+    t = alu_ri(t, 7, 6, 0);
+    let ag_cd = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = push_r(t, 1); t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 7, 13); fx = rt_call(t, fx, 6); t = call_ph(t);
+    t = mov_rr(t, 13, 0);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 1);
+    t = alu_ri(t, 0, 1, 1);
+    let ag_cb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, ag_cb, ag_ch);
+    t = patch_rel32(t, ag_cd, c::len(t));
+    t = alu_ri(t, 0, 14, 1);
+    let ag_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, ag_bk, ag_lp);
+    t = patch_rel32(t, ag_dn, c::len(t));
+    t = mov_rr(t, 0, 13);
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 50: __mn_exit(rdi=code) ----
+    syms = c::set_at(syms, 50, c::len(t));
+    t = mov_ri(t, 0, 231); t = syscall(t);
+
+    // ---- 51: __mn_clock_ns(-> rax) ----
+    syms = c::set_at(syms, 51, c::len(t));
+    t = mov_ri(t, 0, 228); t = mov_ri(t, 7, 1); t = mov_ri(t, 6, bss_scratch()); t = syscall(t);
+    t = mov_ri(t, 10, bss_scratch());
+    t = mov_rm(t, 0, 10, 0);
+    t = mov_ri(t, 1, 1000000000);
+    t = imul_rr(t, 0, 1);
+    t = mov_rm(t, 2, 10, 8);
+    t = alu_rr(t, 1, 0, 2); t = ret(t);
+
+    // ---- 52: __mn_unix_ms(-> rax) ----
+    syms = c::set_at(syms, 52, c::len(t));
+    t = mov_ri(t, 0, 228); t = mov_ri(t, 7, 0); t = mov_ri(t, 6, bss_scratch()); t = syscall(t);
+    t = mov_ri(t, 10, bss_scratch());
+    t = mov_rm(t, 0, 10, 0); t = mov_ri(t, 1, 1000); t = imul_rr(t, 0, 1);
+    t = push_r(t, 0);
+    t = mov_rm(t, 0, 10, 8); t = cqo(t); t = mov_ri(t, 1, 1000000); t = idiv_r(t, 1);
+    t = pop_r(t, 1); t = alu_rr(t, 1, 0, 1); t = ret(t);
+
+    // ---- 53: __mn_entropy_i64(-> rax) ----
+    syms = c::set_at(syms, 53, c::len(t));
+    t = mov_ri(t, 0, 318); t = mov_ri(t, 7, bss_scratch()); t = mov_ri(t, 6, 8); t = mov_ri(t, 2, 0); t = syscall(t);
+    t = load_abs(t, 0, bss_scratch()); t = ret(t);
+
+    // ---- 54: __mn_tensor_new(rdi=rows, rsi=cols -> rax) ----
+    // Header 24 bytes: [rows, cols, data_ptr]
+    syms = c::set_at(syms, 54, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6);
+    t = mov_rr(t, 7, 3); t = imul_rr(t, 7, 12); t = shift_ri(t, 4, 7, 3); t = alu_ri(t, 0, 7, 24);
+    fx = rt_call(t, fx, 2); t = call_ph(t);
+    t = lea_rm(t, 1, 0, 24);
+    t = mov_mr(t, 0, 0, 3); t = mov_mr(t, 0, 8, 12); t = mov_mr(t, 0, 16, 1);
+    t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 55: __mn_tensor_matmul(rdi=a, rsi=b -> rax) ----
+    syms = c::set_at(syms, 55, c::len(t));
+    t = mov_rm(t, 10, 7, 8); // c0
+    t = mov_rm(t, 11, 6, 0); // r1
+    t = alu_rr(t, 57, 10, 11);
+    let tm_ok = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = mov_ri(t, 7, 8); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, tm_ok, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14); t = push_r(t, 15);
+    t = alu_ri(t, 5, 4, 8);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6);
+    t = mov_rm(t, 7, 3, 0);  // r0
+    t = mov_rm(t, 6, 12, 8); // c1
+    fx = rt_call(t, fx, 54); t = call_ph(t);
+    t = push_r(t, 0); // [rsp] = out tensor
+    t = mov_rm(t, 13, 3, 0); // r0
+    t = mov_rm(t, 14, 12, 8); // c1
+    t = mov_rm(t, 15, 3, 8); // c0
+    t = mov_ri(t, 7, 0); // ri
+    let tm_ri = c::len(t);
+    t = alu_rr(t, 57, 7, 13); let tm_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 6, 0); // ci
+    let tm_ci = c::len(t);
+    t = alu_rr(t, 57, 6, 14); let tm_cid = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 11, 0); t = movq_xr(t, 0, 11); // acc = 0.0
+    t = mov_ri(t, 2, 0); // ki
+    let tm_ki = c::len(t);
+    t = alu_rr(t, 57, 2, 15); let tm_kid = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    // a[ri*c0 + ki]
+    t = mov_rr(t, 1, 7); t = imul_rr(t, 1, 15); t = alu_rr(t, 1, 1, 2); t = shift_ri(t, 4, 1, 3);
+    t = mov_rm(t, 10, 3, 16); t = alu_rr(t, 1, 1, 10); t = mov_rm(t, 10, 1, 0); t = movq_xr(t, 1, 10);
+    // b[ki*c1 + ci]
+    t = mov_rr(t, 1, 2); t = imul_rr(t, 1, 14); t = alu_rr(t, 1, 1, 6); t = shift_ri(t, 4, 1, 3);
+    t = mov_rm(t, 10, 12, 16); t = alu_rr(t, 1, 1, 10); t = mov_rm(t, 10, 1, 0); t = movq_xr(t, 2, 10);
+    t = sse_sd(t, 89, 1, 2); t = sse_sd(t, 88, 0, 1);
+    t = alu_ri(t, 0, 2, 1);
+    let tm_kb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, tm_kb, tm_ki);
+    t = patch_rel32(t, tm_kid, c::len(t));
+    // out[ri*c1 + ci] = acc
+    t = mov_rm(t, 0, 4, 0); t = mov_rm(t, 10, 0, 16);
+    t = mov_rr(t, 1, 7); t = imul_rr(t, 1, 14); t = alu_rr(t, 1, 1, 6); t = shift_ri(t, 4, 1, 3);
+    t = alu_rr(t, 1, 1, 10); t = movq_rx(t, 11, 0); t = mov_mr(t, 1, 0, 11);
+    t = alu_ri(t, 0, 6, 1);
+    let tm_cb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, tm_cb, tm_ci);
+    t = patch_rel32(t, tm_cid, c::len(t));
+    t = alu_ri(t, 0, 7, 1);
+    let tm_rb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, tm_rb, tm_ri);
+    t = patch_rel32(t, tm_dn, c::len(t));
+    t = pop_r(t, 0);
+    t = alu_ri(t, 0, 4, 8);
+    t = pop_r(t, 15); t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 56: __mn_tensor_elem(rdi=a, rsi=b, rdx=op(0=add,1=sub,2=mul) -> rax) ----
+    syms = c::set_at(syms, 56, c::len(t));
+    t = mov_rm(t, 10, 7, 0); t = mov_rm(t, 11, 6, 0); t = alu_rr(t, 57, 10, 11);
+    let te_b1 = c::len(t) + 2; t = jcc_rel_ph(t, 133);
+    t = mov_rm(t, 10, 7, 8); t = mov_rm(t, 11, 6, 8); t = alu_rr(t, 57, 10, 11);
+    let te_ok = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = patch_rel32(t, te_b1, c::len(t));
+    t = mov_ri(t, 7, 8); fx = rt_call(t, fx, 1); t = call_ph(t);
+    t = patch_rel32(t, te_ok, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 3, 7); t = mov_rr(t, 12, 6); t = mov_rr(t, 13, 2);
+    t = mov_rm(t, 7, 3, 0); t = mov_rm(t, 6, 3, 8);
+    t = mov_rr(t, 14, 7); t = imul_rr(t, 14, 6);
+    fx = rt_call(t, fx, 54); t = call_ph(t);
+    t = mov_rm(t, 7, 3, 16); t = mov_rm(t, 6, 12, 16); t = mov_rm(t, 1, 0, 16);
+    t = mov_ri(t, 2, 0);
+    let te_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 14); let te_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 10, 7, 0); t = movq_xr(t, 0, 10);
+    t = mov_rm(t, 10, 6, 0); t = movq_xr(t, 1, 10);
+    t = alu_ri(t, 7, 13, 0); let te_a = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = alu_ri(t, 7, 13, 1); let te_s = c::len(t) + 2; t = jcc_rel_ph(t, 132);
+    t = sse_sd(t, 89, 0, 1); let te_j1 = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, te_a, c::len(t)); t = sse_sd(t, 88, 0, 1); let te_j2 = c::len(t) + 1; t = jmp_rel_ph(t);
+    t = patch_rel32(t, te_s, c::len(t)); t = sse_sd(t, 92, 0, 1);
+    t = patch_rel32(t, te_j1, c::len(t)); t = patch_rel32(t, te_j2, c::len(t));
+    t = movq_rx(t, 10, 0); t = mov_mr(t, 1, 0, 10);
+    t = alu_ri(t, 0, 7, 8); t = alu_ri(t, 0, 6, 8); t = alu_ri(t, 0, 1, 8); t = alu_ri(t, 0, 2, 1);
+    let te_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, te_bk, te_lp);
+    t = patch_rel32(t, te_dn, c::len(t));
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 57: __mn_tensor_transpose(rdi=a -> rax) ----
+    syms = c::set_at(syms, 57, c::len(t));
+    t = push_r(t, 3); t = push_r(t, 12); t = push_r(t, 13); t = push_r(t, 14);
+    t = mov_rr(t, 3, 7);
+    t = mov_rm(t, 12, 3, 0); t = mov_rm(t, 13, 3, 8);
+    t = mov_rr(t, 7, 13); t = mov_rr(t, 6, 12);
+    fx = rt_call(t, fx, 54); t = call_ph(t);
+    t = mov_ri(t, 7, 0);
+    let tt_r = c::len(t);
+    t = alu_rr(t, 57, 7, 12); let tt_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_ri(t, 6, 0);
+    let tt_c = c::len(t);
+    t = alu_rr(t, 57, 6, 13); let tt_cd = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rr(t, 1, 7); t = imul_rr(t, 1, 13); t = alu_rr(t, 1, 1, 6); t = shift_ri(t, 4, 1, 3);
+    t = mov_rm(t, 10, 3, 16); t = alu_rr(t, 1, 1, 10); t = mov_rm(t, 14, 1, 0);
+    t = mov_rr(t, 1, 6); t = imul_rr(t, 1, 12); t = alu_rr(t, 1, 1, 7); t = shift_ri(t, 4, 1, 3);
+    t = mov_rm(t, 10, 0, 16); t = alu_rr(t, 1, 1, 10); t = mov_mr(t, 1, 0, 14);
+    t = alu_ri(t, 0, 6, 1);
+    let tt_cb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, tt_cb, tt_c);
+    t = patch_rel32(t, tt_cd, c::len(t));
+    t = alu_ri(t, 0, 7, 1);
+    let tt_rb = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, tt_rb, tt_r);
+    t = patch_rel32(t, tt_dn, c::len(t));
+    t = pop_r(t, 14); t = pop_r(t, 13); t = pop_r(t, 12); t = pop_r(t, 3); t = ret(t);
+
+    // ---- 58: __mn_tensor_sum(rdi=a -> rax=f64_bits) ----
+    syms = c::set_at(syms, 58, c::len(t));
+    t = mov_rm(t, 1, 7, 0); t = mov_rm(t, 2, 7, 8); t = imul_rr(t, 1, 2);
+    t = mov_rm(t, 6, 7, 16);
+    t = mov_ri(t, 10, 0); t = movq_xr(t, 0, 10);
+    t = mov_ri(t, 2, 0);
+    let ts_lp = c::len(t);
+    t = alu_rr(t, 57, 2, 1); let ts_dn = c::len(t) + 2; t = jcc_rel_ph(t, 141);
+    t = mov_rm(t, 10, 6, 0); t = movq_xr(t, 1, 10); t = sse_sd(t, 88, 0, 1);
+    t = alu_ri(t, 0, 6, 8); t = alu_ri(t, 0, 2, 1);
+    let ts_bk = c::len(t) + 1; t = jmp_rel_ph(t); t = patch_rel32(t, ts_bk, ts_lp);
+    t = patch_rel32(t, ts_dn, c::len(t));
+    t = movq_rx(t, 0, 0); t = ret(t);
+
+    // ---- 59: __mn_print_tensor(rdi=a) ----
+    syms = c::set_at(syms, 59, c::len(t));
+    t = push_r(t, 7); t = alu_ri(t, 5, 4, 8);
+    fx = rt_call(t, fx, 58); t = call_ph(t);
+    t = mov_rr(t, 7, 0);
+    fx = rt_call(t, fx, 37); t = call_ph(t);
+    t = alu_ri(t, 0, 4, 8); t = pop_r(t, 7); t = ret(t);
+
+    // ---- 60: __mn_math_sqrt(rdi=f64_bits -> rax=f64_bits) ----
+    syms = c::set_at(syms, 60, c::len(t));
+    t = movq_xr(t, 0, 7); t = sse_sd(t, 81, 0, 0); t = movq_rx(t, 0, 0); t = ret(t);
+
+    // Append embedded constant strings right after runtime code and patch their movabs immediates.
+    let mut s_offs: Vec<i64> = c::vector([]);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_ov);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_dz);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_ix);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_ty);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_as);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_io);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_sh);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_u8);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_tr_gn);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_true);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_false);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_none);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_some);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_ok);
+    s_offs = c::push(s_offs, tv + c::len(t)); t = c::append(t, msg_err);
+    // Pad runtime end to 16-byte alignment so user functions start aligned.
+    t = a::push_zeroes(t, a::align_up(c::len(t), 16) - c::len(t));
+
+    // Patch all embedded string movabs immediates (little-endian u64 at fixup offset).
+    let mut sfi = 0;
+    while sfi < c::len(str_fixups) {
+        let mo = a::gi(str_fixups, sfi);
+        let sid = a::gi(str_fixups, sfi + 1);
+        let va = a::gi(s_offs, sid);
+        let mut bi = 0;
+        let mut vv = va;
+        while bi < 8 {
+            t = c::set_at(t, mo + bi, a::imod(vv, 256));
+            vv = a::idiv_floor(vv, 256);
+            bi = bi + 1;
+        }
+        sfi = sfi + 2;
+    }
+
+    // Patch all internal runtime call/jmp fixups.
+    let mut fi = 0;
+    while fi < c::len(fx) {
+        let doff = a::gi(fx, fi);
+        let sid = a::gi(fx, fi + 1);
+        t = patch_rel32(t, doff, a::gi(syms, sid));
+        fi = fi + 2;
+    }
+
+    // Suppress unused helper warnings mentally; pack return header + syms + text bytes.
+    let mut out: Vec<i64> = c::vector([c::len(t), main_call_disp, 64]);
+    out = c::append(out, syms);
+    let mut bi = 0;
+    while bi < c::len(t) {
+        out = c::push(out, a::gu(t, bi));
+        bi = bi + 1;
+    }
+    return out;
+}

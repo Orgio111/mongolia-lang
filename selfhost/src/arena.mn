@@ -1,0 +1,424 @@
+module arena;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+
+// Byte / integer / IEEE-754 / LEB128 / FNV-1a helpers for the self-hosted compiler.
+
+pub fn gi(v: Vec<i64>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(v, i), 0);
+}
+
+pub fn gu(v: Vec<u8>, i: i64) -> i64 {
+    return e::unwrap_or(c::get(v, i), 0);
+}
+
+pub fn imod(a: i64, m: i64) -> i64 {
+    let q = a / m;
+    let mut r = a - q * m;
+    if r < 0 {
+        r = r + m;
+    }
+    return r;
+}
+
+pub fn idiv_floor(a: i64, m: i64) -> i64 {
+    let q = a / m;
+    let r = a - q * m;
+    if r < 0 {
+        return q - 1;
+    }
+    return q;
+}
+
+pub fn byte_of_shift(v: i64, shift_bytes: i64) -> i64 {
+    let mut x = v;
+    let mut k = 0;
+    while k < shift_bytes {
+        x = idiv_floor(x, 256);
+        k = k + 1;
+    }
+    return imod(x, 256);
+}
+
+pub fn push_u16_le(out: Vec<u8>, v: i64) -> Vec<u8> {
+    let mut o = out;
+    o = c::push(o, imod(v, 256));
+    o = c::push(o, imod(idiv_floor(v, 256), 256));
+    return o;
+}
+
+pub fn push_u32_le(out: Vec<u8>, v: i64) -> Vec<u8> {
+    let mut o = out;
+    let mut x = v;
+    o = c::push(o, imod(x, 256));
+    x = idiv_floor(x, 256);
+    o = c::push(o, imod(x, 256));
+    x = idiv_floor(x, 256);
+    o = c::push(o, imod(x, 256));
+    x = idiv_floor(x, 256);
+    o = c::push(o, imod(x, 256));
+    return o;
+}
+
+pub fn push_u64_le(out: Vec<u8>, v: i64) -> Vec<u8> {
+    let mut o = out;
+    let mut x = v;
+    let mut k = 0;
+    while k < 8 {
+        o = c::push(o, imod(x, 256));
+        x = idiv_floor(x, 256);
+        k = k + 1;
+    }
+    return o;
+}
+
+pub fn push_u32_be(out: Vec<u8>, v: i64) -> Vec<u8> {
+    let mut o = out;
+    o = c::push(o, byte_of_shift(v, 3));
+    o = c::push(o, byte_of_shift(v, 2));
+    o = c::push(o, byte_of_shift(v, 1));
+    o = c::push(o, byte_of_shift(v, 0));
+    return o;
+}
+
+pub fn u32_le_bytes(v: i64) -> Vec<u8> {
+    let mut o: Vec<u8> = c::byte_vec();
+    let mut x = v;
+    o = c::push(o, imod(x, 256));
+    x = idiv_floor(x, 256);
+    o = c::push(o, imod(x, 256));
+    x = idiv_floor(x, 256);
+    o = c::push(o, imod(x, 256));
+    x = idiv_floor(x, 256);
+    o = c::push(o, imod(x, 256));
+    return o;
+}
+
+pub fn u64_le_bytes(v: i64) -> Vec<u8> {
+    let mut o: Vec<u8> = c::byte_vec();
+    let mut x = v;
+    let mut k = 0;
+    while k < 8 {
+        o = c::push(o, imod(x, 256));
+        x = idiv_floor(x, 256);
+        k = k + 1;
+    }
+    return o;
+}
+
+pub fn u16_le_bytes(v: i64) -> Vec<u8> {
+    let mut o: Vec<u8> = c::byte_vec();
+    o = c::push(o, imod(v, 256));
+    o = c::push(o, imod(idiv_floor(v, 256), 256));
+    return o;
+}
+
+pub fn read_u32_le(buf: Vec<u8>, off: i64) -> i64 {
+    let b0 = gu(buf, off);
+    let b1 = gu(buf, off + 1);
+    let b2 = gu(buf, off + 2);
+    let b3 = gu(buf, off + 3);
+    return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216;
+}
+
+pub fn uleb128_bytes(v: i64) -> Vec<u8> {
+    let mut o: Vec<u8> = c::byte_vec();
+    let mut x = v;
+    if x == 0 {
+        o = c::push(o, 0);
+        return o;
+    }
+    while x > 0 {
+        let low = imod(x, 128);
+        x = x / 128;
+        if x > 0 {
+            o = c::push(o, low + 128);
+        } else {
+            o = c::push(o, low);
+        }
+    }
+    return o;
+}
+
+pub fn sleb128_bytes(v: i64) -> Vec<u8> {
+    let mut o: Vec<u8> = c::byte_vec();
+    let mut x = v;
+    let mut done = false;
+    while !done {
+        let byte = imod(x, 128);
+        x = idiv_floor(x, 128);
+        let sign_set = byte >= 64;
+        if (x == 0 && !sign_set) || (x == -1 && sign_set) {
+            o = c::push(o, byte);
+            done = true;
+        } else {
+            o = c::push(o, byte + 128);
+        }
+    }
+    return o;
+}
+
+pub fn str_to_bytes(text: string) -> Vec<u8> {
+    let n = s::bytes(text);
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut i = 0;
+    while i < n {
+        out = c::push(out, e::unwrap_or(s::byte_at(text, i), 0));
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn bytes_eq(a: Vec<u8>, b: Vec<u8>) -> bool {
+    let n = c::len(a);
+    if n != c::len(b) {
+        return false;
+    }
+    let mut i = 0;
+    while i < n {
+        if gu(a, i) != gu(b, i) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn slice_eq_str(buf: Vec<u8>, off: i64, len: i64, lit: string) -> bool {
+    let ln = s::bytes(lit);
+    if len != ln {
+        return false;
+    }
+    let mut i = 0;
+    while i < ln {
+        if gu(buf, off + i) != e::unwrap_or(s::byte_at(lit, i), -1) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn int_to_bytes(n: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = c::byte_vec();
+    if n == 0 {
+        out = c::push(out, 48);
+        return out;
+    }
+    let mut neg = false;
+    let mut v = n;
+    if v == -9223372036854775807 - 1 {
+        return str_to_bytes("-9223372036854775808");
+    }
+    if v < 0 {
+        neg = true;
+        v = 0 - v;
+    }
+    let mut rev: Vec<u8> = c::byte_vec();
+    while v > 0 {
+        let d = v - (v / 10) * 10;
+        rev = c::push(rev, 48 + d);
+        v = v / 10;
+    }
+    if neg {
+        out = c::push(out, 45);
+    }
+    let mut i = c::len(rev) - 1;
+    while i >= 0 {
+        out = c::push(out, gu(rev, i));
+        i = i - 1;
+    }
+    return out;
+}
+
+pub fn parse_i64_slice(buf: Vec<u8>, off: i64, len: i64) -> i64 {
+    let mut i = 0;
+    let mut neg = false;
+    if len > 0 && gu(buf, off) == 45 {
+        neg = true;
+        i = 1;
+    }
+    let mut acc = 0;
+    while i < len {
+        let d = gu(buf, off + i) - 48;
+        if d >= 0 && d <= 9 {
+            // Handle INT64_MIN safely without signed overflow on the positive accumulator.
+            if neg {
+                acc = acc * 10 - d;
+            } else {
+                acc = acc * 10 + d;
+            }
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+pub fn pow2_i64(exp: i64) -> i64 {
+    let mut acc = 1;
+    let mut i = 0;
+    while i < exp {
+        acc = acc * 2;
+        i = i + 1;
+    }
+    return acc;
+}
+
+// Convert non-negative decimal float bytes ("12.34") into exact IEEE-754 f64 bit pattern (i64).
+// Uses exact integer mantissa normalization (no f64 rounding drift for typical literals).
+pub fn parse_f64_bits_slice(buf: Vec<u8>, off: i64, len: i64) -> i64 {
+    let mut int_part = 0;
+    let mut frac_part = 0;
+    let mut frac_div = 1;
+    let mut seen_dot = false;
+    let mut i = 0;
+    let mut neg = false;
+    if len > 0 && gu(buf, off) == 45 {
+        neg = true;
+        i = 1;
+    }
+    while i < len {
+        let b = gu(buf, off + i);
+        if b == 46 {
+            seen_dot = true;
+        } else if b >= 48 && b <= 57 {
+            let d = b - 48;
+            if !seen_dot {
+                if int_part < 1000000000000000 {
+                    int_part = int_part * 10 + d;
+                }
+            } else if frac_div < 1000000000000 {
+                frac_part = frac_part * 10 + d;
+                frac_div = frac_div * 10;
+            }
+        }
+        i = i + 1;
+    }
+    if int_part == 0 && frac_part == 0 {
+        if neg {
+            return -9223372036854775807 - 1;
+        }
+        return 0;
+    }
+    // Compute exact normalized binary fraction: num / den where num = int_part * frac_div + frac_part, den = frac_div.
+    // Find exponent e such that 1.0 <= (num/den) * 2^(-e) < 2.0.
+    let mut num = int_part * frac_div + frac_part;
+    let mut den = frac_div;
+    // Keep num and den within 2^59 to prevent i64 overflow during scaling.
+    let limit = 1152921504606846976 / 4;
+    let mut exp = 0;
+    while num >= den * 2 {
+        if den <= limit {
+            den = den * 2;
+        } else {
+            num = num / 2;
+        }
+        exp = exp + 1;
+    }
+    while num < den {
+        if num <= limit {
+            num = num * 2;
+        } else {
+            den = den / 2;
+        }
+        exp = exp - 1;
+    }
+    // Now den <= num < 2 * den. Remove implicit leading 1 bit and extract 52 mantissa bits.
+    let mut rem = num - den;
+    let mut mant = 0;
+    let mut bit = 0;
+    while bit < 52 {
+        if rem > limit {
+            rem = rem / 2;
+            den = den / 2;
+        }
+        rem = rem * 2;
+        mant = mant * 2;
+        if rem >= den {
+            rem = rem - den;
+            mant = mant + 1;
+        }
+        bit = bit + 1;
+    }
+    // Round to nearest (half-up for ties).
+    if rem * 2 >= den {
+        mant = mant + 1;
+        if mant == 4503599627370496 {
+            mant = 0;
+            exp = exp + 1;
+        }
+    }
+    let biased = exp + 1023;
+    let mut bits = biased * 4503599627370496 + mant;
+    if neg {
+        bits = bits + (-9223372036854775807 - 1);
+    }
+    return bits;
+}
+
+// Deterministic 62-bit dual-lane hash (safe from signed i64 overflow in all stages).
+pub fn digest_bytes(data: Vec<u8>) -> i64 {
+    let mut h1 = 2166136261;
+    let mut h2 = 5381;
+    let n = c::len(data);
+    let mut i = 0;
+    while i < n {
+        let b = gu(data, i);
+        h1 = imod(h1 * 131 + b + 17, 2147483647);
+        h2 = imod(h2 * 65599 + b + 31, 2147483629);
+        i = i + 1;
+    }
+    return h1 * 2147483648 + h2;
+}
+
+pub fn digest_hex(h: i64) -> Vec<u8> {
+    let digits = str_to_bytes("0123456789abcdef");
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut shift = 15;
+    while shift >= 0 {
+        let mut x = h;
+        let mut k = 0;
+        while k < shift {
+            x = idiv_floor(x, 16);
+            k = k + 1;
+        }
+        let nib = imod(x, 16);
+        out = c::push(out, gu(digits, nib));
+        shift = shift - 1;
+    }
+    return out;
+}
+
+pub fn align_up(v: i64, a: i64) -> i64 {
+    let rem = imod(v, a);
+    if rem == 0 {
+        return v;
+    }
+    return v + (a - rem);
+}
+
+pub fn bytes_push_str(out: Vec<u8>, text: string) -> Vec<u8> {
+    let mut o = out;
+    let n = s::bytes(text);
+    let mut i = 0;
+    while i < n {
+        o = c::push(o, e::unwrap_or(s::byte_at(text, i), 0));
+        i = i + 1;
+    }
+    return o;
+}
+
+pub fn bytes_push_slice(out: Vec<u8>, src: Vec<u8>, off: i64, len: i64) -> Vec<u8> {
+    return c::append(out, c::slice(src, off, off + len));
+}
+
+pub fn push_zeroes(out: Vec<u8>, count: i64) -> Vec<u8> {
+    let mut o = out;
+    let mut i = 0;
+    while i < count {
+        o = c::push(o, 0);
+        i = i + 1;
+    }
+    return o;
+}

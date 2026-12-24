@@ -1,0 +1,21 @@
+module std::device;
+import std::hardware as hw;
+
+pub fn cpu_cores() -> i64 {
+    return hw::cores();
+}
+pub fn has_avx2() -> bool {
+    return hw::avx2();
+}
+pub fn has_fma() -> bool {
+    return hw::fma();
+}
+pub fn has_avx_vnni() -> bool {
+    return hw::avx_vnni();
+}
+pub fn gpu_name() -> string {
+    return hw::gpu_name();
+}
+pub fn has_cuda_compiler() -> bool {
+    return hw::nvcc();
+}

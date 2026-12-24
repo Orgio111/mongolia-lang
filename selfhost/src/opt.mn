@@ -1,0 +1,401 @@
+module opt;
+import std::collections as c;
+import std::error as e;
+import arena as a;
+import mir_ssa as mr;
+
+// MIR/SSA Optimizer (U15):
+//   1. Constant propagation & checked constant folding (i64, bool).
+//   2. Algebraic identities (x+0, 0+x, x-0, x*1, 1*x, x*0, 0*x).
+//   3. Constant branch folding (BR(const, T, F) -> JMP).
+//   4. Unreachable basic-block pruning per function.
+//   5. Conservative whole-function Dead-Code Elimination (DCE) on unused pure ops.
+// Preserves short-circuit / match skip ranges (ops 50, 51, 52, 53) strictly untouched.
+
+fn is_pure_dce_op(op: i64) -> bool {
+    return op == 1 || op == 2 || op == 3 || op == 4 || op == 5
+        || op == 15
+        || (op >= 16 && op <= 21);
+}
+
+fn add_safe(x: i64, y: i64) -> bool {
+    if y > 0 {
+        if x > 9223372036854775807 - y { return false; }
+    }
+    if y < 0 {
+        if x < (-9223372036854775807 - 1) - y { return false; }
+    }
+    return true;
+}
+
+fn sub_safe(x: i64, y: i64) -> bool {
+    if y < 0 {
+        if x > 9223372036854775807 + y { return false; }
+    }
+    if y > 0 {
+        if x < (-9223372036854775807 - 1) + y { return false; }
+    }
+    return true;
+}
+
+fn mul_safe(x: i64, y: i64) -> bool {
+    if x == 0 || y == 0 { return true; }
+    if x > 0 {
+        if y > 0 {
+            if x > 9223372036854775807 / y { return false; }
+        } else if y < -1 {
+            if y < (-9223372036854775807 - 1) / x { return false; }
+        }
+    } else {
+        if y < 0 {
+            if x < 9223372036854775807 / y { return false; }
+        } else if x < -1 {
+            if x < (-9223372036854775807 - 1) / y { return false; }
+        }
+    }
+    return true;
+}
+
+fn fill_vec(n: i64, val: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < n {
+        out = c::push(out, val);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn get_slot(v: Vec<i64>, s: i64) -> i64 {
+    if s < 0 || s >= c::len(v) { return 0; }
+    return a::gi(v, s);
+}
+
+fn set_slot(v: Vec<i64>, s: i64, val: i64) -> Vec<i64> {
+    if s < 0 || s >= c::len(v) { return v; }
+    return c::set_at(v, s, val);
+}
+
+pub fn optimize_mir(mir: Vec<i64>) -> Vec<i64> {
+    let fcount = mr::fn_count(mir);
+    let bcount = mr::bb_count(mir);
+    let icount = mr::inst_count(mir);
+    let scount = mr::str_count(mir);
+    let splen = mr::str_pool_len(mir);
+    let elen = mr::extra_len(mir);
+    let fbase = mr::fn_base(mir);
+    let bbase = mr::bb_base(mir);
+    let ibase = mr::inst_base(mir);
+    let stbase = mr::str_tab_base(mir);
+    let spbase = mr::str_pool_base(mir);
+    let exbase = mr::extra_base(mir);
+
+    let mut fns = c::slice(mir, fbase, fbase + fcount * 8);
+    let mut bbs = c::slice(mir, bbase, bbase + bcount * 6);
+    let mut insts = c::slice(mir, ibase, ibase + icount * 6);
+    let str_tab = c::slice(mir, stbase, stbase + scount * 2);
+    let str_pool = c::slice(mir, spbase, spbase + splen);
+    let extra = c::slice(mir, exbase, exbase + elen);
+
+    // Pass 1: per-basic-block constant propagation, folding, algebraic simplification, branch folding.
+    let mut fi = 0;
+    while fi < fcount {
+        let fb = fi * 8;
+        let lcnt = a::gi(fns, fb + 4);
+        let f_bb_start = a::gi(fns, fb + 5);
+        let f_bb_cnt = a::gi(fns, fb + 6);
+        let mut bi = 0;
+        while bi < f_bb_cnt {
+            let bidx = f_bb_start + bi;
+            let bb_off = bidx * 6;
+            let istart = a::gi(bbs, bb_off);
+            let icnt = a::gi(bbs, bb_off + 1);
+            // Skip constant folding inside blocks containing skip-range markers (50..53)
+            // so relative skip counts stay exact!
+            let mut has_skip = false;
+            let mut k = 0;
+            while k < icnt {
+                let op = a::gi(insts, (istart + k) * 6);
+                if op >= 50 && op <= 53 {
+                    has_skip = true;
+                }
+                k = k + 1;
+            }
+            if !has_skip {
+                let mut ckind = fill_vec(lcnt + 1, 0);
+                let mut cval = fill_vec(lcnt + 1, 0);
+                k = 0;
+                while k < icnt {
+                    let io = (istart + k) * 6;
+                    let op = a::gi(insts, io);
+                    let dst = a::gi(insts, io + 1);
+                    let a0 = a::gi(insts, io + 2);
+                    let a1 = a::gi(insts, io + 3);
+                    let ty = a::gi(insts, io + 5);
+                    if op == 1 {
+                        ckind = set_slot(ckind, dst, 1);
+                        cval = set_slot(cval, dst, a0);
+                    } else if op == 2 {
+                        ckind = set_slot(ckind, dst, 2);
+                        cval = set_slot(cval, dst, a0);
+                    } else if op == 5 {
+                        let sk = get_slot(ckind, a0);
+                        if sk == 1 || sk == 2 {
+                            let sv = get_slot(cval, a0);
+                            insts = c::set_at(insts, io, sk);
+                            insts = c::set_at(insts, io + 2, sv);
+                            ckind = set_slot(ckind, dst, sk);
+                            cval = set_slot(cval, dst, sv);
+                        } else {
+                            ckind = set_slot(ckind, dst, 0);
+                        }
+                    } else if (op == 10 || op == 11 || op == 12 || op == 13) && ty == 1 {
+                        let k0 = get_slot(ckind, a0);
+                        let k1 = get_slot(ckind, a1);
+                        let v0 = get_slot(cval, a0);
+                        let v1 = get_slot(cval, a1);
+                        if k0 == 1 && k1 == 1 {
+                            let mut folded = false;
+                            let mut fv = 0;
+                            if op == 10 && add_safe(v0, v1) { fv = v0 + v1; folded = true; }
+                            else if op == 11 && sub_safe(v0, v1) { fv = v0 - v1; folded = true; }
+                            else if op == 12 && mul_safe(v0, v1) { fv = v0 * v1; folded = true; }
+                            else if op == 13 && v1 != 0 && !(v0 == -9223372036854775807 - 1 && v1 == -1) {
+                                fv = v0 / v1; folded = true;
+                            }
+                            if folded {
+                                insts = c::set_at(insts, io, 1);
+                                insts = c::set_at(insts, io + 2, fv);
+                                insts = c::set_at(insts, io + 3, 0);
+                                ckind = set_slot(ckind, dst, 1);
+                                cval = set_slot(cval, dst, fv);
+                            } else {
+                                ckind = set_slot(ckind, dst, 0);
+                            }
+                        } else if op == 10 && k1 == 1 && v1 == 0 {
+                            insts = c::set_at(insts, io, 5);
+                            insts = c::set_at(insts, io + 3, 0);
+                            ckind = set_slot(ckind, dst, 0);
+                        } else if op == 10 && k0 == 1 && v0 == 0 {
+                            insts = c::set_at(insts, io, 5);
+                            insts = c::set_at(insts, io + 2, a1);
+                            insts = c::set_at(insts, io + 3, 0);
+                            ckind = set_slot(ckind, dst, 0);
+                        } else if op == 11 && k1 == 1 && v1 == 0 {
+                            insts = c::set_at(insts, io, 5);
+                            insts = c::set_at(insts, io + 3, 0);
+                            ckind = set_slot(ckind, dst, 0);
+                        } else if op == 12 && k1 == 1 && v1 == 1 {
+                            insts = c::set_at(insts, io, 5);
+                            insts = c::set_at(insts, io + 3, 0);
+                            ckind = set_slot(ckind, dst, 0);
+                        } else if op == 12 && k0 == 1 && v0 == 1 {
+                            insts = c::set_at(insts, io, 5);
+                            insts = c::set_at(insts, io + 2, a1);
+                            insts = c::set_at(insts, io + 3, 0);
+                            ckind = set_slot(ckind, dst, 0);
+                        } else if op == 12 && ((k0 == 1 && v0 == 0) || (k1 == 1 && v1 == 0)) {
+                            insts = c::set_at(insts, io, 1);
+                            insts = c::set_at(insts, io + 2, 0);
+                            insts = c::set_at(insts, io + 3, 0);
+                            ckind = set_slot(ckind, dst, 1);
+                            cval = set_slot(cval, dst, 0);
+                        } else {
+                            ckind = set_slot(ckind, dst, 0);
+                        }
+                    } else if op == 14 && ty == 1 {
+                        let k0 = get_slot(ckind, a0);
+                        let v0 = get_slot(cval, a0);
+                        if k0 == 1 && v0 != -9223372036854775807 - 1 {
+                            insts = c::set_at(insts, io, 1);
+                            insts = c::set_at(insts, io + 2, 0 - v0);
+                            ckind = set_slot(ckind, dst, 1);
+                            cval = set_slot(cval, dst, 0 - v0);
+                        } else {
+                            ckind = set_slot(ckind, dst, 0);
+                        }
+                    } else if op == 15 {
+                        let k0 = get_slot(ckind, a0);
+                        let v0 = get_slot(cval, a0);
+                        if k0 == 2 {
+                            let mut nv = 1;
+                            if v0 != 0 { nv = 0; }
+                            insts = c::set_at(insts, io, 2);
+                            insts = c::set_at(insts, io + 2, nv);
+                            ckind = set_slot(ckind, dst, 2);
+                            cval = set_slot(cval, dst, nv);
+                        } else {
+                            ckind = set_slot(ckind, dst, 0);
+                        }
+                    } else if op >= 16 && op <= 21 && (ty == 1 || ty == 3) {
+                        let k0 = get_slot(ckind, a0);
+                        let k1 = get_slot(ckind, a1);
+                        let v0 = get_slot(cval, a0);
+                        let v1 = get_slot(cval, a1);
+                        if k0 == k1 && (k0 == 1 || k0 == 2) {
+                            let mut bv = false;
+                            if op == 16 { bv = v0 < v1; }
+                            else if op == 17 { bv = v0 <= v1; }
+                            else if op == 18 { bv = v0 > v1; }
+                            else if op == 19 { bv = v0 >= v1; }
+                            else if op == 20 { bv = v0 == v1; }
+                            else { bv = v0 != v1; }
+                            let mut res = 0;
+                            if bv { res = 1; }
+                            insts = c::set_at(insts, io, 2);
+                            insts = c::set_at(insts, io + 2, res);
+                            insts = c::set_at(insts, io + 3, 0);
+                            insts = c::set_at(insts, io + 5, 3);
+                            ckind = set_slot(ckind, dst, 2);
+                            cval = set_slot(cval, dst, res);
+                        } else {
+                            ckind = set_slot(ckind, dst, 0);
+                        }
+                    } else if op != 31 && op != 42 && op != 43 {
+                        ckind = set_slot(ckind, dst, 0);
+                    }
+                    k = k + 1;
+                }
+                // Constant branch folding: BR(const_bool, T, F) -> JMP.
+                let term = a::gi(bbs, bb_off + 2);
+                if term == 1 {
+                    let cslot = a::gi(bbs, bb_off + 3);
+                    let ck = get_slot(ckind, cslot);
+                    if ck == 2 {
+                        let cv = get_slot(cval, cslot);
+                        let mut tgt = a::gi(bbs, bb_off + 5);
+                        if cv != 0 { tgt = a::gi(bbs, bb_off + 4); }
+                        bbs = c::set_at(bbs, bb_off + 2, 0);
+                        bbs = c::set_at(bbs, bb_off + 3, tgt);
+                        bbs = c::set_at(bbs, bb_off + 4, 0);
+                        bbs = c::set_at(bbs, bb_off + 5, 0);
+                    }
+                }
+            }
+            bi = bi + 1;
+        }
+        // Pass 2: unreachable basic-block pruning per function.
+        if f_bb_cnt > 1 {
+            let mut reach = fill_vec(f_bb_cnt + 1, 0);
+            let mut queue: Vec<i64> = c::vector([f_bb_start]);
+            reach = set_slot(reach, 0, 1);
+            let mut qi = 0;
+            while qi < c::len(queue) {
+                let u = a::gi(queue, qi);
+                qi = qi + 1;
+                let uoff = u * 6;
+                let top = a::gi(bbs, uoff + 2);
+                if top == 0 {
+                    let t0 = a::gi(bbs, uoff + 3);
+                    if get_slot(reach, t0 - f_bb_start) == 0 {
+                        reach = set_slot(reach, t0 - f_bb_start, 1);
+                        queue = c::push(queue, t0);
+                    }
+                } else if top == 1 {
+                    let t0 = a::gi(bbs, uoff + 4);
+                    let t1 = a::gi(bbs, uoff + 5);
+                    if get_slot(reach, t0 - f_bb_start) == 0 {
+                        reach = set_slot(reach, t0 - f_bb_start, 1);
+                        queue = c::push(queue, t0);
+                    }
+                    if get_slot(reach, t1 - f_bb_start) == 0 {
+                        reach = set_slot(reach, t1 - f_bb_start, 1);
+                        queue = c::push(queue, t1);
+                    }
+                }
+            }
+            bi = 0;
+            while bi < f_bb_cnt {
+                let bidx = f_bb_start + bi;
+                if get_slot(reach, bi) == 0 {
+                    bbs = c::set_at(bbs, bidx * 6 + 1, 0);
+                    bbs = c::set_at(bbs, bidx * 6 + 2, 3);
+                }
+                bi = bi + 1;
+            }
+        }
+        // Pass 3: conservative whole-function DCE (skip blocks with skip-range markers 50..53).
+        let mut used = fill_vec(lcnt + 1, 0);
+        bi = 0;
+        while bi < f_bb_cnt {
+            let bidx = f_bb_start + bi;
+            let bb_off = bidx * 6;
+            let istart = a::gi(bbs, bb_off);
+            let icnt = a::gi(bbs, bb_off + 1);
+            let top = a::gi(bbs, bb_off + 2);
+            if top == 1 || top == 2 {
+                used = set_slot(used, a::gi(bbs, bb_off + 3), 1);
+            }
+            let mut k = 0;
+            while k < icnt {
+                let io = (istart + k) * 6;
+                let op = a::gi(insts, io);
+                let dst = a::gi(insts, io + 1);
+                let a0 = a::gi(insts, io + 2);
+                let a1 = a::gi(insts, io + 3);
+                let a2 = a::gi(insts, io + 4);
+                if op == 5 || op == 6 || op == 14 || op == 15 || op == 22 || op == 23
+                    || op == 39 || op == 40 || op == 44 || op == 50 || op == 51 || op == 52 {
+                    used = set_slot(used, a0, 1);
+                    if op == 52 { used = set_slot(used, dst, 1); }
+                } else if (op >= 10 && op <= 21) || op == 34 || op == 35 || op == 36 || op == 37 {
+                    used = set_slot(used, a0, 1);
+                    used = set_slot(used, a1, 1);
+                } else if op == 31 || op == 42 || op == 43 {
+                    used = set_slot(used, a0, 1);
+                } else if op == 30 || op == 32 || op == 38 {
+                    let mut ai = 0;
+                    while ai < a2 {
+                        used = set_slot(used, a::gi(extra, a1 + ai), 1);
+                        ai = ai + 1;
+                    }
+                } else if op == 41 {
+                    let mut ai = 0;
+                    while ai < a1 {
+                        used = set_slot(used, a::gi(extra, a0 + ai), 1);
+                        ai = ai + 1;
+                    }
+                } else if op == 33 {
+                    let mut ai = 0;
+                    while ai < a0 * a1 {
+                        used = set_slot(used, a::gi(extra, a2 + ai), 1);
+                        ai = ai + 1;
+                    }
+                }
+                k = k + 1;
+            }
+            bi = bi + 1;
+        }
+        // Replace unused pure instructions with NOP (op = 0) so BB offsets stay intact and codegen skips them.
+        bi = 0;
+        while bi < f_bb_cnt {
+            let bidx = f_bb_start + bi;
+            let bb_off = bidx * 6;
+            let istart = a::gi(bbs, bb_off);
+            let icnt = a::gi(bbs, bb_off + 1);
+            let mut has_skip = false;
+            let mut k = 0;
+            while k < icnt {
+                let op = a::gi(insts, (istart + k) * 6);
+                if op >= 50 && op <= 53 { has_skip = true; }
+                k = k + 1;
+            }
+            if !has_skip {
+                k = 0;
+                while k < icnt {
+                    let io = (istart + k) * 6;
+                    let op = a::gi(insts, io);
+                    let dst = a::gi(insts, io + 1);
+                    if is_pure_dce_op(op) && get_slot(used, dst) == 0 {
+                        insts = c::set_at(insts, io, 0); // NOP
+                    }
+                    k = k + 1;
+                }
+            }
+            bi = bi + 1;
+        }
+        fi = fi + 1;
+    }
+
+    return mr::pack_mir(mr::entry_fn(mir), fns, bbs, insts, str_tab, str_pool, extra);
+}

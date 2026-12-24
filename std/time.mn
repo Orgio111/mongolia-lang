@@ -1,0 +1,15 @@
+module std::time;
+
+pub fn now_ns() -> i64 {
+    return std::time::monotonic_ns();
+}
+pub fn now_ms() -> i64 {
+    return std::time::unix_ms();
+}
+pub fn elapsed_ns(start_ns: i64, end_ns: i64) -> i64 {
+    if end_ns < start_ns { return 0; }
+    return end_ns - start_ns;
+}
+pub fn elapsed_ms(start_ns: i64, end_ns: i64) -> i64 {
+    return elapsed_ns(start_ns, end_ns) / 1000000;
+}

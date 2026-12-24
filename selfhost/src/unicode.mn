@@ -1,0 +1,353 @@
+module unicode;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+import arena as a;
+
+// Full UTF-8 codec, XID classification, NFC composition, script check,
+// confusable homoglyph skeleton, and bilingual Mongolian->English keyword table.
+
+// Returns [codepoint, next_pos, err] where err == 0 ok, 1 invalid UTF-8.
+pub fn decode_utf8(src: Vec<u8>, pos: i64) -> Vec<i64> {
+    let n = c::len(src);
+    if pos >= n {
+        return c::vector([0, pos, 1]);
+    }
+    let b0 = a::gu(src, pos);
+    if b0 < 128 {
+        return c::vector([b0, pos + 1, 0]);
+    }
+    if b0 >= 194 && b0 <= 223 {
+        if pos + 1 >= n {
+            return c::vector([0, pos + 1, 1]);
+        }
+        let b1 = a::gu(src, pos + 1);
+        if b1 < 128 || b1 > 191 {
+            return c::vector([0, pos + 1, 1]);
+        }
+        let cp = (b0 - 192) * 64 + (b1 - 128);
+        return c::vector([cp, pos + 2, 0]);
+    }
+    if b0 >= 224 && b0 <= 239 {
+        if pos + 2 >= n {
+            return c::vector([0, pos + 1, 1]);
+        }
+        let b1 = a::gu(src, pos + 1);
+        let b2 = a::gu(src, pos + 2);
+        if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 {
+            return c::vector([0, pos + 1, 1]);
+        }
+        let cp = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128);
+        if cp < 2048 || (cp >= 55296 && cp <= 57343) {
+            return c::vector([0, pos + 1, 1]);
+        }
+        return c::vector([cp, pos + 3, 0]);
+    }
+    if b0 >= 240 && b0 <= 244 {
+        if pos + 3 >= n {
+            return c::vector([0, pos + 1, 1]);
+        }
+        let b1 = a::gu(src, pos + 1);
+        let b2 = a::gu(src, pos + 2);
+        let b3 = a::gu(src, pos + 3);
+        if b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191 || b3 < 128 || b3 > 191 {
+            return c::vector([0, pos + 1, 1]);
+        }
+        let cp = (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128);
+        if cp < 65536 || cp > 1114111 {
+            return c::vector([0, pos + 1, 1]);
+        }
+        return c::vector([cp, pos + 4, 0]);
+    }
+    return c::vector([0, pos + 1, 1]);
+}
+
+pub fn encode_utf8_cp(cp: i64) -> Vec<u8> {
+    let mut o: Vec<u8> = c::byte_vec();
+    if cp < 128 {
+        o = c::push(o, cp);
+    } else if cp < 2048 {
+        o = c::push(o, 192 + cp / 64);
+        o = c::push(o, 128 + a::imod(cp, 64));
+    } else if cp < 65536 {
+        o = c::push(o, 224 + cp / 4096);
+        o = c::push(o, 128 + a::imod(cp / 64, 64));
+        o = c::push(o, 128 + a::imod(cp, 64));
+    } else {
+        o = c::push(o, 240 + cp / 262144);
+        o = c::push(o, 128 + a::imod(cp / 4096, 64));
+        o = c::push(o, 128 + a::imod(cp / 64, 64));
+        o = c::push(o, 128 + a::imod(cp, 64));
+    }
+    return o;
+}
+
+pub fn is_unicode_ws(cp: i64) -> bool {
+    return cp == 32 || cp == 9 || cp == 10 || cp == 13 || cp == 11 || cp == 12
+        || cp == 133 || cp == 160 || cp == 5760
+        || (cp >= 8192 && cp <= 8202)
+        || cp == 8232 || cp == 8233 || cp == 8239 || cp == 8287 || cp == 12288;
+}
+
+pub fn is_xid_start(cp: i64) -> bool {
+    if cp == 95 { return true; }
+    if cp >= 65 && cp <= 90 { return true; }
+    if cp >= 97 && cp <= 122 { return true; }
+    // Latin-1 / Extended Latin letters (excluding multiplication/division signs).
+    if cp >= 192 && cp <= 214 { return true; }
+    if cp >= 216 && cp <= 246 { return true; }
+    if cp >= 248 && cp <= 591 { return true; }
+    // Greek & Coptic.
+    if cp >= 913 && cp <= 1023 { return true; }
+    // Cyrillic & Cyrillic Supplement (includes Mongolian Ө U+04E8, ө U+04E9, Ү U+04AE, ү U+04AF).
+    if cp >= 1024 && cp <= 1327 { return true; }
+    // CJK Unified Ideographs.
+    if cp >= 19968 && cp <= 40959 { return true; }
+    return false;
+}
+
+pub fn is_combining_mark(cp: i64) -> bool {
+    return cp >= 768 && cp <= 879;
+}
+
+pub fn is_xid_continue(cp: i64) -> bool {
+    if cp >= 48 && cp <= 57 { return true; }
+    if is_xid_start(cp) { return true; }
+    if is_combining_mark(cp) { return true; }
+    return false;
+}
+
+// Canonical NFC composition for common Latin + Cyrillic combining pairs.
+fn compose_pair(base: i64, mark: i64) -> i64 {
+    if mark == 768 {
+        if base == 65 { return 192; }
+        if base == 69 { return 200; }
+        if base == 73 { return 204; }
+        if base == 79 { return 210; }
+        if base == 85 { return 217; }
+        if base == 97 { return 224; }
+        if base == 101 { return 232; }
+        if base == 105 { return 236; }
+        if base == 111 { return 242; }
+        if base == 117 { return 249; }
+    } else if mark == 769 {
+        if base == 65 { return 193; }
+        if base == 69 { return 201; }
+        if base == 73 { return 205; }
+        if base == 79 { return 211; }
+        if base == 85 { return 218; }
+        if base == 89 { return 221; }
+        if base == 97 { return 225; }
+        if base == 101 { return 233; }
+        if base == 105 { return 237; }
+        if base == 111 { return 243; }
+        if base == 117 { return 250; }
+        if base == 121 { return 253; }
+    } else if mark == 770 {
+        if base == 65 { return 194; }
+        if base == 69 { return 202; }
+        if base == 73 { return 206; }
+        if base == 79 { return 212; }
+        if base == 85 { return 219; }
+        if base == 97 { return 226; }
+        if base == 101 { return 234; }
+        if base == 105 { return 238; }
+        if base == 111 { return 244; }
+        if base == 117 { return 251; }
+    } else if mark == 771 {
+        if base == 65 { return 195; }
+        if base == 78 { return 209; }
+        if base == 79 { return 213; }
+        if base == 97 { return 227; }
+        if base == 110 { return 241; }
+        if base == 111 { return 245; }
+    } else if mark == 774 {
+        // Cyrillic И/и + breve -> Й/й, У/у + breve -> Ў/ў.
+        if base == 1048 { return 1049; }
+        if base == 1080 { return 1081; }
+        if base == 1059 { return 1038; }
+        if base == 1091 { return 1118; }
+    } else if mark == 776 {
+        // Latin + diaeresis & Cyrillic Е/е + diaeresis -> Ё/ё.
+        if base == 65 { return 196; }
+        if base == 69 { return 203; }
+        if base == 73 { return 207; }
+        if base == 79 { return 214; }
+        if base == 85 { return 220; }
+        if base == 97 { return 228; }
+        if base == 101 { return 235; }
+        if base == 105 { return 239; }
+        if base == 111 { return 246; }
+        if base == 117 { return 252; }
+        if base == 121 { return 255; }
+        if base == 1045 { return 1025; }
+        if base == 1077 { return 1105; }
+    }
+    return -1;
+}
+
+pub fn normalize_nfc_cps(cps: Vec<i64>) -> Vec<i64> {
+    let n = c::len(cps);
+    let mut out: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < n {
+        let cp = a::gi(cps, i);
+        if c::len(out) > 0 && is_combining_mark(cp) {
+            let prev = a::gi(out, c::len(out) - 1);
+            let comp = compose_pair(prev, cp);
+            if comp >= 0 {
+                out = c::set_at(out, c::len(out) - 1, comp);
+                i = i + 1;
+                // Keep looping to handle chained marks.
+            } else {
+                out = c::push(out, cp);
+                i = i + 1;
+            }
+        } else {
+            out = c::push(out, cp);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+// 0=Common, 1=Latin, 2=Cyrillic
+pub fn script_of(cp: i64) -> i64 {
+    if (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || (cp >= 192 && cp <= 591) {
+        return 1;
+    }
+    if cp >= 1024 && cp <= 1327 {
+        return 2;
+    }
+    return 0;
+}
+
+pub fn has_mixed_scripts(cps: Vec<i64>) -> bool {
+    let mut latin = false;
+    let mut cyr = false;
+    let n = c::len(cps);
+    let mut i = 0;
+    while i < n {
+        let sc = script_of(a::gi(cps, i));
+        if sc == 1 { latin = true; }
+        if sc == 2 { cyr = true; }
+        if latin && cyr {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn skeleton_cp(cp: i64) -> i64 {
+    if cp == 1040 { return 65; }  // А -> A
+    if cp == 1042 { return 66; }  // В -> B
+    if cp == 1045 { return 69; }  // Е -> E
+    if cp == 1050 { return 75; }  // К -> K
+    if cp == 1052 { return 77; }  // М -> M
+    if cp == 1053 { return 72; }  // Н -> H
+    if cp == 1054 { return 79; }  // О -> O
+    if cp == 1056 { return 80; }  // Р -> P
+    if cp == 1057 { return 67; }  // С -> C
+    if cp == 1058 { return 84; }  // Т -> T
+    if cp == 1061 { return 88; }  // Х -> X
+    if cp == 1072 { return 97; }  // а -> a
+    if cp == 1077 { return 101; } // е -> e
+    if cp == 1086 { return 111; } // о -> o
+    if cp == 1088 { return 112; } // р -> p
+    if cp == 1089 { return 99; }  // с -> c
+    if cp == 1091 { return 121; } // у -> y
+    if cp == 1093 { return 120; } // х -> x
+    return cp;
+}
+
+pub fn confusable_skeleton(cps: Vec<i64>) -> Vec<u8> {
+    let mut out: Vec<u8> = c::byte_vec();
+    let n = c::len(cps);
+    let mut i = 0;
+    while i < n {
+        out = c::append(out, encode_utf8_cp(skeleton_cp(a::gi(cps, i))));
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn cps_to_utf8(cps: Vec<i64>) -> Vec<u8> {
+    let mut out: Vec<u8> = c::byte_vec();
+    let n = c::len(cps);
+    let mut i = 0;
+    while i < n {
+        out = c::append(out, encode_utf8_cp(a::gi(cps, i)));
+        i = i + 1;
+    }
+    return out;
+}
+
+// Dual-script Mongolian Cyrillic -> canonical English keyword mapping.
+pub fn canonical_word(word: Vec<u8>) -> Vec<u8> {
+    let n = c::len(word);
+    if n == 0 {
+        return word;
+    }
+    let b0 = a::gu(word, 0);
+    if b0 < 128 {
+        return word;
+    }
+    let w = s::from_bytes(word);
+    if w == "функц" { return a::str_to_bytes("fn"); }
+    if w == "хувьсагч" { return a::str_to_bytes("let"); }
+    if w == "өөрчлөгдөх" { return a::str_to_bytes("mut"); }
+    if w == "тогтмол" { return a::str_to_bytes("const"); }
+    if w == "хэрэв" { return a::str_to_bytes("if"); }
+    if w == "үгүйбол" { return a::str_to_bytes("else"); }
+    if w == "давтах" { return a::str_to_bytes("loop"); }
+    if w == "зуур" { return a::str_to_bytes("while"); }
+    if w == "бүр" { return a::str_to_bytes("for"); }
+    if w == "дотор" { return a::str_to_bytes("in"); }
+    if w == "буцаах" { return a::str_to_bytes("return"); }
+    if w == "зогсох" { return a::str_to_bytes("break"); }
+    if w == "үргэлжлэх" { return a::str_to_bytes("continue"); }
+    if w == "бүтэц" { return a::str_to_bytes("struct"); }
+    if w == "тоочилт" { return a::str_to_bytes("enum"); }
+    if w == "шинж" { return a::str_to_bytes("trait"); }
+    if w == "хэрэгжүүлэх" { return a::str_to_bytes("impl"); }
+    if w == "импорт" { return a::str_to_bytes("import"); }
+    if w == "шилжүүлэх" { return a::str_to_bytes("move"); }
+    if w == "нийтийн" { return a::str_to_bytes("pub"); }
+    if w == "үнэн" { return a::str_to_bytes("true"); }
+    if w == "худал" { return a::str_to_bytes("false"); }
+    if w == "хэвлэх" { return a::str_to_bytes("print"); }
+    if w == "Тензор" { return a::str_to_bytes("Tensor"); }
+    if w == "уламжлал" { return a::str_to_bytes("grad"); }
+    if w == "бодит16" { return a::str_to_bytes("f16"); }
+    if w == "бодит32" { return a::str_to_bytes("f32"); }
+    if w == "бодит64" { return a::str_to_bytes("f64"); }
+    if w == "бф16" { return a::str_to_bytes("bf16"); }
+    if w == "бүхэл8" { return a::str_to_bytes("i8"); }
+    if w == "бүхэл16" { return a::str_to_bytes("i16"); }
+    if w == "бүхэл32" { return a::str_to_bytes("i32"); }
+    if w == "бүхэл64" { return a::str_to_bytes("i64"); }
+    if w == "бүхэл8у" { return a::str_to_bytes("u8"); }
+    if w == "бүхэл16у" { return a::str_to_bytes("u16"); }
+    if w == "бүхэл32у" { return a::str_to_bytes("u32"); }
+    if w == "бүхэл64у" { return a::str_to_bytes("u64"); }
+    if w == "логик" { return a::str_to_bytes("bool"); }
+    if w == "мөр" { return a::str_to_bytes("string"); }
+    if w == "модуль" { return a::str_to_bytes("module"); }
+    if w == "гэж" { return a::str_to_bytes("as"); }
+    if w == "тааруулах" { return a::str_to_bytes("match"); }
+    return word;
+}
+
+pub fn is_reserved_word(w: string) -> bool {
+    return w == "fn" || w == "let" || w == "mut" || w == "const"
+        || w == "if" || w == "else" || w == "loop" || w == "while"
+        || w == "for" || w == "in" || w == "return" || w == "break"
+        || w == "continue" || w == "move" || w == "struct" || w == "enum"
+        || w == "trait" || w == "impl" || w == "import" || w == "pub"
+        || w == "true" || w == "false" || w == "print" || w == "Tensor"
+        || w == "grad" || w == "f16" || w == "f32" || w == "f64"
+        || w == "bf16" || w == "i8" || w == "i16" || w == "i32"
+        || w == "i64" || w == "u8" || w == "u16" || w == "u32"
+        || w == "u64" || w == "bool" || w == "string";
+}
