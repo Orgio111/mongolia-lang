@@ -1,0 +1,865 @@
+module codegen_x86_64;
+import std::collections as c;
+import std::error as e;
+import arena as a;
+import mir_ssa as mr;
+import elf_linker as el;
+import runtime_native as rt;
+
+// Direct x86-64 System V AMD64 Native Code Generator (U11).
+// Emits static zero-libc ELF64 executables via elf_linker::emit_elf64_exec
+// and relocatable ELF64 .o objects via elf_linker::emit_elf64_rel.
+// Features:
+//   - 16-byte stack alignment before every call
+//   - Arbitrary parameter counts (> 6 args passed on stack at [rbp + 16 + (k-6)*8])
+//   - Checked i64 overflow/neg/div0/INT64_MIN/-1 traps
+//   - IEEE-754 SSE2 f64 ops + NaN-safe ucomisd comparisons
+//   - Byte-content string == / != / < / <= / > / >=
+//   - Alias-safe O(1) set_at_cow + O(1) amortized push/append COW runtime calls
+//   - Short-circuit && / || (ops 50/51) and match (ops 52/53) skip patching
+
+fn slot_disp(slot: i64) -> i64 {
+    return 0 - (slot + 1) * 8;
+}
+
+fn load_slot(t: Vec<u8>, reg: i64, slot: i64) -> Vec<u8> {
+    return rt::mov_rm(t, reg, 5, slot_disp(slot));
+}
+
+fn store_slot(t: Vec<u8>, slot: i64, reg: i64) -> Vec<u8> {
+    return rt::mov_mr(t, 5, slot_disp(slot), reg);
+}
+
+fn mark_shared_if_vec(t: Vec<u8>, reg: i64, ty: i64) -> Vec<u8> {
+    if ty != 5 && ty != 6 { return t; }
+    let mut o = rt::alu_ri(t, 7, reg, 0);
+    let sk = c::len(o) + 2;
+    o = rt::jcc_rel_ph(o, 132); // je skip if null
+    o = rt::mov_mi32(o, reg, 24, 1);
+    return rt::patch_rel32(o, sk, c::len(o));
+}
+
+fn arg_reg(idx: i64) -> i64 {
+    if idx == 0 { return 7; } // rdi
+    if idx == 1 { return 6; } // rsi
+    if idx == 2 { return 2; } // rdx
+    if idx == 3 { return 1; } // rcx
+    if idx == 4 { return 8; } // r8
+    return 9;                 // r9
+}
+
+fn is_vec_ty(ty: i64) -> bool {
+    return ty == 5 || ty == 6;
+}
+
+fn emit_mir_x86_64(mir: Vec<i64>, emit_rel: bool) -> Vec<u8> {
+    let fcount = mr::fn_count(mir);
+    let entry = mr::entry_fn(mir);
+    let fbase = mr::fn_base(mir);
+    let bbase = mr::bb_base(mir);
+    let ibase = mr::inst_base(mir);
+    let exbase = mr::extra_base(mir);
+    let scount = mr::str_count(mir);
+
+    let mut t: Vec<u8> = c::byte_vec();
+    let mut rt_syms: Vec<i64> = c::vector([]);
+    let mut main_call_disp = 0;
+    if !emit_rel {
+        let rt_blob = rt::emit_runtime();
+        let rt_len = a::gi(rt_blob, 0);
+        main_call_disp = a::gi(rt_blob, 1);
+        let n_rs = a::gi(rt_blob, 2);
+        rt_syms = c::slice(rt_blob, 3, 3 + n_rs);
+        let off0 = 3 + n_rs;
+        let mut bi = 0;
+        while bi < rt_len {
+            t = c::push(t, a::gi(rt_blob, off0 + bi));
+            bi = bi + 1;
+        }
+    } else {
+        let mut zi = 0;
+        while zi < 64 { rt_syms = c::push(rt_syms, 0); zi = zi + 1; }
+    }
+
+    let mut fn_offs: Vec<i64> = c::vector([]);
+    let mut fi = 0;
+    while fi < fcount { fn_offs = c::push(fn_offs, 0); fi = fi + 1; }
+
+    let mut call_fx: Vec<i64> = c::vector([]);   // [disp_off, fn_id]
+    let mut rt_fx: Vec<i64> = c::vector([]);     // [disp_off, rt_id]
+    let mut ro_fx: Vec<i64> = c::vector([]);     // [imm64_off, str_id]
+    let mut sym_offs: Vec<i64> = c::vector([]);  // [name_off, text_off]
+    let mut sym_names: Vec<u8> = c::byte_vec();
+
+    if !emit_rel {
+        // Add _start symbol
+        sym_offs = c::push(sym_offs, c::len(sym_names));
+        sym_offs = c::push(sym_offs, 0);
+        sym_names = a::bytes_push_str(sym_names, "_start");
+        sym_names = c::push(sym_names, 0);
+    }
+
+    fi = 0;
+    while fi < fcount {
+        let fn_start_off = c::len(t);
+        fn_offs = c::set_at(fn_offs, fi, fn_start_off);
+        let fb = fbase + fi * 8;
+        let name_sid = a::gi(mir, fb);
+        let pc = a::gi(mir, fb + 1);
+        let pty_off = a::gi(mir, fb + 2);
+        let lcnt = a::gi(mir, fb + 4);
+        let bb_start = a::gi(mir, fb + 5);
+        let bb_cnt = a::gi(mir, fb + 6);
+
+        let fn_nm = mr::get_str_bytes(mir, name_sid);
+        sym_offs = c::push(sym_offs, c::len(sym_names));
+        sym_offs = c::push(sym_offs, fn_start_off);
+        sym_names = c::append(sym_names, fn_nm);
+        sym_names = c::push(sym_names, 0);
+
+        // Compute static slot types for accurate Vec/String/Float dispatch.
+        let mut slot_ty: Map<i64, i64> = c::map();
+        let mut pi = 0;
+        while pi < pc {
+            slot_ty = c::put(slot_ty, pi, a::gi(mir, exbase + pty_off + pi));
+            pi = pi + 1;
+        }
+        let mut bi = 0;
+        while bi < bb_cnt {
+            let bo = bbase + (bb_start + bi) * 6;
+            let ist = a::gi(mir, bo);
+            let icn = a::gi(mir, bo + 1);
+            let mut k = 0;
+            while k < icn {
+                let io = ibase + (ist + k) * 6;
+                let op = a::gi(mir, io);
+                let dst = a::gi(mir, io + 1);
+                let a0 = a::gi(mir, io + 2);
+                let ty = a::gi(mir, io + 5);
+                if op == 1 { slot_ty = c::put(slot_ty, dst, 1); }
+                else if op == 2 { slot_ty = c::put(slot_ty, dst, 3); }
+                else if op == 3 { slot_ty = c::put(slot_ty, dst, 4); }
+                else if op == 4 { slot_ty = c::put(slot_ty, dst, 2); }
+                else if op == 5 || op == 6 {
+                    let sty = e::unwrap_or(c::lookup(slot_ty, a0), ty);
+                    slot_ty = c::put(slot_ty, dst, sty);
+                } else if op >= 10 && op <= 14 { slot_ty = c::put(slot_ty, dst, ty); }
+                else if op >= 15 && op <= 21 || op == 24 || op == 25 || op == 50 || op == 51 {
+                    slot_ty = c::put(slot_ty, dst, 3);
+                } else if op == 22 { slot_ty = c::put(slot_ty, dst, 2); }
+                else if op == 23 { slot_ty = c::put(slot_ty, dst, 1); }
+                else if op == 30 {
+                    slot_ty = c::put(slot_ty, dst, a::gi(mir, fbase + a0 * 8 + 3));
+                } else if op == 32 {
+                    let mut rty = 1;
+                    if a0 == 0 || a0 == 1 || a0 == 5 { rty = 5; }
+                    else if a0 == 51 || a0 == 52 || a0 == 54 || a0 == 56 { rty = 6; }
+                    else if a0 == 2 || a0 == 58 || a0 == 59 || a0 == 60 { rty = ty; }
+                    else if a0 == 3 || a0 == 9 || a0 == 13 || a0 == 14 || a0 == 28 || a0 == 49 { rty = 10; }
+                    else if a0 == 7 { rty = 7; }
+                    else if a0 == 50 { rty = 8; }
+                    else if a0 == 8 { rty = ty; }
+                    else if a0 == 10 || a0 == 11 { rty = 9; }
+                    else if a0 == 16 || a0 == 17 || a0 == 27 { rty = 11; }
+                    else if a0 == 12 || a0 == 18 || a0 == 26 || a0 == 35 || a0 == 36 || a0 == 37
+                        || a0 == 40 || a0 == 57 || a0 == 61 || a0 == 62 || a0 == 63 { rty = 3; }
+                    else if a0 == 23 || a0 == 32 || a0 == 33 || a0 == 34 || a0 == 45 { rty = 2; }
+                    else if a0 == 39 || a0 == 53 { rty = 4; }
+                    else if a0 == 22 { rty = 100000; }
+                    slot_ty = c::put(slot_ty, dst, rty);
+                } else if op == 41 { slot_ty = c::put(slot_ty, dst, 5); }
+                else if op >= 33 && op <= 37 { slot_ty = c::put(slot_ty, dst, ty); }
+                else if op == 38 { slot_ty = c::put(slot_ty, dst, 12); }
+                k = k + 1;
+            }
+            bi = bi + 1;
+        }
+
+        // Prologue: push rbp; mov rbp, rsp; sub rsp, align16(lcnt * 8)
+        let frame_bytes = a::align_up(lcnt * 8, 16);
+        t = rt::push_r(t, 5);
+        t = rt::mov_rr(t, 5, 4);
+        if frame_bytes > 0 {
+            t = rt::alu_ri(t, 5, 4, frame_bytes);
+        }
+        // Save incoming params: 0..5 from rdi..r9, 6..pc-1 from [rbp + 16 + (k-6)*8]!
+        pi = 0;
+        while pi < pc {
+            if pi < 6 {
+                t = store_slot(t, pi, arg_reg(pi));
+            } else {
+                t = rt::mov_rm(t, 0, 5, 16 + (pi - 6) * 8);
+                t = store_slot(t, pi, 0);
+            }
+            pi = pi + 1;
+        }
+
+        let mut bb_offs: Vec<i64> = c::vector([]);
+        bi = 0;
+        while bi < bb_cnt { bb_offs = c::push(bb_offs, 0); bi = bi + 1; }
+        let mut bb_fx: Vec<i64> = c::vector([]); // [disp_off, local_bb_idx]
+
+        bi = 0;
+        while bi < bb_cnt {
+            bb_offs = c::set_at(bb_offs, bi, c::len(t));
+            let bo = bbase + (bb_start + bi) * 6;
+            let ist = a::gi(mir, bo);
+            let icn = a::gi(mir, bo + 1);
+            let top = a::gi(mir, bo + 2);
+            let ta = a::gi(mir, bo + 3);
+            let tb = a::gi(mir, bo + 4);
+            let tc = a::gi(mir, bo + 5);
+
+            // Track instruction start offsets for ops 50..53 skip patching.
+            let mut inst_offs: Vec<i64> = c::vector([]);
+            let mut k = 0;
+            while k <= icn { inst_offs = c::push(inst_offs, 0); k = k + 1; }
+            let mut skip_fx: Vec<i64> = c::vector([]); // [disp_off, target_local_ip]
+            let mut skip_next_shared = false;
+
+            k = 0;
+            while k < icn {
+                inst_offs = c::set_at(inst_offs, k, c::len(t));
+                let io = ibase + (ist + k) * 6;
+                let op = a::gi(mir, io);
+                let dst = a::gi(mir, io + 1);
+                let a0 = a::gi(mir, io + 2);
+                let a1 = a::gi(mir, io + 3);
+                let a2 = a::gi(mir, io + 4);
+                let ty = a::gi(mir, io + 5);
+
+                if op == 0 {
+                    // NOP
+                } else if op == 1 || op == 2 || op == 4 {
+                    t = rt::mov_ri(t, 0, a0);
+                    t = store_slot(t, dst, 0);
+                } else if op == 3 {
+                    ro_fx = c::push(ro_fx, c::len(t) + 2);
+                    ro_fx = c::push(ro_fx, a0);
+                    t = rt::mov_ri(t, 0, 0);
+                    t = store_slot(t, dst, 0);
+                } else if op == 5 || op == 6 {
+                    t = load_slot(t, 0, a0);
+                    if !skip_next_shared && op == 5 {
+                        let cty = e::unwrap_or(c::lookup(slot_ty, a0), ty);
+                        t = mark_shared_if_vec(t, 0, cty);
+                    }
+                    skip_next_shared = false;
+                    t = store_slot(t, dst, 0);
+                } else if op >= 10 && op <= 13 {
+                    t = load_slot(t, 0, a0);
+                    t = load_slot(t, 1, a1);
+                    if ty == 2 {
+                        t = rt::movq_xr(t, 0, 0);
+                        t = rt::movq_xr(t, 1, 1);
+                        let mut sdop = 88;
+                        if op == 11 { sdop = 92; }
+                        else if op == 12 { sdop = 89; }
+                        else if op == 13 { sdop = 94; }
+                        t = rt::sse_sd(t, sdop, 0, 1);
+                        t = rt::movq_rx(t, 0, 0);
+                    } else if op == 10 {
+                        t = rt::alu_rr(t, 1, 0, 1);
+                        let ov = c::len(t) + 2; t = rt::jcc_rel_ph(t, 128);
+                        let ok = c::len(t) + 1; t = rt::jmp_rel_ph(t);
+                        t = rt::patch_rel32(t, ov, c::len(t));
+                        t = rt::mov_ri(t, 7, 1); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                        t = rt::patch_rel32(t, ok, c::len(t));
+                    } else if op == 11 {
+                        t = rt::alu_rr(t, 41, 0, 1);
+                        let ov = c::len(t) + 2; t = rt::jcc_rel_ph(t, 128);
+                        let ok = c::len(t) + 1; t = rt::jmp_rel_ph(t);
+                        t = rt::patch_rel32(t, ov, c::len(t));
+                        t = rt::mov_ri(t, 7, 1); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                        t = rt::patch_rel32(t, ok, c::len(t));
+                    } else if op == 12 {
+                        t = rt::imul_rr(t, 0, 1);
+                        let ov = c::len(t) + 2; t = rt::jcc_rel_ph(t, 128);
+                        let ok = c::len(t) + 1; t = rt::jmp_rel_ph(t);
+                        t = rt::patch_rel32(t, ov, c::len(t));
+                        t = rt::mov_ri(t, 7, 1); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                        t = rt::patch_rel32(t, ok, c::len(t));
+                    } else {
+                        t = rt::alu_ri(t, 7, 1, 0);
+                        let dz = c::len(t) + 2; t = rt::jcc_rel_ph(t, 132);
+                        t = rt::mov_ri(t, 10, -9223372036854775807 - 1);
+                        t = rt::alu_rr(t, 57, 0, 10);
+                        let dn = c::len(t) + 2; t = rt::jcc_rel_ph(t, 133);
+                        t = rt::alu_ri(t, 7, 1, -1);
+                        let ov = c::len(t) + 2; t = rt::jcc_rel_ph(t, 132);
+                        t = rt::patch_rel32(t, dn, c::len(t));
+                        t = rt::cqo(t); t = rt::idiv_r(t, 1);
+                        let ok = c::len(t) + 1; t = rt::jmp_rel_ph(t);
+                        t = rt::patch_rel32(t, dz, c::len(t));
+                        t = rt::mov_ri(t, 7, 2); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                        t = rt::patch_rel32(t, ov, c::len(t));
+                        t = rt::mov_ri(t, 7, 1); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                        t = rt::patch_rel32(t, ok, c::len(t));
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 14 {
+                    t = load_slot(t, 0, a0);
+                    if ty == 2 {
+                        t = rt::mov_ri(t, 1, -9223372036854775807 - 1);
+                        t = rt::alu_rr(t, 49, 0, 1);
+                    } else {
+                        t = rt::neg_r(t, 0);
+                        let ov = c::len(t) + 2; t = rt::jcc_rel_ph(t, 128);
+                        let ok = c::len(t) + 1; t = rt::jmp_rel_ph(t);
+                        t = rt::patch_rel32(t, ov, c::len(t));
+                        t = rt::mov_ri(t, 7, 1); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                        t = rt::patch_rel32(t, ok, c::len(t));
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 15 {
+                    t = load_slot(t, 0, a0);
+                    t = rt::alu_ri(t, 6, 0, 1);
+                    t = store_slot(t, dst, 0);
+                } else if op >= 16 && op <= 21 {
+                    let eff_ty = e::unwrap_or(c::lookup(slot_ty, a0), ty);
+                    t = load_slot(t, 7, a0);
+                    t = load_slot(t, 6, a1);
+                    if eff_ty == 4 || ty == 4 {
+                        if op == 20 {
+                            rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 21); t = rt::call_ph(t);
+                        } else if op == 21 {
+                            rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 21); t = rt::call_ph(t);
+                            t = rt::alu_ri(t, 6, 0, 1);
+                        } else {
+                            rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 22); t = rt::call_ph(t);
+                            t = rt::alu_ri(t, 7, 0, 0);
+                            let mut cc = 156; // setl
+                            if op == 17 { cc = 158; }
+                            else if op == 18 { cc = 159; }
+                            else if op == 19 { cc = 157; }
+                            t = rt::setcc_al(t, cc);
+                        }
+                    } else if eff_ty == 2 || ty == 2 {
+                        t = rt::movq_xr(t, 0, 7);
+                        t = rt::movq_xr(t, 1, 6);
+                        if op == 16 {
+                            t = rt::ucomisd(t, 1, 0); t = rt::setcc_al(t, 151); // seta
+                        } else if op == 17 {
+                            t = rt::ucomisd(t, 1, 0); t = rt::setcc_al(t, 147); // setae
+                        } else if op == 18 {
+                            t = rt::ucomisd(t, 0, 1); t = rt::setcc_al(t, 151);
+                        } else if op == 19 {
+                            t = rt::ucomisd(t, 0, 1); t = rt::setcc_al(t, 147);
+                        } else if op == 20 {
+                            t = rt::ucomisd(t, 0, 1);
+                            t = rt::setcc_al(t, 148); // sete
+                            // Clear if unordered (PF=1)
+                            t = c::push(t, 15); t = c::push(t, 155); t = c::push(t, 193); // setnp cl
+                            t = c::push(t, 72); t = c::push(t, 15); t = c::push(t, 182); t = c::push(t, 201); // movzx rcx, cl
+                            t = rt::alu_rr(t, 33, 0, 1);
+                        } else {
+                            t = rt::ucomisd(t, 0, 1);
+                            t = rt::setcc_al(t, 149); // setne
+                            t = c::push(t, 15); t = c::push(t, 154); t = c::push(t, 193); // setp cl
+                            t = c::push(t, 72); t = c::push(t, 15); t = c::push(t, 182); t = c::push(t, 201);
+                            t = rt::alu_rr(t, 9, 0, 1);
+                        }
+                    } else {
+                        t = rt::alu_rr(t, 57, 7, 6);
+                        let mut cc = 148; // sete
+                        if op == 16 { cc = 156; }
+                        else if op == 17 { cc = 158; }
+                        else if op == 18 { cc = 159; }
+                        else if op == 19 { cc = 157; }
+                        else if op == 21 { cc = 149; }
+                        t = rt::setcc_al(t, cc);
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 22 {
+                    t = load_slot(t, 0, a0);
+                    t = rt::cvtsi2sd(t, 0, 0);
+                    t = rt::movq_rx(t, 0, 0);
+                    t = store_slot(t, dst, 0);
+                } else if op == 23 {
+                    t = load_slot(t, 0, a0);
+                    t = rt::movq_xr(t, 0, 0);
+                    t = rt::cvttsd2si(t, 0, 0);
+                    t = store_slot(t, dst, 0);
+                } else if op == 24 || op == 25 {
+                    t = load_slot(t, 0, a0);
+                    t = load_slot(t, 1, a1);
+                    if op == 24 { t = rt::alu_rr(t, 33, 0, 1); } else { t = rt::alu_rr(t, 9, 0, 1); }
+                    t = store_slot(t, dst, 0);
+                } else if op == 50 {
+                    // SC_AND: if !a0 { dst=0; jump ip+1+a1 }
+                    t = load_slot(t, 0, a0);
+                    t = rt::alu_ri(t, 7, 0, 0);
+                    let skip_j = c::len(t) + 2; t = rt::jcc_rel_ph(t, 133); // jne eval RHS
+                    t = rt::mov_ri(t, 0, 0); t = store_slot(t, dst, 0);
+                    skip_fx = c::push(skip_fx, c::len(t) + 1);
+                    skip_fx = c::push(skip_fx, k + 1 + a1);
+                    t = rt::jmp_rel_ph(t);
+                    t = rt::patch_rel32(t, skip_j, c::len(t));
+                } else if op == 51 {
+                    // SC_OR: if a0 { dst=1; jump ip+1+a1 }
+                    t = load_slot(t, 0, a0);
+                    t = rt::alu_ri(t, 7, 0, 0);
+                    let skip_j = c::len(t) + 2; t = rt::jcc_rel_ph(t, 132); // je eval RHS
+                    t = rt::mov_ri(t, 0, 1); t = store_slot(t, dst, 0);
+                    skip_fx = c::push(skip_fx, c::len(t) + 1);
+                    skip_fx = c::push(skip_fx, k + 1 + a1);
+                    t = rt::jmp_rel_ph(t);
+                    t = rt::patch_rel32(t, skip_j, c::len(t));
+                } else if op == 52 {
+                    // ARM_SKIP_IF_NE: if slot[dst] != a0 { jump k+1+a1 }
+                    t = load_slot(t, 0, dst);
+                    t = rt::alu_ri(t, 7, 0, a0);
+                    skip_fx = c::push(skip_fx, c::len(t) + 2);
+                    skip_fx = c::push(skip_fx, k + 1 + a1);
+                    t = rt::jcc_rel_ph(t, 133);
+                } else if op == 53 {
+                    // MATCH_END_SKIP: jump k+1+a0
+                    skip_fx = c::push(skip_fx, c::len(t) + 1);
+                    skip_fx = c::push(skip_fx, k + 1 + a0);
+                    t = rt::jmp_rel_ph(t);
+                } else if op == 30 {
+                    // CALL(dst, fn_id, extra_off, argc): full SysV AMD64 (> 6 args on stack!)
+                    let mut ai = 0;
+                    while ai < a2 {
+                        let asl = a::gi(mir, exbase + a1 + ai);
+                        let aty = e::unwrap_or(c::lookup(slot_ty, asl), 1);
+                        if is_vec_ty(aty) {
+                            t = load_slot(t, 0, asl);
+                            t = mark_shared_if_vec(t, 0, aty);
+                        }
+                        ai = ai + 1;
+                    }
+                    let mut stack_args = 0;
+                    let mut pad = 0;
+                    if a2 > 6 {
+                        stack_args = a2 - 6;
+                        pad = a::imod(stack_args, 2) * 8;
+                        if pad > 0 { t = rt::alu_ri(t, 5, 4, pad); }
+                        ai = a2 - 1;
+                        while ai >= 6 {
+                            let asl = a::gi(mir, exbase + a1 + ai);
+                            t = load_slot(t, 0, asl);
+                            t = rt::push_r(t, 0);
+                            ai = ai - 1;
+                        }
+                    }
+                    let mut reg_cnt = a2;
+                    if reg_cnt > 6 { reg_cnt = 6; }
+                    ai = 0;
+                    while ai < reg_cnt {
+                        let asl = a::gi(mir, exbase + a1 + ai);
+                        t = load_slot(t, arg_reg(ai), asl);
+                        ai = ai + 1;
+                    }
+                    call_fx = c::push(call_fx, c::len(t) + 1);
+                    call_fx = c::push(call_fx, a0);
+                    t = rt::call_ph(t);
+                    if stack_args > 0 {
+                        t = rt::alu_ri(t, 0, 4, stack_args * 8 + pad);
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 31 {
+                    // PRINT(a0, ty)
+                    let pty = e::unwrap_or(c::lookup(slot_ty, a0), ty);
+                    t = load_slot(t, 7, a0);
+                    let mut prt = 36;
+                    if pty == 0 { prt = 36; }
+                    else if pty == 2 { prt = 37; }
+                    else if pty == 3 { prt = 38; }
+                    else if pty == 4 { prt = 39; }
+                    else if pty == 5 { prt = 40; }
+                    else if pty == 6 { prt = 41; }
+                    else if pty == 10 { prt = 42; }
+                    else if pty == 11 { prt = 43; }
+                    else if pty >= 100000 { prt = 59; }
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, prt); t = rt::call_ph(t);
+                } else if op == 42 {
+                    t = load_slot(t, 0, a0);
+                    t = rt::alu_ri(t, 7, 0, 0);
+                    let ok = c::len(t) + 2; t = rt::jcc_rel_ph(t, 133);
+                    t = rt::mov_ri(t, 7, 5); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                    t = rt::patch_rel32(t, ok, c::len(t));
+                } else if op == 43 {
+                    t = load_slot(t, 7, a0);
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 50); t = rt::call_ph(t);
+                } else if op == 44 {
+                    // TRY_UNWRAP(dst, src)
+                    t = load_slot(t, 0, a0);
+                    t = rt::mov_rm(t, 1, 0, 0);
+                    t = rt::alu_ri(t, 7, 1, 0);
+                    let ok = c::len(t) + 2; t = rt::jcc_rel_ph(t, 133);
+                    t = rt::mov_ri(t, 7, 3); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+                    t = rt::patch_rel32(t, ok, c::len(t));
+                    t = rt::mov_rm(t, 0, 0, 8);
+                    t = store_slot(t, dst, 0);
+                } else if op == 41 {
+                    // VEC_LIT(dst, extra_off, argc)
+                    t = rt::mov_ri(t, 7, a1);
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 3); t = rt::call_ph(t);
+                    t = rt::mov_rm(t, 1, 0, 16);
+                    let mut ai = 0;
+                    while ai < a1 {
+                        let asl = a::gi(mir, exbase + a0 + ai);
+                        t = load_slot(t, 2, asl);
+                        t = rt::mov_mr(t, 1, 8 + ai * 8, 2);
+                        ai = ai + 1;
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 38 {
+                    // DATA_NEW(dst, tag, extra_off, argc)
+                    t = rt::mov_ri(t, 7, a0);
+                    t = rt::mov_ri(t, 6, a2);
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 35); t = rt::call_ph(t);
+                    let mut ai = 0;
+                    while ai < a2 {
+                        let asl = a::gi(mir, exbase + a1 + ai);
+                        t = load_slot(t, 2, asl);
+                        t = rt::mov_mr(t, 0, 16 + ai * 8, 2);
+                        ai = ai + 1;
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 39 {
+                    // DATA_FIELD(dst, obj, field_idx)
+                    t = load_slot(t, 0, a0);
+                    let oty = e::unwrap_or(c::lookup(slot_ty, a0), 12);
+                    if oty == 10 || oty == 11 {
+                        t = rt::mov_rm(t, 0, 0, 8);
+                    } else {
+                        t = rt::mov_rm(t, 0, 0, 16 + a1 * 8);
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 40 {
+                    // DATA_TAG(dst, obj)
+                    t = load_slot(t, 0, a0);
+                    t = rt::mov_rm(t, 0, 0, 0);
+                    t = store_slot(t, dst, 0);
+                } else if op == 33 {
+                    // TENSOR_LIT(dst, rows, cols, extra_off)
+                    t = rt::mov_ri(t, 7, a0);
+                    t = rt::mov_ri(t, 6, a1);
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 54); t = rt::call_ph(t);
+                    t = rt::mov_rm(t, 1, 0, 16);
+                    let mut ai = 0;
+                    while ai < a0 * a1 {
+                        let asl = a::gi(mir, exbase + a2 + ai);
+                        let aty = e::unwrap_or(c::lookup(slot_ty, asl), 2);
+                        t = load_slot(t, 2, asl);
+                        if aty != 2 {
+                            t = rt::cvtsi2sd(t, 0, 2);
+                            t = rt::movq_rx(t, 2, 0);
+                        }
+                        t = rt::mov_mr(t, 1, ai * 8, 2);
+                        ai = ai + 1;
+                    }
+                    t = store_slot(t, dst, 0);
+                } else if op == 34 {
+                    t = load_slot(t, 7, a0); t = load_slot(t, 6, a1);
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 55); t = rt::call_ph(t);
+                    t = store_slot(t, dst, 0);
+                } else if op == 35 || op == 36 || op == 37 {
+                    t = load_slot(t, 7, a0); t = load_slot(t, 6, a1); t = rt::mov_ri(t, 2, op - 35);
+                    rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 56); t = rt::call_ph(t);
+                    t = store_slot(t, dst, 0);
+                } else if op == 32 {
+                    // BUILTIN(dst, bid, extra_off, argc)
+                    let bid = a0;
+                    let mut s0 = 0; let mut s1 = 0; let mut s2 = 0;
+                    if a2 >= 1 { s0 = a::gi(mir, exbase + a1); }
+                    if a2 >= 2 { s1 = a::gi(mir, exbase + a1 + 1); }
+                    if a2 >= 3 { s2 = a::gi(mir, exbase + a1 + 2); }
+                    let rty0 = e::unwrap_or(c::lookup(slot_ty, s0), ty);
+                    let mut is_cow_set = false;
+                    if bid == 58 && k + 1 < icn {
+                        let nio = ibase + (ist + k + 1) * 6;
+                        if a::gi(mir, nio) == 5 && a::gi(mir, nio + 1) == s0 && a::gi(mir, nio + 2) == dst {
+                            is_cow_set = true;
+                            skip_next_shared = true;
+                        }
+                    }
+                    if bid == 0 {
+                        t = rt::mov_ri(t, 7, a2);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 3); t = rt::call_ph(t);
+                        t = rt::mov_rm(t, 1, 0, 16);
+                        let mut ai = 0;
+                        while ai < a2 {
+                            let asl = a::gi(mir, exbase + a1 + ai);
+                            t = load_slot(t, 2, asl);
+                            t = rt::mov_mr(t, 1, 8 + ai * 8, 2);
+                            ai = ai + 1;
+                        }
+                    } else if bid == 1 {
+                        t = load_slot(t, 0, s0);
+                    } else if bid == 2 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        let mut pid = 5; if rty0 == 6 { pid = 6; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, pid); t = rt::call_ph(t);
+                    } else if bid == 58 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1); t = load_slot(t, 2, s2);
+                        let mut sid = 7;
+                        if rty0 == 6 {
+                            sid = 8;
+                            if is_cow_set { sid = 10; }
+                        } else if is_cow_set { sid = 9; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, sid); t = rt::call_ph(t);
+                    } else if bid == 59 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        let mut aid = 11; if rty0 == 6 { aid = 12; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, aid); t = rt::call_ph(t);
+                    } else if bid == 60 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1); t = load_slot(t, 2, s2);
+                        let mut slid = 13; if rty0 == 6 { slid = 14; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, slid); t = rt::call_ph(t);
+                    } else if bid == 3 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        let mut gid = 15; if rty0 == 6 { gid = 16; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, gid); t = rt::call_ph(t);
+                    } else if bid == 4 || bid == 21 || bid == 24 {
+                        t = load_slot(t, 0, s0); t = rt::mov_rm(t, 0, 0, 0);
+                    } else if bid == 25 {
+                        t = load_slot(t, 0, s0); t = rt::mov_rm(t, 0, 0, 8);
+                    } else if bid == 5 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 17); t = rt::call_ph(t);
+                    } else if bid == 6 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 18); t = rt::call_ph(t);
+                    } else if bid == 7 || bid == 10 || bid == 50 {
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 25); t = rt::call_ph(t);
+                    } else if bid == 8 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1); t = load_slot(t, 2, s2);
+                        let mut pid = 26; if rty0 == 8 { pid = 28; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, pid); t = rt::call_ph(t);
+                    } else if bid == 9 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        let mut lid = 27; if rty0 == 8 { lid = 29; }
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, lid); t = rt::call_ph(t);
+                    } else if bid == 11 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 30); t = rt::call_ph(t);
+                    } else if bid == 12 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 31); t = rt::call_ph(t);
+                    } else if bid == 13 || bid == 16 {
+                        t = rt::mov_ri(t, 7, 1); t = load_slot(t, 6, s0);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 34); t = rt::call_ph(t);
+                    } else if bid == 14 {
+                        t = rt::mov_ri(t, 0, rt::bss_none_cell());
+                    } else if bid == 17 {
+                        t = rt::mov_ri(t, 7, 0); t = load_slot(t, 6, s0);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 34); t = rt::call_ph(t);
+                    } else if bid == 15 || bid == 19 {
+                        t = load_slot(t, 0, s0);
+                        t = rt::mov_rm(t, 1, 0, 0);
+                        t = rt::alu_ri(t, 7, 1, 0);
+                        let is_s = c::len(t) + 2; t = rt::jcc_rel_ph(t, 133);
+                        t = load_slot(t, 0, s1);
+                        let dn = c::len(t) + 1; t = rt::jmp_rel_ph(t);
+                        t = rt::patch_rel32(t, is_s, c::len(t));
+                        t = rt::mov_rm(t, 0, 0, 8);
+                        t = rt::patch_rel32(t, dn, c::len(t));
+                    } else if bid == 18 || bid == 26 {
+                        t = load_slot(t, 0, s0); t = rt::mov_rm(t, 0, 0, 0);
+                    } else if bid == 20 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 23); t = rt::call_ph(t);
+                    } else if bid == 22 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 57); t = rt::call_ph(t);
+                    } else if bid == 23 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 58); t = rt::call_ph(t);
+                    } else if bid == 27 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 32); t = rt::call_ph(t);
+                    } else if bid == 28 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 33); t = rt::call_ph(t);
+                    } else if bid == 34 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 60); t = rt::call_ph(t);
+                    } else if bid == 35 || bid == 36 || bid == 37 || bid == 40 {
+                        t = rt::mov_ri(t, 0, 0);
+                    } else if bid == 38 {
+                        t = rt::mov_ri(t, 0, 1);
+                    } else if bid == 49 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 24); t = rt::call_ph(t);
+                    } else if bid == 51 {
+                        t = rt::mov_ri(t, 7, 0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 4); t = rt::call_ph(t);
+                    } else if bid == 52 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 19); t = rt::call_ph(t);
+                    } else if bid == 53 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 20); t = rt::call_ph(t);
+                    } else if bid == 54 {
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 49); t = rt::call_ph(t);
+                    } else if bid == 56 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 44); t = rt::call_ph(t);
+                    } else if bid == 57 {
+                        t = load_slot(t, 7, s0); t = load_slot(t, 6, s1);
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 45); t = rt::call_ph(t);
+                    } else if bid == 61 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 46); t = rt::call_ph(t);
+                    } else if bid == 62 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 47); t = rt::call_ph(t);
+                    } else if bid == 63 {
+                        t = load_slot(t, 7, s0); rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 48); t = rt::call_ph(t);
+                    } else if bid == 64 {
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 51); t = rt::call_ph(t);
+                    } else if bid == 65 {
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 52); t = rt::call_ph(t);
+                    } else if bid == 66 {
+                        rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 53); t = rt::call_ph(t);
+                    } else {
+                        t = rt::mov_ri(t, 0, 0);
+                    }
+                    t = store_slot(t, dst, 0);
+                }
+                k = k + 1;
+            }
+            inst_offs = c::set_at(inst_offs, icn, c::len(t));
+            // Patch inline skip jumps (ops 50..53).
+            let mut sxi = 0;
+            while sxi < c::len(skip_fx) {
+                let doff = a::gi(skip_fx, sxi);
+                let tip = a::gi(skip_fx, sxi + 1);
+                t = rt::patch_rel32(t, doff, a::gi(inst_offs, tip));
+                sxi = sxi + 2;
+            }
+
+            // Emit basic-block terminator.
+            if top == 0 {
+                bb_fx = c::push(bb_fx, c::len(t) + 1);
+                bb_fx = c::push(bb_fx, ta - bb_start);
+                t = rt::jmp_rel_ph(t);
+            } else if top == 1 {
+                t = load_slot(t, 0, ta);
+                t = rt::alu_ri(t, 7, 0, 0);
+                bb_fx = c::push(bb_fx, c::len(t) + 2);
+                bb_fx = c::push(bb_fx, tb - bb_start);
+                t = rt::jcc_rel_ph(t, 133); // jne then_bb
+                bb_fx = c::push(bb_fx, c::len(t) + 1);
+                bb_fx = c::push(bb_fx, tc - bb_start);
+                t = rt::jmp_rel_ph(t);
+            } else if top == 2 {
+                t = load_slot(t, 0, ta);
+                t = rt::mov_rr(t, 4, 5);
+                t = rt::pop_r(t, 5);
+                t = rt::ret(t);
+            } else if top == 3 {
+                t = rt::mov_ri(t, 0, 0);
+                t = rt::mov_rr(t, 4, 5);
+                t = rt::pop_r(t, 5);
+                t = rt::ret(t);
+            } else {
+                t = rt::mov_ri(t, 7, 10);
+                rt_fx = c::push(rt_fx, c::len(t) + 1); rt_fx = c::push(rt_fx, 1); t = rt::call_ph(t);
+            }
+            bi = bi + 1;
+        }
+        // Patch intra-function BB jumps.
+        let mut bxi = 0;
+        while bxi < c::len(bb_fx) {
+            let doff = a::gi(bb_fx, bxi);
+            let tbb = a::gi(bb_fx, bxi + 1);
+            t = rt::patch_rel32(t, doff, a::gi(bb_offs, tbb));
+            bxi = bxi + 2;
+        }
+        fi = fi + 1;
+    }
+
+    // Patch user calls & _start -> main.
+    let mut cxi = 0;
+    while cxi < c::len(call_fx) {
+        let doff = a::gi(call_fx, cxi);
+        let fid = a::gi(call_fx, cxi + 1);
+        t = rt::patch_rel32(t, doff, a::gi(fn_offs, fid));
+        cxi = cxi + 2;
+    }
+    if !emit_rel {
+        t = rt::patch_rel32(t, main_call_disp, a::gi(fn_offs, entry));
+        let mut rxi = 0;
+        while rxi < c::len(rt_fx) {
+            let doff = a::gi(rt_fx, rxi);
+            let rid = a::gi(rt_fx, rxi + 1);
+            t = rt::patch_rel32(t, doff, a::gi(rt_syms, rid));
+            rxi = rxi + 2;
+        }
+    }
+
+    // Build .rodata string literals: [len, cap=0, data_ptr_va, shared=1] + [hw=0, bytes..., NUL, align8].
+    let ro_base_va = el::rodata_vaddr(c::len(t));
+    let mut rodata: Vec<u8> = c::byte_vec();
+    let mut str_vas: Vec<i64> = c::vector([]);
+    let mut si = 0;
+    while si < scount {
+        let sb = mr::get_str_bytes(mir, si);
+        let slen = c::len(sb);
+        let hdr_off = c::len(rodata);
+        let hdr_va = ro_base_va + hdr_off;
+        let data_va = hdr_va + 32;
+        str_vas = c::push(str_vas, hdr_va);
+        rodata = a::push_u64_le(rodata, slen);
+        rodata = a::push_u64_le(rodata, 0);        // cap = 0
+        rodata = a::push_u64_le(rodata, data_va);
+        rodata = a::push_u64_le(rodata, 1);        // shared = 1
+        rodata = a::push_u64_le(rodata, 0);        // high_water = 0
+        rodata = c::append(rodata, sb);
+        rodata = c::push(rodata, 0);               // NUL
+        rodata = a::push_zeroes(rodata, a::align_up(c::len(rodata), 8) - c::len(rodata));
+        si = si + 1;
+    }
+
+    // Patch all .rodata string literal movabs immediates in .text.
+    if !emit_rel {
+        let mut sfi = 0;
+        while sfi < c::len(ro_fx) {
+            let mo = a::gi(ro_fx, sfi);
+            let sid = a::gi(ro_fx, sfi + 1);
+            let mut va = a::gi(str_vas, sid);
+            let mut bi = 0;
+            while bi < 8 {
+                t = c::set_at(t, mo + bi, a::imod(va, 256));
+                va = a::idiv_floor(va, 256);
+                bi = bi + 1;
+            }
+            sfi = sfi + 2;
+        }
+        return el::emit_elf64_exec(62, t, rodata, 0, sym_offs, sym_names);
+    }
+
+    // Relocatable ELF64 .o: build syms_meta (stride 3) & relas (stride 4) for runtime calls.
+    let mut syms_meta: Vec<i64> = c::vector([]);
+    let mut i = 0;
+    while i < c::len(sym_offs) / 2 {
+        syms_meta = c::push(syms_meta, a::gi(sym_offs, i * 2));
+        syms_meta = c::push(syms_meta, 1); // .text
+        syms_meta = c::push(syms_meta, a::gi(sym_offs, i * 2 + 1));
+        i = i + 1;
+    }
+    let mut relas: Vec<i64> = c::vector([]);
+    let mut ext_sym_map: Map<i64, i64> = c::map();
+    let mut next_sym_idx = c::len(syms_meta) / 3 + 1;
+    let mut rxi = 0;
+    while rxi < c::len(rt_fx) {
+        let doff = a::gi(rt_fx, rxi);
+        let rid = a::gi(rt_fx, rxi + 1);
+        let mut sidx = e::unwrap_or(c::lookup(ext_sym_map, rid), -1);
+        if sidx < 0 {
+            sidx = next_sym_idx; next_sym_idx = next_sym_idx + 1;
+            ext_sym_map = c::put(ext_sym_map, rid, sidx);
+            syms_meta = c::push(syms_meta, c::len(sym_names));
+            syms_meta = c::push(syms_meta, 0); // SHN_UNDEF
+            syms_meta = c::push(syms_meta, 0);
+            sym_names = a::bytes_push_str(sym_names, "__mn_rt_");
+            sym_names = c::append(sym_names, a::int_to_bytes(rid));
+            sym_names = c::push(sym_names, 0);
+        }
+        relas = c::push(relas, doff);
+        relas = c::push(relas, sidx);
+        relas = c::push(relas, 4);  // R_X86_64_PLT32
+        relas = c::push(relas, -4);
+        rxi = rxi + 2;
+    }
+    return el::emit_elf64_rel(t, rodata, syms_meta, sym_names, relas);
+}
+
+pub fn emit_x86_64_exec(mir: Vec<i64>) -> Vec<u8> {
+    return emit_mir_x86_64(mir, false);
+}
+
+pub fn emit_x86_64_obj(mir: Vec<i64>) -> Vec<u8> {
+    return emit_mir_x86_64(mir, true);
+}

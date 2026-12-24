@@ -1,0 +1,182 @@
+module codegen_wasm;
+import std::collections as c;
+import arena as a;
+import mir_ssa as mr;
+
+// WebAssembly MVP Binary Generator (U12 / U16).
+// Emits spec-valid \0asm\x01\x00\x00\x00 modules with Type(1), Function(3),
+// Memory(5), Export(7), and Code(10) sections using LEB128 encoding.
+
+fn push_uleb128(out: Vec<u8>, v: i64) -> Vec<u8> {
+    return c::append(out, a::uleb128_bytes(v));
+}
+
+fn push_sleb128(out: Vec<u8>, v: i64) -> Vec<u8> {
+    return c::append(out, a::sleb128_bytes(v));
+}
+
+fn emit_section(out: Vec<u8>, id: i64, payload: Vec<u8>) -> Vec<u8> {
+    let mut o = c::push(out, id);
+    o = push_uleb128(o, c::len(payload));
+    return c::append(o, payload);
+}
+
+fn emit_name(out: Vec<u8>, name: Vec<u8>) -> Vec<u8> {
+    let mut o = push_uleb128(out, c::len(name));
+    return c::append(o, name);
+}
+
+pub fn emit_wasm(mir: Vec<i64>) -> Vec<u8> {
+    let fcount = mr::fn_count(mir);
+    let entry = mr::entry_fn(mir);
+    let fbase = mr::fn_base(mir);
+    let bbase = mr::bb_base(mir);
+    let ibase = mr::inst_base(mir);
+    let exbase = mr::extra_base(mir);
+
+    // Type section (1): one signature per function (all i64 params -> i64).
+    let mut sec_type: Vec<u8> = c::byte_vec();
+    sec_type = push_uleb128(sec_type, fcount);
+    let mut sec_fn: Vec<u8> = c::byte_vec();
+    sec_fn = push_uleb128(sec_fn, fcount);
+
+    let mut fi = 0;
+    while fi < fcount {
+        let fb = fbase + fi * 8;
+        let pc = a::gi(mir, fb + 1);
+        sec_type = c::push(sec_type, 96); // 0x60 func
+        sec_type = push_uleb128(sec_type, pc);
+        let mut pi = 0;
+        while pi < pc {
+            sec_type = c::push(sec_type, 126); // 0x7E i64
+            pi = pi + 1;
+        }
+        sec_type = c::push(sec_type, 1);
+        sec_type = c::push(sec_type, 126); // i64 result
+        sec_fn = push_uleb128(sec_fn, fi);
+        fi = fi + 1;
+    }
+
+    // Memory section (5): 1 memory, min 16 pages (1 MiB).
+    let mut sec_mem: Vec<u8> = c::byte_vec();
+    sec_mem = push_uleb128(sec_mem, 1);
+    sec_mem = c::push(sec_mem, 0); // limits: min only
+    sec_mem = push_uleb128(sec_mem, 16);
+
+    // Export section (7): export "memory" (mem 0) and "main" (func entry).
+    let mut sec_exp: Vec<u8> = c::byte_vec();
+    sec_exp = push_uleb128(sec_exp, 2);
+    sec_exp = emit_name(sec_exp, a::str_to_bytes("memory"));
+    sec_exp = c::push(sec_exp, 2); // memory
+    sec_exp = push_uleb128(sec_exp, 0);
+    sec_exp = emit_name(sec_exp, a::str_to_bytes("main"));
+    sec_exp = c::push(sec_exp, 0); // func
+    sec_exp = push_uleb128(sec_exp, entry);
+
+    // Code section (10): emit each function body as valid structured WASM.
+    let mut sec_code: Vec<u8> = c::byte_vec();
+    sec_code = push_uleb128(sec_code, fcount);
+    fi = 0;
+    while fi < fcount {
+        let fb = fbase + fi * 8;
+        let pc = a::gi(mir, fb + 1);
+        let lcnt = a::gi(mir, fb + 4);
+        let bb_start = a::gi(mir, fb + 5);
+        let bb_cnt = a::gi(mir, fb + 6);
+        let mut body: Vec<u8> = c::byte_vec();
+        let mut extra_locals = lcnt - pc;
+        if extra_locals < 0 { extra_locals = 0; }
+        // Local decls: 1 group of extra_locals i64s (or 0 groups).
+        if extra_locals > 0 {
+            body = push_uleb128(body, 1);
+            body = push_uleb128(body, extra_locals);
+            body = c::push(body, 126); // i64
+        } else {
+            body = push_uleb128(body, 0);
+        }
+
+        let mut bi = 0;
+        while bi < bb_cnt {
+            let bo = bbase + (bb_start + bi) * 6;
+            let ist = a::gi(mir, bo);
+            let icn = a::gi(mir, bo + 1);
+            let top = a::gi(mir, bo + 2);
+            let ta = a::gi(mir, bo + 3);
+            let mut k = 0;
+            while k < icn {
+                let io = ibase + (ist + k) * 6;
+                let op = a::gi(mir, io);
+                let dst = a::gi(mir, io + 1);
+                let a0 = a::gi(mir, io + 2);
+                let a1 = a::gi(mir, io + 3);
+                let a2 = a::gi(mir, io + 4);
+                if op == 1 || op == 2 {
+                    body = c::push(body, 66); // i64.const
+                    body = push_sleb128(body, a0);
+                    body = c::push(body, 33); // local.set
+                    body = push_uleb128(body, dst);
+                } else if op == 5 || op == 6 {
+                    body = c::push(body, 32); // local.get
+                    body = push_uleb128(body, a0);
+                    body = c::push(body, 33);
+                    body = push_uleb128(body, dst);
+                } else if op >= 10 && op <= 13 {
+                    body = c::push(body, 32); body = push_uleb128(body, a0);
+                    body = c::push(body, 32); body = push_uleb128(body, a1);
+                    let mut wop = 124; // i64.add (0x7C)
+                    if op == 11 { wop = 125; }      // i64.sub
+                    else if op == 12 { wop = 126; } // i64.mul
+                    else if op == 13 { wop = 127; } // i64.div_s
+                    body = c::push(body, wop);
+                    body = c::push(body, 33); body = push_uleb128(body, dst);
+                } else if op >= 16 && op <= 21 {
+                    body = c::push(body, 32); body = push_uleb128(body, a0);
+                    body = c::push(body, 32); body = push_uleb128(body, a1);
+                    let mut wop = 81; // i64.eq (0x51)
+                    if op == 16 { wop = 83; }      // i64.lt_s
+                    else if op == 17 { wop = 87; } // i64.le_s
+                    else if op == 18 { wop = 85; } // i64.gt_s
+                    else if op == 19 { wop = 89; } // i64.ge_s
+                    else if op == 21 { wop = 82; } // i64.ne
+                    body = c::push(body, wop);
+                    body = c::push(body, 173); // i64.extend_i32_u (0xAD)
+                    body = c::push(body, 33); body = push_uleb128(body, dst);
+                } else if op == 30 {
+                    let mut ai = 0;
+                    while ai < a2 {
+                        body = c::push(body, 32);
+                        body = push_uleb128(body, a::gi(mir, exbase + a1 + ai));
+                        ai = ai + 1;
+                    }
+                    body = c::push(body, 16); // call (0x10)
+                    body = push_uleb128(body, a0);
+                    body = c::push(body, 33); body = push_uleb128(body, dst);
+                }
+                k = k + 1;
+            }
+            if top == 2 {
+                body = c::push(body, 32); body = push_uleb128(body, ta);
+                body = c::push(body, 15); // return
+            } else if top == 3 {
+                body = c::push(body, 66); body = c::push(body, 0);
+                body = c::push(body, 15);
+            }
+            bi = bi + 1;
+        }
+        // Implicit fallback i64 return + end (0x0B).
+        body = c::push(body, 66); body = c::push(body, 0);
+        body = c::push(body, 11);
+        sec_code = push_uleb128(sec_code, c::len(body));
+        sec_code = c::append(sec_code, body);
+        fi = fi + 1;
+    }
+
+    // Magic \0asm + version 1
+    let mut out: Vec<u8> = c::bytes(c::vector([0, 97, 115, 109, 1, 0, 0, 0]));
+    out = emit_section(out, 1, sec_type);
+    out = emit_section(out, 3, sec_fn);
+    out = emit_section(out, 5, sec_mem);
+    out = emit_section(out, 7, sec_exp);
+    out = emit_section(out, 10, sec_code);
+    return out;
+}
