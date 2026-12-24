@@ -265,6 +265,10 @@ impl<'a> Verifier<'a> {
                 Stmt::Print(expr) | Stmt::Expr(expr) | Stmt::Each(expr, _) => {
                     let _ = self.eval_expr(expr, func, strict_overflow, env);
                 }
+                Stmt::Spawn { body, .. } => {
+                    let mut child_env = env.clone();
+                    self.check_block(body, func, strict_overflow, &mut child_env);
+                }
                 Stmt::Return(None) | Stmt::Break(_) | Stmt::Continue(_) => {}
             }
         }
@@ -598,7 +602,9 @@ fn collect_mutated(stmts: &[Stmt], out: &mut BTreeSet<String>) {
                     collect_mutated(eb, out);
                 }
             }
-            Stmt::For { body, .. } | Stmt::While { body, .. } => collect_mutated(body, out),
+            Stmt::For { body, .. } | Stmt::While { body, .. } | Stmt::Spawn { body, .. } => {
+                collect_mutated(body, out)
+            }
             _ => {}
         }
     }

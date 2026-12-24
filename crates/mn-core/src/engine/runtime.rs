@@ -694,6 +694,21 @@ impl<'ast> Machine<'_, 'ast> {
                         value.print_line(&mut self.output, &expr.span)?;
                         Flow::Normal
                     }
+                    Stmt::Spawn { body, span } => {
+                        let mark = env.mark();
+                        let res = self.exec_block(body, env, depth + 1);
+                        env.restore(mark);
+                        match res? {
+                            Flow::Normal => Flow::Normal,
+                            _ => {
+                                return Err(error(
+                                    span,
+                                    "E_CONTROL",
+                                    "return/break/continue cannot escape spawn block",
+                                ))
+                            }
+                        }
+                    }
                 };
                 if !matches!(flow, Flow::Normal) {
                     return Ok(flow);

@@ -48,6 +48,16 @@ pub enum Type {
     TensorDyn,
     /// Explicit memory allocator handle (std::mem::stack/arena/heap/gpu/ram).
     Allocator,
+    /// FP8 (1 sign, 4 exponent bias-7, 3 mantissa) quantized scalar.
+    F8E4M3,
+    /// Signed 4-bit integer quantized scalar (-8..=7).
+    I4,
+    /// Balanced ternary scalar (-1, 0, +1).
+    Trit,
+    /// Fixed-lane SIMD f64 vector (2, 4, 8, or 16 lanes).
+    Simd(usize),
+    /// Bounded thread-safe i64 channel for structured concurrency.
+    ChannelI64,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Placement {
@@ -184,4 +194,8 @@ pub enum Stmt {
     Return(Option<Expr>),
     Print(Expr),
     Expr(Expr),
+    Spawn {
+        body: Vec<Stmt>,
+        span: Span,
+    },
 }

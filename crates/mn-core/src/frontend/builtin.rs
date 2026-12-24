@@ -80,15 +80,40 @@ operations! {
 62 MemHeap "std::mem::heap" (0),
 63 MemGpu "std::mem::gpu" (0),
 64 MemRam "std::mem::ram" (0),
-65 MemAllocVec "std::mem::alloc_vec" (2)
+65 MemAllocVec "std::mem::alloc_vec" (2),
+66 SimdSplat4 "std::simd::splat4" (1),
+67 SimdVec4 "std::simd::vec4" (4),
+68 SimdDot "std::simd::dot" (2),
+69 SimdSum "std::simd::sum" (1),
+70 SimdFma "std::simd::fma" (3),
+71 ChanNew "std::sync::channel" (0),
+72 ChanSend "std::sync::send" (2),
+73 ChanRecv "std::sync::recv" (1),
+74 ChanClose "std::sync::close" (1),
+75 JsonValidate "std::json::validate" (1),
+76 JsonGetI64 "std::json::get_i64" (2),
+77 JsonGetStr "std::json::get_str" (2),
+78 AiRenderPrompt "std::ai::render_prompt" (3),
+79 StopGrad "std::ad::freeze" (1)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
         use Builtin::*;
         let ty = match (self, args) {
-            (Assert, [Bool]) | (Exit, [I64]) => Unit,
+            (Assert, [Bool]) | (Exit, [I64]) | (ChanClose, [ChannelI64]) => Unit,
             (MemStack | MemArena | MemHeap | MemGpu | MemRam, []) => Allocator,
             (MemAllocVec, [Allocator, I64]) => VectorI64,
+            (SimdSplat4, [F64]) | (SimdVec4, [F64, F64, F64, F64]) => Simd(4),
+            (SimdDot, [Simd(a), Simd(b)]) if a == b => F64,
+            (SimdSum, [Simd(_)]) => F64,
+            (SimdFma, [Simd(a), Simd(b), Simd(c)]) if a == b && b == c => Simd(*a),
+            (ChanNew, []) => ChannelI64,
+            (ChanSend, [ChannelI64, I64]) | (JsonValidate, [String]) => Bool,
+            (ChanRecv, [ChannelI64]) | (JsonGetI64, [String, String]) => OptionI64,
+            (JsonGetStr, [String, String]) | (AiRenderPrompt, [String, String, String]) => String,
+            (StopGrad, [F64]) => F64,
+            (StopGrad, [Tensor(r, c)]) => Tensor(*r, *c),
+            (StopGrad, [TensorDyn]) => TensorDyn,
             (StrMap, []) | (Put, [MapStrI64, String, I64]) => MapStrI64,
             (Lookup, [MapStrI64, String])
             | (Get, [VectorU8, I64])

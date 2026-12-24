@@ -10,6 +10,7 @@ path = "src/main.rs"
 mn-core = { path = "../mn-core" }
 mn-verify = { path = "../mn-verify" }
 mn-ffi = { path = "../mn-ffi" }
+mn-cache = { path = "../mn-cache" }
 
 [features]
 mlir = ["mn-core/mlir"]

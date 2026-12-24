@@ -239,9 +239,12 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             });
             continue;
         }
+        let (ad_attr, kernel_tile) = p.parse_item_decorators()?;
         let public = p.word("pub");
         if p.current().kind == TokenKind::Word("extern".into()) {
-            let f = p.parse_extern_fn()?;
+            let mut f = p.parse_extern_fn()?;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = kernel_tile;
             if !names.insert(f.name.clone()) {
                 return Err(error(
                     span,
@@ -252,6 +255,28 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             u.functions.push(Candidate {
                 f,
                 public: true,
+                arguments: None,
+                bounds: Vec::new(),
+                implementation: None,
+            });
+            continue;
+        }
+        if p.word("kernel") {
+            let _ = p.word("fn");
+            let name = p.ident()?;
+            if !names.insert(name.clone()) {
+                return Err(error(
+                    span,
+                    "E_DUPLICATE",
+                    format!("duplicate function {name}"),
+                ));
+            }
+            let mut f = p.body(span.start, name)?;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = Some(kernel_tile.unwrap_or((16, 16)));
+            u.functions.push(Candidate {
+                f,
+                public,
                 arguments: None,
                 bounds: Vec::new(),
                 implementation: None,
@@ -273,7 +298,9 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
                 }
                 p.generic(&mut u, name, public, span.start)?;
             } else {
-                let f = p.body(span.start, name)?;
+                let mut f = p.body(span.start, name)?;
+                f.meta.ad_attr = ad_attr;
+                f.meta.kernel_tile = kernel_tile;
                 u.functions.push(Candidate {
                     f,
                     public,

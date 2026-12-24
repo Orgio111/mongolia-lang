@@ -123,7 +123,8 @@ impl Sources {
             if !units.contains_key(&i.path) {
                 let contents = match i.path.as_str() {
                     "std::collections" | "std::string" | "std::error" | "std::hardware"
-                    | "std::io" | "std::process" | "std::bits" | "std::mem" => {
+                    | "std::io" | "std::process" | "std::bits" | "std::mem" | "std::simd"
+                    | "std::sync" | "std::json" | "std::ai" | "std::ad" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),
@@ -141,6 +142,11 @@ impl Sources {
                     "std::ai::router" => include_str!("../../../../std/ai/router.mn").into(),
                     "std::ai::memory" => include_str!("../../../../std/ai/memory.mn").into(),
                     "std::ai::compiler" => include_str!("../../../../std/ai/compiler.mn").into(),
+                    "std::ai::structured" => {
+                        include_str!("../../../../std/ai/structured.mn").into()
+                    }
+                    "std::ai::baml" => include_str!("../../../../std/ai/structured.mn")
+                        .replacen("module std::ai::structured;", "module std::ai::baml;", 1),
                     "std::ai::transformer" => {
                         include_str!("../../../../std/ai/transformer.mn").into()
                     }
@@ -395,6 +401,9 @@ fn resolve_statements(
             }
             Stmt::Print(e) | Stmt::Return(Some(e)) | Stmt::Expr(e) => {
                 resolve(e, module, scopes, &local, names, 0)?;
+            }
+            Stmt::Spawn { body, .. } => {
+                resolve_statements(body, module, scopes, &local, names, depth + 1)?;
             }
             Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(Option::None) => {}
         }

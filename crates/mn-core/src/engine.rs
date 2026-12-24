@@ -9,6 +9,7 @@ mod device;
 pub mod effects;
 mod hir;
 mod host;
+pub mod kernel;
 pub use host::{clear_host_directory, run_with_args, set_host_directory};
 pub mod machine;
 mod match_lower;

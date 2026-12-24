@@ -39,8 +39,16 @@ fn put_type(out: &mut Vec<u8>, t: &Type) -> Result<(), Error> {
         Type::MapStrI64 => 26,
         Type::VectorU8 => 27,
         Type::Allocator => 28,
+        Type::F8E4M3 => 29,
+        Type::I4 => 30,
+        Type::Trit => 31,
+        Type::Simd(_) => 32,
+        Type::ChannelI64 => 33,
         Type::Named(..) => return Err(invalid("unresolved nominal type")),
     });
+    if let Type::Simd(lanes) = t {
+        word(out, *lanes)?;
+    }
     if let Type::Data(layout) = t {
         word(out, layout.word())?;
     }
@@ -127,6 +135,17 @@ impl<'a> Reader<'a> {
             26 => Type::MapStrI64,
             27 => Type::VectorU8,
             28 => Type::Allocator,
+            29 => Type::F8E4M3,
+            30 => Type::I4,
+            31 => Type::Trit,
+            32 => {
+                let lanes = self.word()?;
+                if !matches!(lanes, 2 | 4 | 8 | 16) {
+                    return Err(invalid("invalid SIMD lane count"));
+                }
+                Type::Simd(lanes)
+            }
+            33 => Type::ChannelI64,
             _ => return Err(invalid("unknown type")),
         })
     }
@@ -138,7 +157,7 @@ macro_rules! opcodes{
     }
 }
 opcodes! {
-0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,48=>AssignAt(slot),49=>Le,50=>Gt,51=>Ge,52=>Ne,53=>Or,
+0=>Statement,1=>Enter(depth),2=>Const(index),3=>Local(slot),4=>Bind,5=>Drop,6=>Print,7=>Neg,8=>I64,9=>F64,10=>Add,11=>Sub,12=>Mul,13=>Div,14=>Matmul,15=>Tensor(rows,cols),16=>Call(function,depth),17=>Eq,18=>Lt,19=>Not,20=>And,21=>Jump(target),22=>Branch(yes,no),23=>Return,24=>UnitReturn,25=>EnterConst(depth,index),26=>Builtin(id,arity),28=>Case(left,right,depth),29=>TryBind,30=>Each(callback),31=>ForEnter(binder,body,exit),32=>ForNext(binder,body,exit),33=>ClearIter,34=>BindAt(slot),35=>TryBindAt(slot),36=>Unreachable,37=>Take(slot),38=>U8,39=>U16,40=>U32,41=>U64,42=>F16,43=>F32,44=>BF16,45=>I8,46=>I16,47=>I32,48=>AssignAt(slot),49=>Le,50=>Gt,51=>Ge,52=>Ne,53=>Or,54=>F8E4M3,55=>I4,56=>Trit,
 }
 fn put_op(out: &mut Vec<u8>, op: Op, version: u8) -> Result<(), Error> {
     if let Op::Data(operation, layout, arity) = op {
@@ -230,11 +249,17 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
         {
             version = version.max(15);
         }
-        if f.params
-            .iter()
-            .chain([&f.result])
-            .any(|t| matches!(t, Type::Allocator))
-        {
+        if f.params.iter().chain([&f.result]).any(|t| {
+            matches!(
+                t,
+                Type::Allocator
+                    | Type::F8E4M3
+                    | Type::I4
+                    | Type::Trit
+                    | Type::Simd(_)
+                    | Type::ChannelI64
+            )
+        }) {
             version = version.max(18);
         }
         for inst in f.blocks.iter().flatten() {
@@ -247,10 +272,15 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     Some(ReadFile | WriteFile) => 17,
                     Some(
                         BitExtract | BitSliceTail | MemStack | MemArena | MemHeap | MemGpu
-                        | MemRam | MemAllocVec,
+                        | MemRam | MemAllocVec | SimdSplat4 | SimdVec4 | SimdDot | SimdSum
+                        | SimdFma | ChanNew | ChanSend | ChanRecv | ChanClose | JsonValidate
+                        | JsonGetI64 | JsonGetStr | AiRenderPrompt | StopGrad,
                     ) => 18,
                     _ => 1,
                 });
+            }
+            if matches!(inst.op, Op::F8E4M3 | Op::I4 | Op::Trit) {
+                version = version.max(18);
             }
             match inst.op {
                 Op::Builtin(id, _)

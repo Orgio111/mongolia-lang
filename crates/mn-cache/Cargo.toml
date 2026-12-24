@@ -1,0 +1,9 @@
+[package]
+name = "mn-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unison-style SHA-256 content-addressed HIR/MNBC artifact cache for Mongolia (.mn)"
+
+[dependencies]
+mn-core = { path = "../mn-core" }

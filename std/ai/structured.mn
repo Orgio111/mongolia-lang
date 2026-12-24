@@ -1,0 +1,32 @@
+// BAML-style typed prompt and structured JSON tool-call helpers for Mongolia (.mn).
+module std::ai::structured;
+
+import std::json;
+import std::ai;
+
+pub fn render_prompt(role: string, task: string, input: string) -> string {
+    return ai::render_prompt(role, task, input);
+}
+
+pub fn validate_json(payload: string) -> bool {
+    return json::validate(payload);
+}
+
+pub fn extract_int(payload: string, key: string) -> Option<i64> {
+    return json::get_i64(payload, key);
+}
+
+pub fn extract_text(payload: string, key: string) -> string {
+    return json::get_str(payload, key);
+}
+
+pub fn verify_tool_call(payload: string) -> bool {
+    if !json::validate(payload) {
+        return false;
+    }
+    let tool = json::get_str(payload, "tool");
+    if tool == "" {
+        return false;
+    }
+    return true;
+}

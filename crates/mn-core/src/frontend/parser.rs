@@ -107,6 +107,44 @@ impl Parser {
                 "string" => Ok(Type::String),
                 "BitSlice" => Ok(Type::VectorU8),
                 "Allocator" => Ok(Type::Allocator),
+                "f8_e4m3" => Ok(Type::F8E4M3),
+                "i4" => Ok(Type::I4),
+                "trit" => Ok(Type::Trit),
+                "Channel" => {
+                    let close_ch = if self.symbol('[') {
+                        ']'
+                    } else {
+                        self.expect('<')?;
+                        '>'
+                    };
+                    if !self.word("i64") {
+                        return Err(self.fail("Channel requires i64 element type"));
+                    }
+                    self.expect(close_ch)?;
+                    Ok(Type::ChannelI64)
+                }
+                "SIMD" => {
+                    let close_ch = if self.symbol('[') {
+                        ']'
+                    } else {
+                        self.expect('<')?;
+                        '>'
+                    };
+                    if !self.word("f64") {
+                        return Err(self.fail("SIMD requires f64 element type"));
+                    }
+                    self.expect(',')?;
+                    let lanes = self.comptime_usize(2, 16, "E_SHAPE")?;
+                    if !matches!(lanes, 2 | 4 | 8 | 16) {
+                        return Err(error(
+                            token.span,
+                            "E_SHAPE",
+                            "SIMD lane count must be 2, 4, 8, or 16",
+                        ));
+                    }
+                    self.expect(close_ch)?;
+                    Ok(Type::Simd(lanes))
+                }
                 "Array" | "Vec" | "Map" | "Set" | "Option" | "Result" => {
                     let close_ch = if self.symbol('[') {
                         ']'
@@ -531,6 +569,10 @@ impl Parser {
             let span = self.tokens[self.pos - 1].span;
             self.expect(';')?;
             return Ok(Stmt::Continue(span));
+        }
+        if self.word("spawn") {
+            let start = self.tokens[self.pos - 1].span.start;
+            return self.parse_spawn_stmt(start);
         }
         let stmt = if self.current().kind == TokenKind::Symbol('@') {
             self.parse_placed_let()?
@@ -1031,6 +1073,32 @@ impl Parser {
         })
     }
     #[inline(never)]
+    fn parse_spawn_stmt(&mut self, start: usize) -> Result<Stmt, Error> {
+        let body = self.block()?;
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+        Ok(Stmt::Spawn {
+            body,
+            span: Span { start, end },
+        })
+    }
+    #[inline(never)]
+    fn parse_at_expr(&mut self) -> Result<ExprKind, Error> {
+        let tok = self.bump();
+        match &tok.kind {
+            TokenKind::Word(w) if matches!(w.as_str(), "freeze" | "царцаах") => {
+                self.expect('(')?;
+                let inner = self.expr(0)?;
+                self.expect(')')?;
+                Ok(ExprKind::Builtin(Builtin::StopGrad, vec![inner]))
+            }
+            _ => Err(error(
+                tok.span,
+                "E_PARSE",
+                "expected @freeze(expr) or @царцаах(expr)",
+            )),
+        }
+    }
+    #[inline(never)]
     fn parse_comptime_expr(&mut self) -> Result<ExprKind, Error> {
         let inner = if self.symbol('{') {
             let e = self.expr(0)?;
@@ -1069,6 +1137,7 @@ impl Parser {
             TokenKind::Str(s) => ExprKind::Str(s),
             TokenKind::Word(s) if s == "true" || s == "false" => ExprKind::Bool(s == "true"),
             TokenKind::Symbol('!') => ExprKind::Not(Box::new(self.expr(30)?)),
+            TokenKind::Symbol('@') => self.parse_at_expr()?,
             TokenKind::Word(s) if s == "move" => ExprKind::Move(Box::new(self.expr(30)?)),
             TokenKind::Word(s)
                 if matches!(
@@ -1084,6 +1153,9 @@ impl Parser {
                         | "f32"
                         | "f64"
                         | "bf16"
+                        | "f8_e4m3"
+                        | "i4"
+                        | "trit"
                 ) =>
             {
                 self.expect('(')?;
@@ -1101,6 +1173,9 @@ impl Parser {
                     "f16" => Type::F16,
                     "f32" => Type::F32,
                     "bf16" => Type::BF16,
+                    "f8_e4m3" => Type::F8E4M3,
+                    "i4" => Type::I4,
+                    "trit" => Type::Trit,
                     _ => Type::F64,
                 };
                 ExprKind::Cast(ty, Box::new(x))
@@ -1407,6 +1482,7 @@ pub(super) fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
     };
     let mut program = Vec::new();
     while parser.current().kind != TokenKind::Eof {
+        let (ad_attr, kernel_tile) = parser.parse_item_decorators()?;
         if parser.word("comptime") {
             if parser.word("let") {
                 let name = parser.ident()?;
@@ -1422,20 +1498,73 @@ pub(super) fn parse_tokens(tokens: Vec<Token>) -> Result<Program, Error> {
             }
             let mut f = parser.function()?;
             f.meta.is_comptime = true;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = kernel_tile;
             parser.comptime.fns.insert(f.name.clone(), f.clone());
             program.push(f);
             continue;
         }
         if parser.current().kind == TokenKind::Word("extern".into()) {
-            program.push(parser.parse_extern_fn()?);
+            let mut f = parser.parse_extern_fn()?;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = kernel_tile;
+            program.push(f);
             continue;
         }
-        program.push(parser.function()?);
+        if parser.word("kernel") {
+            let start = parser.tokens[parser.pos - 1].span.start;
+            let _ = parser.word("fn");
+            let name = parser.ident()?;
+            let mut f = parser.body(start, name)?;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = Some(kernel_tile.unwrap_or((16, 16)));
+            program.push(f);
+            continue;
+        }
+        let mut f = parser.function()?;
+        f.meta.ad_attr = ad_attr;
+        f.meta.kernel_tile = kernel_tile;
+        program.push(f);
     }
     Ok(program)
 }
 
+type ItemDecorators = (Option<super::AdAttr>, Option<(usize, usize)>);
+
 impl Parser {
+    #[inline(never)]
+    fn parse_item_decorators(&mut self) -> Result<ItemDecorators, Error> {
+        let mut ad_attr = None;
+        let mut kernel_tile = None;
+        while self.symbol('@') {
+            let tok = self.bump();
+            match &tok.kind {
+                TokenKind::Word(w) => match w.as_str() {
+                    "grad" | "уламжлал" => ad_attr = Some(super::AdAttr::Grad),
+                    "no_grad" | "уламжлалгүй" => ad_attr = Some(super::AdAttr::NoGrad),
+                    "checkpoint" | "цэг_хадгалах" => ad_attr = Some(super::AdAttr::Checkpoint),
+                    "freeze" | "царцаах" => ad_attr = Some(super::AdAttr::Freeze),
+                    "tile" | "хавтан" => {
+                        self.expect('(')?;
+                        let m = self.comptime_usize(1, 1024, "E_SHAPE")?;
+                        self.expect(',')?;
+                        let n = self.comptime_usize(1, 1024, "E_SHAPE")?;
+                        self.expect(')')?;
+                        kernel_tile = Some((m, n));
+                    }
+                    _ => {
+                        return Err(error(
+                            tok.span,
+                            "E_PARSE",
+                            format!("unknown item decorator '@{w}'"),
+                        ))
+                    }
+                },
+                _ => return Err(error(tok.span, "E_PARSE", "expected decorator name after '@'")),
+            }
+        }
+        Ok((ad_attr, kernel_tile))
+    }
     #[inline(never)]
     fn parse_extern_fn(&mut self) -> Result<Function, Error> {
         let start = self.current().span.start;

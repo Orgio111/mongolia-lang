@@ -177,8 +177,15 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             optimize = false;
         }
     }
+    let mut use_cache = false;
+    if args.first().is_some_and(|a| a == "build") {
+        if let Some(i) = args.iter().position(|a| a == "--cache") {
+            args.remove(i);
+            use_cache = true;
+        }
+    }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -594,6 +601,83 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 .map_err(|e| (2, e.to_string()))?;
             Ok(())
         }
+        "cache" if args.len() >= 2 => {
+            use std::io::Read as _;
+            let sub = args[1].to_str().unwrap_or("");
+            match sub {
+                "hash" if args.len() == 3 => {
+                    let path = Path::new(&args[2]);
+                    let mut bytes = Vec::new();
+                    fs::File::open(path)
+                        .map_err(|e| (2, e.to_string()))?
+                        .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                        .read_to_end(&mut bytes)
+                        .map_err(|e| (2, e.to_string()))?;
+                    let source = String::from_utf8(bytes)
+                        .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+                    let dir = root.or_else(|| path.parent()).unwrap_or(Path::new("."));
+                    let mut sources = frontend::project::Sources::default();
+                    let prog = sources
+                        .parse(source, |m| project::read(dir, m))
+                        .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+                    let checked =
+                        engine::validate(&prog).map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+                    let key = mn_cache::hir_content_hash(&checked);
+                    writeln!(std::io::stdout(), "{key}").map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                "status" if args.len() <= 3 => {
+                    let dir = args.get(2).map_or(Path::new(".mn-cache"), Path::new);
+                    let store = mn_cache::CacheStore::open(dir).map_err(|e| (1, e))?;
+                    let st = store.status().map_err(|e| (1, e))?;
+                    writeln!(
+                        std::io::stdout(),
+                        "dir={} entries={} bytes={}",
+                        st.dir.display(),
+                        st.entries,
+                        st.total_bytes
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                "clear" if args.len() <= 3 => {
+                    let dir = args.get(2).map_or(Path::new(".mn-cache"), Path::new);
+                    let store = mn_cache::CacheStore::open(dir).map_err(|e| (1, e))?;
+                    let removed = store.clear().map_err(|e| (1, e))?;
+                    writeln!(std::io::stdout(), "removed={removed}")
+                        .map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                _ => Err((2, usage.to_owned())),
+            }
+        }
+        "kernel-ir" if args.len() == 2 => {
+            use std::io::Read as _;
+            let path = Path::new(&args[1]);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            let source = String::from_utf8(bytes)
+                .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+            let dir = root.or_else(|| path.parent()).unwrap_or(Path::new("."));
+            let mut sources = frontend::project::Sources::default();
+            let prog = sources
+                .parse(source, |m| project::read(dir, m))
+                .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+            let kernels = mn_core::engine::kernel::lower_kernels(&prog);
+            for k in &kernels {
+                write!(std::io::stdout(), "{}\n{}", k.cpu_simd_ir, k.gpu_wgsl_ir)
+                    .map_err(|e| (2, e.to_string()))?;
+            }
+            if kernels.is_empty() {
+                writeln!(std::io::stdout(), "no tile kernels declared")
+                    .map_err(|e| (2, e.to_string()))?;
+            }
+            Ok(())
+        }
         "repl" if args.len() == 1 => {
             use std::io::{BufRead, Write as _};
             let stdin = std::io::stdin();
@@ -831,6 +915,29 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     .map_err(|e| (2, e.to_string()));
             }
             if matches!(command, "compile" | "build") || vm {
+                if command == "build" && use_cache {
+                    let key = mn_cache::hir_content_hash(&checked);
+                    let store =
+                        mn_cache::CacheStore::open(directory.join(".mn-cache")).map_err(|e| (1, e))?;
+                    let bytes = if let Some(hit) = store.get(&key).map_err(|e| (1, e))? {
+                        writeln!(std::io::stdout(), "cache hit {key}")
+                            .map_err(|e| (2, e.to_string()))?;
+                        hit
+                    } else {
+                        let image = checked
+                            .mir()
+                            .and_then(|mir| mir.compile(optimize))
+                            .map_err(diag)?;
+                        let encoded = image.encode().map_err(diag)?;
+                        store.put(&key, &encoded).map_err(|e| (1, e))?;
+                        writeln!(std::io::stdout(), "cache miss {key}")
+                            .map_err(|e| (2, e.to_string()))?;
+                        encoded
+                    };
+                    let path = entry.with_extension("mnbc");
+                    fs::write(&path, &bytes).map_err(|e| (2, e.to_string()))?;
+                    return Ok(());
+                }
                 let image = checked
                     .mir()
                     .and_then(|mir| mir.compile(optimize))

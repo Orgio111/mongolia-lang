@@ -80,6 +80,19 @@ pub(super) fn lower_body(
         }
     }
     validate_type(&function.result, &function.span)?;
+    if function.meta.ad_attr == Some(crate::frontend::AdAttr::Grad)
+        && (!matches!(function.result, Type::F64 | Type::Tensor(..))
+            || !function
+                .params
+                .iter()
+                .all(|(_, t)| matches!(t, Type::F64 | Type::Tensor(..))))
+    {
+        return Err(error(
+            &function.span,
+            "E_AD",
+            "@grad functions require f64 or static rank-2 tensor types",
+        ));
+    }
     if function.meta.is_extern_decl {
         return Ok(Body {
             params: function.params.iter().map(|(_, t)| t.clone()).collect(),
@@ -87,10 +100,12 @@ pub(super) fn lower_body(
             span: function.span,
             statements: Vec::new(),
             is_extern_decl: true,
+            ad_attr: function.meta.ad_attr,
         });
     }
     let mut next_slot = function.params.len();
     let mut moved = BTreeSet::new();
+    let req_before = requests.len();
     let (block, can_fall_through) = lower_block(
         &function.body,
         function.result.clone(),
@@ -102,6 +117,15 @@ pub(super) fn lower_body(
         0,
         function.span,
     )?;
+    if function.meta.ad_attr == Some(crate::frontend::AdAttr::NoGrad)
+        && requests.len() > req_before
+    {
+        return Err(error(
+            &function.span,
+            "E_AD",
+            "cannot invoke grad/jvp/vjp inside a @no_grad function",
+        ));
+    }
     if can_fall_through && function.result != Type::Unit {
         return Err(error(
             &function.span,
@@ -115,6 +139,7 @@ pub(super) fn lower_body(
         span: function.span,
         statements: block.statements,
         is_extern_decl: false,
+        ad_attr: function.meta.ad_attr,
     })
 }
 
@@ -625,11 +650,70 @@ fn lower_block<'a>(
                     true,
                 )
             }
+            Stmt::Spawn {
+                body,
+                span: spawn_span,
+            } => {
+                if block_contains_escaping_control(body, 0) {
+                    return Err(error(
+                        spawn_span,
+                        "E_CONTROL",
+                        "return/break/continue cannot escape spawn block",
+                    ));
+                }
+                let mut child_moved = moved.clone();
+                let (child_block, _) = lower_block(
+                    body,
+                    result.clone(),
+                    signatures,
+                    requests,
+                    &env,
+                    next_slot,
+                    &mut child_moved,
+                    0,
+                    *spawn_span,
+                )?;
+                moved.extend(child_moved);
+                ops.push(Node {
+                    op: Op::Bool(true),
+                    ty: Type::Bool,
+                    span: *spawn_span,
+                });
+                (
+                    End::If {
+                        then_block: Box::new(child_block),
+                        else_block: None,
+                    },
+                    true,
+                )
+            }
         };
         statements.push(Statement { ops, end });
         can_fall_through = falls;
     }
     Ok((Block { statements, span }, can_fall_through))
+}
+
+fn block_contains_escaping_control(stmts: &[Stmt], loop_depth: usize) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Return(_) => true,
+        Stmt::Break(_) | Stmt::Continue(_) => loop_depth == 0,
+        Stmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            block_contains_escaping_control(then_body, loop_depth)
+                || else_body
+                    .as_deref()
+                    .is_some_and(|b| block_contains_escaping_control(b, loop_depth))
+        }
+        Stmt::For { body, .. } | Stmt::While { body, .. } => {
+            block_contains_escaping_control(body, loop_depth + 1)
+        }
+        Stmt::Spawn { body, .. } => block_contains_escaping_control(body, 0),
+        _ => false,
+    })
 }
 
 pub(super) fn validate_type(ty: &Type, span: &Span) -> Result<(), Error> {
@@ -638,6 +722,15 @@ pub(super) fn validate_type(ty: &Type, span: &Span) -> Result<(), Error> {
     }
     if matches!(ty,Type::Array(n) if *n>crate::frontend::COLLECTION_LIMIT) {
         return Err(error(span, "E_LIMIT", "invalid array length"));
+    }
+    if let Type::Simd(n) = ty {
+        if !matches!(n, 2 | 4 | 8 | 16) {
+            return Err(error(
+                span,
+                "E_SHAPE",
+                "SIMD lane count must be 2, 4, 8, or 16",
+            ));
+        }
     }
     if let Type::Tensor(r, c) | Type::TensorBF16(r, c) | Type::TensorFP16(r, c) = ty {
         area(*r, *c, span)?;
@@ -670,6 +763,9 @@ pub(crate) fn is_numeric_type(t: &Type) -> bool {
             | Type::F32
             | Type::F64
             | Type::BF16
+            | Type::F8E4M3
+            | Type::I4
+            | Type::Trit
     )
 }
 fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(), Error> {
@@ -850,6 +946,36 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
                 ));
             }
         }
+        (LitVal::Int(v), Type::I4) => {
+            let val = if neg {
+                v.checked_neg()
+                    .ok_or_else(|| error(span, "E_CAST_RANGE", format!("literal {v} out of range")))?
+            } else {
+                v
+            };
+            if !(-8..=7).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for i4 (-8..=7)"),
+                ));
+            }
+        }
+        (LitVal::Int(v), Type::Trit) => {
+            let val = if neg {
+                v.checked_neg()
+                    .ok_or_else(|| error(span, "E_CAST_RANGE", format!("literal {v} out of range")))?
+            } else {
+                v
+            };
+            if !(-1..=1).contains(&val) {
+                return Err(error(
+                    span,
+                    "E_CAST_RANGE",
+                    format!("literal {val} out of range for trit (-1..=1)"),
+                ));
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -859,7 +985,7 @@ enum LitVal {
     Float,
 }
 fn needs_narrow_check(t: &Type) -> bool {
-    matches!(t, Type::I8 | Type::I16 | Type::I32)
+    matches!(t, Type::I8 | Type::I16 | Type::I32 | Type::I4 | Type::Trit)
 }
 fn push_narrow_cast(ops: &mut Vec<Node>, target: &Type, span: Span) {
     if needs_narrow_check(target) {
@@ -879,14 +1005,20 @@ fn literal_coercible(lit: &Type, expected: &Type) -> bool {
                 | Type::I16
                 | Type::I32
                 | Type::I64
+                | Type::I4
+                | Type::Trit
                 | Type::U8
                 | Type::U16
                 | Type::U32
                 | Type::U64
         ))
         || (matches!(lit, Type::F64)
-            && matches!(expected, Type::F16 | Type::F32 | Type::F64 | Type::BF16))
-        || (*lit == Type::I64 && matches!(expected, Type::F32 | Type::F16 | Type::BF16))
+            && matches!(
+                expected,
+                Type::F16 | Type::F32 | Type::F64 | Type::BF16 | Type::F8E4M3
+            ))
+        || (*lit == Type::I64
+            && matches!(expected, Type::F32 | Type::F16 | Type::BF16 | Type::F8E4M3))
 }
 pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<Type, Error> {
     if op == '@' {
@@ -935,6 +1067,9 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
                 | Type::F32
                 | Type::F64
                 | Type::BF16
+                | Type::F8E4M3
+                | Type::I4
+                | Type::Trit
                 | Type::Bool
                 | Type::String
         ) {
@@ -962,6 +1097,9 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
                 | Type::F32
                 | Type::F64
                 | Type::BF16
+                | Type::F8E4M3
+                | Type::I4
+                | Type::Trit
         ) {
             return Ok(Type::Bool);
         }
@@ -989,6 +1127,10 @@ pub(crate) fn binary_type(op: char, a: &Type, b: &Type, span: &Span) -> Result<T
             | Type::F32
             | Type::F64
             | Type::BF16
+            | Type::F8E4M3
+            | Type::I4
+            | Type::Trit
+            | Type::Simd(_)
             | Type::Tensor(_, _)
             | Type::TensorBF16(_, _)
             | Type::TensorFP16(_, _)
@@ -1054,6 +1196,7 @@ fn block_contains_move(block: &[Stmt]) -> bool {
         Stmt::While {
             condition, body, ..
         } => expr_contains_move(condition) || block_contains_move(body),
+        Stmt::Spawn { body, .. } => block_contains_move(body),
         Stmt::Return(Some(expr)) | Stmt::Print(expr) | Stmt::Expr(expr) => expr_contains_move(expr),
         Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(None) => false,
     })

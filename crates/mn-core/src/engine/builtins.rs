@@ -433,6 +433,73 @@ pub(super) fn apply_on<'a>(
             data.resize(len, 0);
             V::Seq(Rc::new(data))
         }
+        (SimdSplat4, [V::Float(x)]) => V::Simd(vec![*x; 4]),
+        (SimdVec4, [V::Float(a), V::Float(b), V::Float(c), V::Float(d)]) => {
+            V::Simd(vec![*a, *b, *c, *d])
+        }
+        (SimdDot, [V::Simd(a), V::Simd(b)]) => {
+            if a.len() != b.len() {
+                return Err(error(span, "E_SHAPE", "SIMD lane mismatch"));
+            }
+            let acc = a.iter().zip(b.iter()).fold(0.0_f64, |s, (x, y)| s + x * y);
+            V::Float(acc)
+        }
+        (SimdSum, [V::Simd(a)]) => V::Float(a.iter().copied().fold(0.0_f64, |s, x| s + x)),
+        (SimdFma, [V::Simd(a), V::Simd(b), V::Simd(c)]) => {
+            if a.len() != b.len() || b.len() != c.len() {
+                return Err(error(span, "E_SHAPE", "SIMD lane mismatch"));
+            }
+            let out = a
+                .iter()
+                .zip(b.iter())
+                .zip(c.iter())
+                .map(|((x, y), z)| x * y + z)
+                .collect();
+            V::Simd(out)
+        }
+        (ChanNew, []) => V::Channel(std::sync::Arc::new((
+            std::sync::Mutex::new(std::collections::VecDeque::new()),
+            std::sync::Condvar::new(),
+            std::sync::atomic::AtomicBool::new(false),
+        ))),
+        (ChanSend, [V::Channel(ch), V::Int(val)]) => {
+            if ch.2.load(std::sync::atomic::Ordering::Acquire) {
+                V::Bool(false)
+            } else {
+                let mut q = ch
+                    .0
+                    .lock()
+                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+                if q.len() >= COLLECTION_LIMIT {
+                    return Err(error(span, "E_LIMIT", "channel buffer exceeded 4096 entries"));
+                }
+                q.push_back(*val);
+                ch.1.notify_one();
+                V::Bool(true)
+            }
+        }
+        (ChanRecv, [V::Channel(ch)]) => {
+            let q = ch
+                .0
+                .lock()
+                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+            let mut q = q;
+            V::Maybe(q.pop_front())
+        }
+        (ChanClose, [V::Channel(ch)]) => {
+            ch.2.store(true, std::sync::atomic::Ordering::Release);
+            ch.1.notify_all();
+            V::Unit
+        }
+        (JsonValidate, [V::Str(raw)]) => V::Bool(json_is_valid(raw)),
+        (JsonGetI64, [V::Str(raw), V::Str(key)]) => V::Maybe(json_extract_i64(raw, key)),
+        (JsonGetStr, [V::Str(raw), V::Str(key)]) => {
+            V::Str(json_extract_str(raw, key).unwrap_or_default().into())
+        }
+        (AiRenderPrompt, [V::Str(role), V::Str(task), V::Str(input)]) => {
+            V::Str(format!("[ROLE: {role}]\n[TASK: {task}]\n[INPUT: {input}]").into())
+        }
+        (StopGrad, [val]) => val.clone(),
         _ => {
             return Err(error(
                 span,
@@ -441,6 +508,241 @@ pub(super) fn apply_on<'a>(
             ))
         }
     })
+}
+
+fn json_skip_ws(b: &[u8], i: &mut usize) {
+    while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n') {
+        *i += 1;
+    }
+}
+
+fn json_parse_string(b: &[u8], i: &mut usize) -> Option<String> {
+    if *b.get(*i)? != b'"' {
+        return None;
+    }
+    *i += 1;
+    let mut out = String::new();
+    while *i < b.len() {
+        let ch = b[*i];
+        *i += 1;
+        if ch == b'"' {
+            return Some(out);
+        }
+        if ch == b'\\' {
+            let esc = *b.get(*i)?;
+            *i += 1;
+            match esc {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'/' => out.push('/'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'b' => out.push('\u{0008}'),
+                b'f' => out.push('\u{000C}'),
+                _ => return None,
+            }
+        } else if ch < 0x20 {
+            return None;
+        } else if ch < 0x80 {
+            out.push(ch as char);
+        } else {
+            let start = *i - 1;
+            let rest = std::str::from_utf8(&b[start..]).ok()?;
+            let c = rest.chars().next()?;
+            out.push(c);
+            *i = start + c.len_utf8();
+        }
+    }
+    None
+}
+
+fn json_skip_value(b: &[u8], i: &mut usize, depth: usize) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    json_skip_ws(b, i);
+    let Some(&ch) = b.get(*i) else {
+        return false;
+    };
+    match ch {
+        b'"' => json_parse_string(b, i).is_some(),
+        b'{' => {
+            *i += 1;
+            json_skip_ws(b, i);
+            if b.get(*i) == Some(&b'}') {
+                *i += 1;
+                return true;
+            }
+            loop {
+                json_skip_ws(b, i);
+                if json_parse_string(b, i).is_none() {
+                    return false;
+                }
+                json_skip_ws(b, i);
+                if b.get(*i) != Some(&b':') {
+                    return false;
+                }
+                *i += 1;
+                if !json_skip_value(b, i, depth + 1) {
+                    return false;
+                }
+                json_skip_ws(b, i);
+                match b.get(*i) {
+                    Some(b',') => *i += 1,
+                    Some(b'}') => {
+                        *i += 1;
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        b'[' => {
+            *i += 1;
+            json_skip_ws(b, i);
+            if b.get(*i) == Some(&b']') {
+                *i += 1;
+                return true;
+            }
+            loop {
+                if !json_skip_value(b, i, depth + 1) {
+                    return false;
+                }
+                json_skip_ws(b, i);
+                match b.get(*i) {
+                    Some(b',') => *i += 1,
+                    Some(b']') => {
+                        *i += 1;
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        b't' => {
+            if b[*i..].starts_with(b"true") {
+                *i += 4;
+                true
+            } else {
+                false
+            }
+        }
+        b'f' => {
+            if b[*i..].starts_with(b"false") {
+                *i += 5;
+                true
+            } else {
+                false
+            }
+        }
+        b'n' => {
+            if b[*i..].starts_with(b"null") {
+                *i += 4;
+                true
+            } else {
+                false
+            }
+        }
+        b'-' | b'0'..=b'9' => {
+            let start = *i;
+            if b[*i] == b'-' {
+                *i += 1;
+            }
+            let digits_start = *i;
+            while *i < b.len() && b[*i].is_ascii_digit() {
+                *i += 1;
+            }
+            if *i == digits_start {
+                return false;
+            }
+            if b.get(*i) == Some(&b'.') {
+                *i += 1;
+                let frac_start = *i;
+                while *i < b.len() && b[*i].is_ascii_digit() {
+                    *i += 1;
+                }
+                if *i == frac_start {
+                    return false;
+                }
+            }
+            if matches!(b.get(*i), Some(b'e' | b'E')) {
+                *i += 1;
+                if matches!(b.get(*i), Some(b'+' | b'-')) {
+                    *i += 1;
+                }
+                let exp_start = *i;
+                while *i < b.len() && b[*i].is_ascii_digit() {
+                    *i += 1;
+                }
+                if *i == exp_start {
+                    return false;
+                }
+            }
+            *i > start
+        }
+        _ => false,
+    }
+}
+
+fn json_is_valid(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    let mut i = 0;
+    if !json_skip_value(b, &mut i, 0) {
+        return false;
+    }
+    json_skip_ws(b, &mut i);
+    i == b.len()
+}
+
+fn json_find_key_span(raw: &str, key: &str) -> Option<(usize, usize)> {
+    if !json_is_valid(raw) {
+        return None;
+    }
+    let b = raw.as_bytes();
+    let mut i = 0;
+    json_skip_ws(b, &mut i);
+    if b.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    loop {
+        json_skip_ws(b, &mut i);
+        if b.get(i) == Some(&b'}') {
+            return None;
+        }
+        let k = json_parse_string(b, &mut i)?;
+        json_skip_ws(b, &mut i);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        json_skip_ws(b, &mut i);
+        let val_start = i;
+        if !json_skip_value(b, &mut i, 1) {
+            return None;
+        }
+        let val_end = i;
+        if k == key {
+            return Some((val_start, val_end));
+        }
+        json_skip_ws(b, &mut i);
+        match b.get(i) {
+            Some(b',') => i += 1,
+            _ => return None,
+        }
+    }
+}
+
+fn json_extract_i64(raw: &str, key: &str) -> Option<i64> {
+    let (s, e) = json_find_key_span(raw, key)?;
+    raw[s..e].trim().parse::<i64>().ok()
+}
+
+fn json_extract_str(raw: &str, key: &str) -> Option<String> {
+    let (s, _e) = json_find_key_span(raw, key)?;
+    let mut i = s;
+    json_parse_string(raw.as_bytes(), &mut i)
 }
 
 #[cfg(test)]

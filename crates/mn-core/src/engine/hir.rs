@@ -13,6 +13,7 @@ pub(super) struct Body {
     pub span: Span,
     pub statements: Vec<Statement>,
     pub is_extern_decl: bool,
+    pub ad_attr: Option<crate::frontend::AdAttr>,
 }
 #[derive(Debug)]
 pub(super) struct Block {
@@ -339,6 +340,9 @@ impl Node {
                         | Type::F32
                         | Type::F64
                         | Type::BF16
+                        | Type::F8E4M3
+                        | Type::I4
+                        | Type::Trit
                 ) {
                     return Err(bad());
                 }

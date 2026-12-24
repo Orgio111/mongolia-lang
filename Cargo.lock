@@ -73,9 +73,17 @@ name = "mn-backend-openvino"
 version = "0.4.0-dev.3"
 
 [[package]]
+name = "mn-cache"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-core",
+]
+
+[[package]]
 name = "mn-cli"
 version = "0.4.0-dev.3"
 dependencies = [
+ "mn-cache",
  "mn-core",
  "mn-ffi",
  "mn-verify",
