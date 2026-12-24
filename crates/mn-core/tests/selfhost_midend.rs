@@ -160,26 +160,25 @@ fn main() {
     std::fs::create_dir_all(&tmp).unwrap();
 
     let (prog, sources) = load_selfhost_test(driver);
-    let out = engine::run_bootstrap(&prog, &tmp, &[], BootstrapBudget::default()).unwrap_or_else(|e| {
-        if let Some((m, src, loc)) = sources.locate(&e) {
-            let start = loc.span.start.min(src.len());
-            let end = loc.span.end.min(src.len());
-            let line = src[..start].bytes().filter(|&b| b == b'\n').count() + 1;
-            panic!("runtime error {} ({}) in {m}:{line}: {:?}", e.code, e.detail, &src[start..end]);
-        }
-        panic!("runtime error: {e:?}");
-    });
+    let out =
+        engine::run_bootstrap(&prog, &tmp, &[], BootstrapBudget::default()).unwrap_or_else(|e| {
+            if let Some((m, src, loc)) = sources.locate(&e) {
+                let start = loc.span.start.min(src.len());
+                let end = loc.span.end.min(src.len());
+                let line = src[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+                panic!(
+                    "runtime error {} ({}) in {m}:{line}: {:?}",
+                    e.code,
+                    e.detail,
+                    &src[start..end]
+                );
+            }
+            panic!("runtime error: {e:?}");
+        });
     let expected = [
-        "0", "14", "55", "",
-        "0", "13", "",
-        "0", "11", "22", "",
-        "0", "true", "false", "false", "",
-        "0", "10", "99", "3", "7", "true", "",
-        "0", "26", "2", "",
-        "0", "21", "",
-        "2", "1", "3", "5",
-        "0", "true", "true",
-        "1", "1", "1", "2",
+        "0", "14", "55", "", "0", "13", "", "0", "11", "22", "", "0", "true", "false", "false", "",
+        "0", "10", "99", "3", "7", "true", "", "0", "26", "2", "", "0", "21", "", "2", "1", "3",
+        "5", "0", "true", "true", "1", "1", "1", "2",
     ];
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, expected, "full output:\n{out}");

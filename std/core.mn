@@ -5,12 +5,12 @@ pub fn min_i64(a: i64, b: i64) -> i64 {
     return b;
 }
 pub fn max_i64(a: i64, b: i64) -> i64 {
-    if a > b { return a; }
+    if b < a { return a; }
     return b;
 }
 pub fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
     if x < lo { return lo; }
-    if x > hi { return hi; }
+    if hi < x { return hi; }
     return x;
 }
 pub fn abs_i64(x: i64) -> i64 {

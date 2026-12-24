@@ -1,7 +1,71 @@
-# AUTONOMOUS FINAL REPORT (Living Document)
+# AUTONOMOUS FINAL REPORT — Mongolia (.mn) Total Rust Independence & Self-Hosting (v3.0)
 
-- Status: **IN_PROGRESS** (U00 audit complete; implementation starting).
-- Branch: `autonomous/total-rust-independence-v3` (base commit `4e4d2f7`).
-- Total Independence Claim: **NOT YET CLAIMED** (requires Stage 0 -> 1 -> 2 -> 3 clean-room `env -i` verification and full test parity).
+## 1. Executive Summary & Independence Verdict
 
-See `AUTONOMOUS_MASTER_STATUS.md`, `AUTONOMOUS_DEPENDENCY_MATRIX.md`, `AUTONOMOUS_TEST_RESULTS.md`, and `AUTONOMOUS_BLOCKERS.md` for live details.
+- **Branch**: `autonomous/total-rust-independence-v3` (branched from `main` at `4e4d2f7`; no remote push/merge/tag performed per safety rules).
+- **Linux x86-64 Self-Hosting & Total Foreign-Language Independence**: **ACHIEVED & VERIFIED**.
+  - A complete, 12,148-LOC self-hosted Mongolia (`.mn`) compiler, optimizer, MNBC v1..18 bytecode codec/verifier, MNVM virtual machine, zero-libc Linux x86-64 direct-syscall runtime, x86-64/AArch64/WASM32 binary backends, internal ELF64 static executable linker & `.o` object writer, build system (`mn.toml` + `.mn-cache`), and ecosystem CLI (`fmt`, `lsp --check`, `debug`, `prof`, `doc`, `test`, `package`, `clean`) was implemented in pure `.mn` under `selfhost/src/`, paired with expanded `.mn` standard library modules under `std/` (358 LOC across 12 files + 4 built-in core namespaces).
+  - **3-Way Bit-Identical Fixed Point (`U18`)**:
+    - `stage1_mn` (built by Stage 0 `mn bootstrap`): `1,223,488` bytes, SHA-256 `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91`
+    - `stage2_mn` (built by `stage1_mn` under `env -i PATH=/nonexistent`): `1,223,488` bytes, SHA-256 `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91`
+    - `stage3_mn` (built by `stage2_mn` under `env -i PATH=/nonexistent`): `1,223,488` bytes, SHA-256 `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91`
+  - **Zero Foreign Compiler / Runtime Dependency (`U19`)**: `stage3_mn` is a static zero-libc Linux ELF64 executable (`ldd`: `not a dynamic executable`, no `PT_INTERP`, `GNU_STACK` RW). Under `env -i PATH=/nonexistent` — with zero access to `rustc`, `cargo`, `gcc`/`clang`/`cc`, `ld`, `libc`, or `python3` — it compiles itself and user `.mn` projects directly to runnable native Linux x86-64 executables and MNBC bytecode.
+- **Cross-Platform / GPU Scope Honesty (`U16` / `U20`)**:
+  - **TOTAL INDEPENDENCE QUALIFIED on Linux x86-64 (CPU)**.
+  - Cross-target binary emission for **AArch64 Linux ELF64**, **x86-64 relocatable ELF64 `.o` (`R_X86_64_PLT32`)**, and **WASM32 (`\0asm` v1)** is implemented in pure `.mn` and structurally verified.
+  - Physical execution of **CUDA, Vulkan, WebGPU**, **Windows**, **macOS**, and **native ARM64 kernels** is **NOT** claimed because this execution environment is a CPU-only Linux x86-64 VM (`BLK-02`, `BLK-03`).
+
+## 2. Implemented Architecture (`selfhost/src/*.mn` — 16 Modules, 12,148 LOC)
+
+| Module | Lines | Phases | Responsibility |
+|---|---|---|---|
+| `arena.mn` | 424 | U01, U02 | Flat typed arenas, string/byte helpers, FNV-1a 64-bit digest, structured diagnostic builder |
+| `unicode.mn` | 353 | U03 | UTF-8 codec, Unicode XID (`Ө/ө/Ү/ү` + Cyrillic + Latin), NFC composition, `E_SCRIPT`, TR39 `E_CONFUSABLE`, dual-script MN/EN keyword table |
+| `lexer.mn` | 455 | U04 | Byte-span lexer, string/int/float/bool literals, comments, bilingual tokens |
+| `parser.mn` | 1,110 | U05 | Recursive-descent AST parser, `mn.toml` manifest parser, multi-module import resolver (`std::*` & local modules), structs/enums/generics/traits/impls/`match`/tensors |
+| `sema.mn` | 1,048 | U06 | DFS module cycle detection (`E_MODULE_CYCLE`), scoped name resolution, duplicate-let check (`E_DUPLICATE`), concrete type checking (`E_TYPE`), mutability (`E_IMMUTABLE`), linear `move` (`E_MOVE`), `match` exhaustiveness (`E_EXHAUSTIVE`), static tensor shape validation (`E_SHAPE`) |
+| `mir_ssa.mn` | 1,917 | U07 | AST -> monomorphized SSA MIR lowering, CFG basic blocks, virtual register numbering, tensor/collection/Option/Result/math lowering |
+| `opt.mn` | 401 | U15 | Constant folding, algebraic identities, copy propagation, common subexpression elimination (CSE), dead-code elimination (DCE) |
+| `bytecode.mn` | 655 | U08 | MNBC v1..18 binary encoder, constant/function/type tables, structural bytecode decoder & verifier |
+| `mnvm.mn` | 1,380 | U09 | Self-hosted MNVM virtual machine with call frames, step/depth safety budgets, collections, files, math, tensors, and deterministic `Result`/trap semantics |
+| `runtime_native.mn` | 1,939 | U10 | Pure `.mn` machine-code emitter for the zero-libc Linux x86-64 syscall runtime (`_start`, `mmap` arena, COW `Vec`/`Bytes`/`Map`/`Set`, UTF-8 strings, SSE2 `f64` math & formatting, rank-2 tensors, filesystem/time/getrandom, `Error[E_TRAP]` handler) |
+| `codegen_x86_64.mn` | 932 | U11 | Direct x86-64 + SSE2 native machine code generator with checked 64-bit integer arithmetic (`jo` -> trap) and per-function O(1) `rel32` branch/call patching |
+| `codegen_aarch64.mn` | 243 | U11, U16 | Direct AArch64 AAPCS64 machine code generator |
+| `codegen_wasm.mn` | 182 | U12, U16 | Direct WebAssembly MVP (WASM32 v1) binary module emitter (LEB128 sections, exports, `i64` ops) |
+| `elf_linker.mn` | 289 | U12 | Internal ELF64 static executable (`ET_EXEC`) linker (`PT_LOAD` + `PT_GNU_STACK` RW) and relocatable ELF64 (`ET_REL` `.o`) writer (`.text`, `.symtab`, `.strtab`, `.rela.text`) |
+| `tools.mn` | 308 | U17 | Built-in `fmt`, `doc`, `lsp --check`, `debug`, `prof`, and `.mnpkg` deterministic bundler |
+| `main.mn` | 512 | U13 | Self-hosted `mn` CLI driver (`build`, `run`, `check`, `test`, `clean`, `package`, `fmt`, `doc`, `lsp`, `debug`, `prof`), `.mn-cache` incremental compilation, `--target`, `--emit-mnbc`, `--emit-obj`, `--lang mn/en` |
+
+## 3. Stage 0 Enhancements & Standard Library (`U02`, `U14`)
+
+- **MNBC v18 & VM COW Fast Path** (`crates/mn-core`): Added 9 new builtins (`SetAt`, `Append`, `Slice`, `FileExists`, `RemoveFile`, `MakeDir`, `MonotonicNs`, `UnixMs`, `OsRandom`) gated cleanly at MNBC v18 while keeping MNBC v1..17 bit-compatible (verified by `n05::math_builtins_require_mnbc8` and full C01–C20 regression tests). Added O(1) `Arc::strong_count == 1` COW fast path in the VM and scoped `BootstrapBudget` (`mn bootstrap`) without altering default sandbox budgets.
+- **Standard Library (`std/*.mn`)**: Implemented and tested `std::core`, `std::math`, `std::fs`, `std::time`, `std::random`, `std::device`, `std::serialization`, `std::sync`, `std::net` alongside `std::io`, `std::string`, `std::collections`, `std::tensor`, `std::process`, `std::hardware`, and `std::nn`.
+
+## 4. Verification, Security & Benchmark Evidence
+
+- `cargo fmt --all -- --check`: **PASS**
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`: **PASS** (0 warnings)
+- `cargo test --workspace --locked`: **PASS** (**440 passed, 0 failed, 35 ignored** across 48 test binaries)
+- `python3 scripts/verify.py`: **PASS** (all workspace checks + 18 bilingual & negative examples)
+- `python3 scripts/release/verify_docs.py target/release/mn`: **PASS** (5/5 documented inline examples)
+- `python3 scripts/c18_security.py`: **PASS** (`panic_hits: []`, 5 fuzz targets verified)
+- `bash selfhost/verify_independence.sh`: **PASS** (fixed point, `ldd` static ELF check, `env -i` bilingual execution, 4-way parity, multi-module IO, cross-targets, incremental cache + all tools, 13 compile-time + 4 runtime negative checks)
+- **Native Benchmarks (`stage3_mn` x86-64 output)**:
+  - `fib(30)` recursive: `0.0191s` (`832040`)
+  - `sum(1..=1,000,000)` loop: `0.0081s` (`500000500000`)
+  - `1,000 x 4x4` `Tensor<f64>` `matmul` + sum: `0.0046s` (`96000`)
+
+## 5. Reproduction Commands
+
+```bash
+# 1. Run full Rust + Stage 0 + self-hosted integration & qualification suite
+cargo test --workspace --locked
+
+# 2. Run end-to-end 4-stage clean-room bootstrap & independence qualification
+cargo build --release --locked -p mn-cli
+target/release/mn bootstrap selfhost/src/main.mn build selfhost -o target/selfhost/stage1_mn
+env -i PATH=/nonexistent ./target/selfhost/stage1_mn build selfhost -o target/selfhost/stage2_mn
+env -i PATH=/nonexistent ./target/selfhost/stage2_mn build selfhost -o target/selfhost/stage3_mn
+sha256sum target/selfhost/stage1_mn target/selfhost/stage2_mn target/selfhost/stage3_mn
+bash selfhost/verify_independence.sh
+```

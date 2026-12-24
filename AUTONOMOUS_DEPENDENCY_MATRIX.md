@@ -1,68 +1,48 @@
-# AUTONOMOUS DEPENDENCY MATRIX (U00 Full Repository Audit)
+# AUTONOMOUS DEPENDENCY MATRIX (U00 Audit -> U19 Final State)
 
-## 1. Workspace Crates (`Cargo.toml`, version `0.4.0-dev.3`, edition 2021)
+## 1. Self-Hosted Toolchain (`stage3_mn`) Runtime & Build Dependency Matrix
 
-| Crate | Path | Role | External Rust Dependencies | Foreign / System Dependencies |
+| Component | Path | Implementation Language | Rust / Cargo Required? | C Compiler / `libc` / `ld` Required? | Python Required? | External Interface Used |
+|---|---|---|---|---|---|---|
+| Unicode & NFC Engine | `selfhost/src/unicode.mn` (353 LOC) | 100% `.mn` | No | No | No | None |
+| Dual-Script Lexer | `selfhost/src/lexer.mn` (455 LOC) | 100% `.mn` | No | No | No | None |
+| Multi-Module Parser & AST | `selfhost/src/parser.mn` (1,110 LOC) | 100% `.mn` | No | No | No | Linux file syscalls |
+| Semantic & Shape Checker | `selfhost/src/sema.mn` (1,048 LOC) | 100% `.mn` | No | No | No | None |
+| HIR / SSA MIR Lowerer | `selfhost/src/mir_ssa.mn` (1,917 LOC) | 100% `.mn` | No | No | No | None |
+| SSA Optimizer | `selfhost/src/opt.mn` (401 LOC) | 100% `.mn` | No | No | No | None |
+| MNBC v1..18 Codec & Verifier | `selfhost/src/bytecode.mn` (655 LOC) | 100% `.mn` | No | No | No | None |
+| MNVM Execution Engine | `selfhost/src/mnvm.mn` (1,380 LOC) | 100% `.mn` | No | No | No | Linux syscalls via runtime |
+| Native Runtime | `selfhost/src/runtime_native.mn` (1,939 LOC) | 100% `.mn` (machine-code emitter) | No | No (`ldd`: static) | No | Linux x86-64 kernel syscalls + SSE2 |
+| Native Codegens | `selfhost/src/codegen_x86_64.mn` (932 LOC), `codegen_aarch64.mn` (243 LOC), `codegen_wasm.mn` (182 LOC) | 100% `.mn` | No | No | No | x86-64 / AArch64 ISA, WASM32 binary spec |
+| Object Writer & Static Linker | `selfhost/src/elf_linker.mn` (289 LOC) | 100% `.mn` | No | No | No | ELF64 `ET_EXEC` / `ET_REL` ABI |
+| Build System & Ecosystem Tools | `selfhost/src/main.mn` (512 LOC), `tools.mn` (308 LOC), `arena.mn` (424 LOC) | 100% `.mn` | No | No | No | Linux filesystem/process syscalls |
+| Standard Library | `std/*.mn` (12 files, 358 LOC + built-in `io`/`string`/`collections`/`process`) | 100% `.mn` + runtime intrinsics | No | No | No | Kernel syscalls for IO/fs/time/random |
+
+Verified under `env -i PATH=/nonexistent`: `stage2_mn` builds `stage3_mn` (bit-identical `1,223,488`-byte ELF64 binary, SHA-256 `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91`) and compiles, links, tests, formats, documents, packages, and executes `.mn` projects without invoking any external executable or shared library.
+
+## 2. Legacy / Stage 0 Workspace Crates (`Cargo.toml`, `0.4.0-dev.3`) — Preserved for Compatibility
+
+| Crate | Path | Role After Self-Hosting | External Rust Crates (`Cargo.lock`: 25 total) | Foreign / System Dependencies |
 |---|---|---|---|---|
-| `mn-core` | `crates/mn-core` | Frontend, checker, HIR, MIR, MNBC v1..17 codec, AST interpreter, VM, autodiff, SIMD, model format | `unicode-ident =1.0.22`, `unicode-normalization =0.1.24`, `unicode-script =0.5.8`, `bytemuck 1` | Optional `mlir` feature; optional CUDA/WebGPU worker subprocess IPC |
-| `mn-cli` | `crates/mn-cli` | `mn` CLI (`#![forbid(unsafe_code)]`) | `mn-core` | Optional `mlir` + Linux AOT (`native/bridge.c`, `mlir-opt-19`, `mlir-translate-19`, `opt-19`, `llc-19`, `cc`, `rustc 1.100.0`) |
-| `mn-train` | `crates/mn-train` | Local model training / scheduler / quantization CLI (`publish = false`) | `mn-core` | Optional CUDA worker subprocess |
-| `mn-lsp` | `crates/mn-lsp` | Language server & `mn-debug` | `mn-core`, `crossbeam-channel =0.5.17`, `serde_json =1.0.157`, `lsp-server =0.7.9` | None |
-| `mn-backend-openvino` | `crates/mn-backend-openvino` | Optional OpenVINO inference bridge (`sdk` feature) | None | `bridge.c` (515 LOC), `build.rs`, OpenVINO C SDK |
+| `mn-core` | `crates/mn-core` | Stage 0 seed interpreter/VM (builds `stage1_mn` from source if no seed binary is present) + reference test suite | `unicode-ident`, `unicode-normalization`, `unicode-script`, `bytemuck` | Optional `mlir`/CUDA/WebGPU bridges |
+| `mn-cli` | `crates/mn-cli` | Stage 0 seed CLI (`mn bootstrap`) | `mn-core` | Optional legacy LLVM 19 + `bridge.c` AOT |
+| `mn-train` | `crates/mn-train` | Legacy Rust model trainer (`publish = false`) | `mn-core` | Optional CUDA worker subprocess |
+| `mn-lsp` | `crates/mn-lsp` | Full JSON-RPC stdio LSP server (complemented by self-hosted `stage3_mn lsp --check`) | `mn-core`, `crossbeam-channel`, `serde_json`, `lsp-server` | None |
+| `mn-backend-openvino` | `crates/mn-backend-openvino` | Optional OpenVINO C SDK integration | None | `bridge.c`, OpenVINO C SDK (optional) |
 
-Total locked packages in `Cargo.lock`: **25** (5 workspace crates + 20 external/transitive crates: `bytemuck`, `bytemuck_derive`, `crossbeam-channel`, `crossbeam-utils`, `itoa`, `log`, `lsp-server`, `memchr`, `proc-macro2`, `quote`, `serde`, `serde_core`, `serde_derive`, `serde_json`, `syn`, `tinyvec`, `unicode-ident`, `unicode-normalization`, `unicode-script`, `zmij`).
+## 3. Foreign-Language Source Audit & Disposition
 
-## 2. Foreign-Language Source Files
-
-| Language | Files | Role in Production Today | Elimination Path (U10–U19) |
+| Language | Repository Files | Previous Role | Current Disposition (U19) |
 |---|---|---|---|
-| Rust | `crates/**/*.rs` (~31k LOC total across workspace incl. `mn-train`, `mn-lsp`, `mn-backend-openvino`) | Stage 0 compiler, VM, CLI, LSP, trainer | Replaced as compiler/runtime/VM/CLI/toolchain by `selfhost/src/*.mn` (Stage 1/2/3) |
-| C | `crates/mn-cli/src/native/bridge.c` | Legacy LLVM/MLIR AOT CPU bridge | Bypassed completely by pure native `.mn` syscall runtime |
-| C | `crates/mn-backend-openvino/bridge.c` (515 LOC) | Optional OpenVINO SDK FFI | Remains optional integration only |
-| C | `bootstrap/runtime/mn_runtime.c` (78 LOC), `mn_runtime.h` (29 LOC), `test_runtime.c` (30 LOC) | Standalone S02 bootstrap C shim (not linked into Stage 1) | Superseded by pure x86-64/AArch64 direct syscall runtime in `selfhost/src/runtime_native.mn` |
-| Python | `scripts/*.py` (`verify.py`, `mn_package.py`, `c18_security.py`, `c20_release_gate.py`, `release/verify_docs.py`, etc.) | Repo verification, packaging, release gates | Core packaging/build/test/fmt/doc/prof/lsp functions implemented natively inside self-hosted `mn` binary |
+| Rust | `crates/**/*.rs` | Sole compiler, VM, CLI, stdlib host | Demoted to **Stage 0 bootstrap seed & differential reference harness**; completely absent from `stage2_mn`/`stage3_mn` build and runtime |
+| C | `crates/mn-cli/src/native/bridge.c` | Mandatory C bridge for LLVM 19 AOT | **Not used** by self-hosted native compiler (`runtime_native.mn` talks directly to Linux kernel syscalls) |
+| C | `bootstrap/runtime/mn_runtime.c`, `mn_runtime.h`, `test_runtime.c` | S02 prototype C shim | **Superseded** by pure `.mn` native runtime; preserved untouched as historical S02 artifact |
+| C | `crates/mn-backend-openvino/bridge.c` | Optional OpenVINO FFI | **Optional external integration only** |
+| Python | `scripts/*.py` (`verify.py`, `c18_security.py`, `release/verify_docs.py`, `mn_package.py`) | Legacy repo CI/release scripts | **Optional CI verification scripts only**; `stage3_mn` provides native `build`, `test`, `fmt`, `doc`, `prof`, `debug`, `lsp --check`, `package`, `clean` without Python |
+| `.mn` (S02) | `bootstrap/mn/*.mn` (~5,075 LOC) | Partial MBP-1 C-source emitter | **Superseded** by `selfhost/src/*.mn` (12,148 LOC); kept intact so existing repository tests pass |
 
-## 3. Existing `bootstrap/mn/` Reality Audit
+## 4. System Interfaces Used Directly by `stage3_mn` (Permitted per Section U19)
 
-Files audited (10 `.mn` files, ~5,075 LOC):
-- `lexer.mn` (202 LOC): ASCII-only byte lexer; no Unicode XID, no NFC, no script-mixing check, no confusable skeleton, no Mongolian keywords.
-- `parser.mn` (236 LOC): Numeric RPN expression parser only.
-- `ast.mn` (740 LOC): MBP-1 subset (English `fn`/`let`/`let mut`/`if`/`else`/`while`/`return`/`print`, flat prefix `Vec<i64>` encoding). No `module`/`import`/`pub`, structs, enums, generics, `match`, `for`/`loop`/`break`/`continue`, `f64` precision (truncates floats at `.`), tensors, or `move`.
-- `checker.mn` (291 LOC): Name-hash/arity walk only; no type checking/inference, no mutability check, no move check, no exhaustiveness, no tensor shapes.
-- `mir.mn` (643 LOC): Flat stack bytecode + RPN/integer-only VM.
-- `vm.mn` (102 LOC): RPN integer evaluator only.
-- `c_emit.mn` (123 LOC) & `cgen.mn` (371 LOC): Emit **C source code** (`#include <stdio.h>`, `long v[128]`), requiring an external C compiler (`cc`/`clang`).
-- `driver.mn` (65 LOC) & `stage1.mn` (2,302 LOC): Concatenated S02 demo driver that reads a single file, emits C source, and exits. Cannot compile itself.
-
-## 4. Legacy Compiler Pipeline vs Target Self-Hosted Pipeline
-
-Legacy Stage 0 pipeline:
-```text
-.mn source -> Rust frontend (unicode-* crates) -> Rust AST/checker/HIR/MIR -> MNBC v1..17 -> Rust VM / Interpreter
-                                                                           \-> (optional mlir feature) LLVM 19.1.7 + bridge.c + rustc 1.100.0 + cc -> .native
-```
-
-Target Self-Hosted pipeline (`selfhost/src/`):
-```text
-.mn source -> selfhost lexer (UTF-8/NFC/XID/dual-script) -> parser + multi-module loader -> sema (types/shapes/move/match)
-           -> HIR / SSA MIR -> optimizer -> (a) MNBC v1..18 encoder/verifier -> MNVM
-                                         -> (b) x86-64 / AArch64 direct machine codegen + syscall runtime -> internal ELF64 linker -> static executable / .o
-                                         -> (c) WASM32 binary emitter -> .wasm
-```
-
-## 5. System Interfaces (NOT Foreign-Language Dependencies)
-- Linux x86-64 / AArch64 kernel syscall ABI (`mmap`, `openat`, `read`, `write`, `close`, `chmod`, `newfstatat`, `unlink`, `mkdir`, `clock_gettime`, `getrandom`, `exit_group`)
-- CPU instruction sets (x86-64 System V AMD64 / SSE2, AArch64 AAPCS64)
-- Executable & object formats (ELF64 `ET_EXEC`/`ET_REL`, WebAssembly MVP binary format)
-
-## 6. Previous C01–C20 / S01–S02 Status Check
-- `C01_ACCEPTANCE_DECISION.md` through `C20_ACCEPTANCE_DECISION.md` all exist in repo root (historical `0.4.0-dev.3` milestones).
-- `S01_*.md` and `S02_EXECUTION_PLAN.md` exist; `bootstrap/mn/` contains partial S02 MBP-1 C-emission demos only.
-- No prior `U00`–`U20` or `AUTONOMOUS_*.md` files existed before this session.
-
-## 7. Migration Plan
-1. Add MNBC 18 collection/fs/time/random primitives + O(1) COW VM optimization + scoped `mn bootstrap` command in Stage 0 (preserving 100% existing defaults and MNBC 1..17 compatibility).
-2. Add U14 standard library `.mn` modules (`std/fs.mn`, `std/time.mn`, `std/random.mn`, `std/device.mn`, `std/serialization.mn`, `std/sync.mn`, `std/net.mn`, and expand `std/core.mn`, `std/math.mn`).
-3. Implement complete self-hosted compiler, optimizer, MNBC codec/verifier, MNVM, pure syscall runtime, x86-64/AArch64/WASM32 backends, ELF64 object writer + static linker, and CLI/ecosystem tools under `selfhost/src/`.
-4. Execute Stage 0 -> Stage 1 -> Stage 2 (`env -i`) -> Stage 3 (`env -i`) bootstrap and verify bit-for-bit `SHA256(stage2_mn) == SHA256(stage3_mn)`.
-5. Run clean-room conformance, negative, cross-target, tooling, benchmark, security, and full Stage 0 regression suites.
+- **Linux x86-64 Kernel Syscall ABI**: `read` (0), `write` (1), `close` (3), `mmap` (9), `chmod` (90), `unlink` (87), `mkdir` (83), `clock_gettime` (228), `exit_group` (231), `openat` (257), `newfstatat` (262), `getrandom` (318).
+- **CPU Instruction Sets**: x86-64 System V AMD64 + SSE2 scalar floating-point (`codegen_x86_64.mn`), AArch64 AAPCS64 (`codegen_aarch64.mn`).
+- **Standard Binary Formats**: ELF64 `ET_EXEC` and `ET_REL` (`elf_linker.mn`), WebAssembly MVP binary format v1 (`codegen_wasm.mn`), MNBC v1..18 bytecode (`bytecode.mn`).
