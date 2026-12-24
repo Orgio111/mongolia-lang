@@ -67,8 +67,14 @@ fn bilingual_ffi_modules_emit_identical_artifacts() {
     assert_eq!(m_en.foreign_imports[0].target, "py");
     assert_eq!(m_en.foreign_imports[0].module, "math");
     assert_eq!(m_mn.foreign_imports[0].alias, "py_math");
-    assert_eq!(generate_header(&m_en).unwrap(), generate_header(&m_mn).unwrap());
-    assert_eq!(generate_c_impl(&m_en).unwrap(), generate_c_impl(&m_mn).unwrap());
+    assert_eq!(
+        generate_header(&m_en).unwrap(),
+        generate_header(&m_mn).unwrap()
+    );
+    assert_eq!(
+        generate_c_impl(&m_en).unwrap(),
+        generate_c_impl(&m_mn).unwrap()
+    );
     assert_eq!(generate_wit(&m_en).unwrap(), generate_wit(&m_mn).unwrap());
     assert_eq!(emit_wasm(&m_en).unwrap(), emit_wasm(&m_mn).unwrap());
 }
@@ -98,12 +104,27 @@ int main(void) {
 
     let status = Command::new("gcc")
         .current_dir(&dir)
-        .args(["-std=c99", "-Wall", "-Werror", "mathmod_abi.c", "harness.c", "-lm", "-o", "harness"])
+        .args([
+            "-std=c99",
+            "-Wall",
+            "-Werror",
+            "mathmod_abi.c",
+            "harness.c",
+            "-lm",
+            "-o",
+            "harness",
+        ])
         .output()
         .expect("gcc");
-    assert!(status.status.success(), "gcc failed: {}", String::from_utf8_lossy(&status.stderr));
+    assert!(
+        status.status.success(),
+        "gcc failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
 
-    let run = Command::new(dir.join("harness")).output().expect("run harness");
+    let run = Command::new(dir.join("harness"))
+        .output()
+        .expect("run harness");
     assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8(run.stdout).unwrap(), "C_OK\n");
     let _ = fs::remove_dir_all(&dir);
@@ -149,15 +170,30 @@ fn python_ctypes_and_subprocess_bridge_and_rust_bindings() {
     fs::write(dir.join("mathmod.h"), generate_header(&m).unwrap()).unwrap();
     fs::write(dir.join("mathmod_abi.c"), generate_c_impl(&m).unwrap()).unwrap();
     fs::write(dir.join("mathmod.py"), generate_python_ctypes(&m).unwrap()).unwrap();
-    fs::write(dir.join("mathmod_bindings.rs"), generate_rust_bindings(&m).unwrap()).unwrap();
+    fs::write(
+        dir.join("mathmod_bindings.rs"),
+        generate_rust_bindings(&m).unwrap(),
+    )
+    .unwrap();
 
     // Shared library for Python ctypes
     let cc = Command::new("gcc")
         .current_dir(&dir)
-        .args(["-std=c99", "-shared", "-fPIC", "mathmod_abi.c", "-o", "libmathmod.so"])
+        .args([
+            "-std=c99",
+            "-shared",
+            "-fPIC",
+            "mathmod_abi.c",
+            "-o",
+            "libmathmod.so",
+        ])
         .output()
         .expect("gcc -shared");
-    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
 
     let py = Command::new("python3")
         .current_dir(&dir)
@@ -167,7 +203,11 @@ fn python_ctypes_and_subprocess_bridge_and_rust_bindings() {
         ])
         .output()
         .expect("python3");
-    assert!(py.status.success(), "{}", String::from_utf8_lossy(&py.stderr));
+    assert!(
+        py.status.success(),
+        "{}",
+        String::from_utf8_lossy(&py.stderr)
+    );
     assert_eq!(String::from_utf8(py.stdout).unwrap(), "PY_OK\n");
 
     // Subprocess Python bridge
@@ -177,10 +217,22 @@ fn python_ctypes_and_subprocess_bridge_and_rust_bindings() {
     // Rust bindings compile cleanly
     let rs = Command::new("rustc")
         .current_dir(&dir)
-        .args(["--crate-type", "lib", "--edition", "2021", "mathmod_bindings.rs", "-o", "libmn_bind.rlib"])
+        .args([
+            "--crate-type",
+            "lib",
+            "--edition",
+            "2021",
+            "mathmod_bindings.rs",
+            "-o",
+            "libmn_bind.rlib",
+        ])
         .output()
         .expect("rustc");
-    assert!(rs.status.success(), "{}", String::from_utf8_lossy(&rs.stderr));
+    assert!(
+        rs.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rs.stderr)
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

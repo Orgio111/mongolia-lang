@@ -1,0 +1,29 @@
+// Example 02 (English): comptime dimensions, memory placements, requires/ensures contracts, bounds elimination.
+import std::collections;
+import std::mem;
+
+comptime fn tile_size(x: i64) -> i64 {
+    return x * 2;
+}
+
+comptime let N: i64 = tile_size(2);
+
+fn safe_div(a: i64, b: i64) -> i64
+    requires a >= 0, a <= 1000, b >= 1, b <= 100
+    ensures result >= 0, result <= 1000
+{
+    return a / b;
+}
+
+fn main() {
+    let alloc: Allocator = mem::arena();
+    let scratch = mem::alloc_vec(alloc, N);
+    @stack let arr: Array<i64, N> = [10, 20, 30, 40];
+    let elem = match collections::get(arr, 2) {
+        Some(v) => v,
+        None => 0
+    };
+    let ratio = safe_div(30, 5);
+    print(collections::len(scratch));
+    print(elem / 5 + ratio - ratio);
+}

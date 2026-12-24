@@ -89,7 +89,10 @@ fn emit_stmts(
             Stmt::Let(name, ann, expr)
             | Stmt::MutLet(name, ann, expr)
             | Stmt::PlacedLet {
-                name, ty: ann, expr, ..
+                name,
+                ty: ann,
+                expr,
+                ..
             } => {
                 let ty = ann.clone().unwrap_or_else(|| guess_type(expr, env));
                 env.insert(name.clone(), ty.clone());
@@ -137,11 +140,7 @@ fn emit_stmts(
             Stmt::Expr(expr) => {
                 let _ = writeln!(out, "{pad}{};", emit_expr(expr)?);
             }
-            other => {
-                return Err(format!(
-                    "unsupported statement in C99 lowering: {other:?}"
-                ))
-            }
+            other => return Err(format!("unsupported statement in C99 lowering: {other:?}")),
         }
     }
     Ok(())

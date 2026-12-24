@@ -44,7 +44,10 @@ fn bad_div(a: i64, b: i64) -> i64
 fn main() { print(bad_div(10, 2)); }
 "#;
     let rep = verify_program(&parse(div_zero).unwrap());
-    assert!(rep.violations.iter().any(|v| v.code == "E_CONTRACT_DIV_ZERO"));
+    assert!(rep
+        .violations
+        .iter()
+        .any(|v| v.code == "E_CONTRACT_DIV_ZERO"));
 
     let overflow = r#"
 fn bad_add(a: i64, b: i64) -> i64
@@ -55,7 +58,10 @@ fn bad_add(a: i64, b: i64) -> i64
 fn main() { print(bad_add(1, 2)); }
 "#;
     let rep = verify_program(&parse(overflow).unwrap());
-    assert!(rep.violations.iter().any(|v| v.code == "E_CONTRACT_OVERFLOW"));
+    assert!(rep
+        .violations
+        .iter()
+        .any(|v| v.code == "E_CONTRACT_OVERFLOW"));
 
     let bad_ensures = r#"
 fn bad_post(x: i64) -> i64
@@ -67,7 +73,10 @@ fn bad_post(x: i64) -> i64
 fn main() { print(bad_post(3)); }
 "#;
     let rep = verify_program(&parse(bad_ensures).unwrap());
-    assert!(rep.violations.iter().any(|v| v.code == "E_CONTRACT_ENSURES"));
+    assert!(rep
+        .violations
+        .iter()
+        .any(|v| v.code == "E_CONTRACT_ENSURES"));
 
     let bad_call = r#"
 fn need_pos(x: i64) -> i64
@@ -80,7 +89,10 @@ fn main() {
 }
 "#;
     let rep = verify_program(&parse(bad_call).unwrap());
-    assert!(rep.violations.iter().any(|v| v.code == "E_CONTRACT_REQUIRES"));
+    assert!(rep
+        .violations
+        .iter()
+        .any(|v| v.code == "E_CONTRACT_REQUIRES"));
 }
 
 #[test]

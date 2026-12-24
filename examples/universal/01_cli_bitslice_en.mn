@@ -1,0 +1,35 @@
+// Example 01 (English): SOV pipe (|>), hex literals, BitSlice match_bits, exhaustive Result/Option.
+import std::collections;
+import std::error;
+
+fn double(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn add_ten(x: i64) -> i64 {
+    return x + 10;
+}
+
+fn parse_header(pkt: BitSlice) -> i64 {
+    let code = match_bits pkt {
+        <<0xCA:8, ver:4, flags:4, _rest:bytes>> => ver * 16 + flags,
+        _ => -1
+    };
+    return code;
+}
+
+fn main() {
+    let mut pkt: Vec<u8> = collections::byte_vec();
+    pkt = collections::push(pkt, 0xCA);
+    pkt = collections::push(pkt, 0x25);
+    pkt = collections::push(pkt, 0x99);
+    let hdr = parse_header(pkt);
+    print(hdr);
+
+    let r = error::checked_div(100, 4);
+    let q = match r {
+        Ok(v) => v,
+        Err(e) => -e
+    };
+    q |> double() |> add_ten() |> print();
+}

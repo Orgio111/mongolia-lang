@@ -125,9 +125,7 @@ impl<'a> Verifier<'a> {
             match stmt {
                 Stmt::Let(name, ty, expr)
                 | Stmt::MutLet(name, ty, expr)
-                | Stmt::PlacedLet {
-                    name, ty, expr, ..
-                } => {
+                | Stmt::PlacedLet { name, ty, expr, .. } => {
                     let iv = self.eval_expr(expr, func, strict_overflow, env);
                     if let Some(iv) = iv {
                         env.intervals.insert(name.clone(), iv);

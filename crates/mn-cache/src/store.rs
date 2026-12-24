@@ -65,7 +65,9 @@ impl CacheStore {
         Executable::decode(mnbc_bytes)
             .map_err(|e| format!("refusing to cache invalid MNBC: {}: {}", e.code, e.detail))?;
         let digest = sha256_bytes(mnbc_bytes);
-        let tmp = self.objects.join(format!("{key}.{}.tmp", std::process::id()));
+        let tmp = self
+            .objects
+            .join(format!("{key}.{}.tmp", std::process::id()));
         {
             let mut f =
                 fs::File::create(&tmp).map_err(|e| format!("cache temp create failed: {e}"))?;

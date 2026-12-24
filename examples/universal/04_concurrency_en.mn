@@ -1,0 +1,25 @@
+// Example 04 (English): Structured concurrency with Channel[i64] and spawn.
+import std::sync;
+
+fn main() {
+    let ch: Channel[i64] = sync::channel();
+    spawn {
+        let _s1 = sync::send(ch, 10);
+        let _s2 = sync::send(ch, 20);
+        let _s3 = sync::send(ch, 12);
+        sync::close(ch);
+    }
+    let a = match sync::recv(ch) {
+        Some(v) => v,
+        None => 0
+    };
+    let b = match sync::recv(ch) {
+        Some(v) => v,
+        None => 0
+    };
+    let c = match sync::recv(ch) {
+        Some(v) => v,
+        None => 0
+    };
+    print(a + b + c);
+}

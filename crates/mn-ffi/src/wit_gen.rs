@@ -60,7 +60,10 @@ pub fn generate_js_wrapper(module: &FfiModule) -> String {
     let _ = writeln!(out, "import {{ readFile }} from 'node:fs/promises';");
     let _ = writeln!(out, "import {{ fileURLToPath }} from 'node:url';");
     let _ = writeln!(out, "import {{ dirname, join }} from 'node:path';\n");
-    let _ = writeln!(out, "const __dir = dirname(fileURLToPath(import.meta.url));");
+    let _ = writeln!(
+        out,
+        "const __dir = dirname(fileURLToPath(import.meta.url));"
+    );
     let _ = writeln!(
         out,
         "const wasmBytes = await readFile(join(__dir, '{}.wasm'));",
@@ -71,7 +74,11 @@ pub fn generate_js_wrapper(module: &FfiModule) -> String {
         "const {{ instance }} = await WebAssembly.instantiate(wasmBytes, {{}});"
     );
     for f in &module.exports {
-        let _ = writeln!(out, "export const {} = instance.exports.{};", f.name, f.name);
+        let _ = writeln!(
+            out,
+            "export const {} = instance.exports.{};",
+            f.name, f.name
+        );
     }
     out
 }

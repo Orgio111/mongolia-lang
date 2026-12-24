@@ -60,6 +60,10 @@ impl CheckedProgram<'_> {
     pub fn hir_dump(&self) -> String {
         self.hir.dump()
     }
+    /// Span-free canonical HIR text for script-independent content addressing.
+    pub fn canonical_hir(&self) -> String {
+        self.hir.canonical_dump()
+    }
 }
 
 #[cfg(test)]

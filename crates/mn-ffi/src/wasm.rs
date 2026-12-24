@@ -161,7 +161,11 @@ impl<'a> FnCompiler<'a> {
                 _ => self.infer_vtype(l)?,
             },
             ExprKind::Call(_, _) => VAL_I64,
-            other => return Err(format!("unsupported expr for Wasm type inference: {other:?}")),
+            other => {
+                return Err(format!(
+                    "unsupported expr for Wasm type inference: {other:?}"
+                ))
+            }
         })
     }
 
@@ -171,7 +175,10 @@ impl<'a> FnCompiler<'a> {
                 Stmt::Let(name, ann, expr)
                 | Stmt::MutLet(name, ann, expr)
                 | Stmt::PlacedLet {
-                    name, ty: ann, expr, ..
+                    name,
+                    ty: ann,
+                    expr,
+                    ..
                 } => {
                     let vt = match ann {
                         Some(t) => wasm_val_type(t)?,
@@ -349,42 +356,150 @@ impl<'a> FnCompiler<'a> {
                 let lt = self.emit_expr(l, None)?;
                 let _rt = self.emit_expr(r, Some(lt))?;
                 match (lt, op) {
-                    (VAL_I64, '+') => { self.code.push(0x7C); VAL_I64 }
-                    (VAL_I64, '-') => { self.code.push(0x7D); VAL_I64 }
-                    (VAL_I64, '*') => { self.code.push(0x7E); VAL_I64 }
-                    (VAL_I64, '/') => { self.code.push(0x7F); VAL_I64 }
-                    (VAL_I64, '=') => { self.code.push(0x51); VAL_I32 }
-                    (VAL_I64, 'n') => { self.code.push(0x52); VAL_I32 }
-                    (VAL_I64, '<') => { self.code.push(0x53); VAL_I32 }
-                    (VAL_I64, 'g') => { self.code.push(0x59); VAL_I32 }
-                    (VAL_I64, '>') => { self.code.push(0x55); VAL_I32 }
-                    (VAL_I64, 'l') => { self.code.push(0x57); VAL_I32 }
-                    (VAL_I32, '+') => { self.code.push(0x6A); VAL_I32 }
-                    (VAL_I32, '-') => { self.code.push(0x6B); VAL_I32 }
-                    (VAL_I32, '*') => { self.code.push(0x6C); VAL_I32 }
-                    (VAL_I32, '/') => { self.code.push(0x6D); VAL_I32 }
-                    (VAL_I32, '=') => { self.code.push(0x46); VAL_I32 }
-                    (VAL_I32, 'n') => { self.code.push(0x47); VAL_I32 }
-                    (VAL_I32, '<') => { self.code.push(0x48); VAL_I32 }
-                    (VAL_I32, '>') => { self.code.push(0x4A); VAL_I32 }
-                    (VAL_I32, 'l') => { self.code.push(0x4C); VAL_I32 }
-                    (VAL_I32, 'g') => { self.code.push(0x4E); VAL_I32 }
-                    (VAL_I32, '&') => { self.code.push(0x71); VAL_I32 }
-                    (VAL_I32, '|') => { self.code.push(0x72); VAL_I32 }
-                    (VAL_F64, '+') => { self.code.push(0xA0); VAL_F64 }
-                    (VAL_F64, '-') => { self.code.push(0xA1); VAL_F64 }
-                    (VAL_F64, '*') => { self.code.push(0xA2); VAL_F64 }
-                    (VAL_F64, '/') => { self.code.push(0xA3); VAL_F64 }
-                    (VAL_F64, '=') => { self.code.push(0x61); VAL_I32 }
-                    (VAL_F64, 'n') => { self.code.push(0x62); VAL_I32 }
-                    (VAL_F64, '<') => { self.code.push(0x63); VAL_I32 }
-                    (VAL_F64, '>') => { self.code.push(0x64); VAL_I32 }
-                    (VAL_F64, 'l') => { self.code.push(0x65); VAL_I32 }
-                    (VAL_F64, 'g') => { self.code.push(0x66); VAL_I32 }
-                    (VAL_F32, '+') => { self.code.push(0x92); VAL_F32 }
-                    (VAL_F32, '-') => { self.code.push(0x93); VAL_F32 }
-                    (VAL_F32, '*') => { self.code.push(0x94); VAL_F32 }
-                    (VAL_F32, '/') => { self.code.push(0x95); VAL_F32 }
+                    (VAL_I64, '+') => {
+                        self.code.push(0x7C);
+                        VAL_I64
+                    }
+                    (VAL_I64, '-') => {
+                        self.code.push(0x7D);
+                        VAL_I64
+                    }
+                    (VAL_I64, '*') => {
+                        self.code.push(0x7E);
+                        VAL_I64
+                    }
+                    (VAL_I64, '/') => {
+                        self.code.push(0x7F);
+                        VAL_I64
+                    }
+                    (VAL_I64, '=') => {
+                        self.code.push(0x51);
+                        VAL_I32
+                    }
+                    (VAL_I64, 'n') => {
+                        self.code.push(0x52);
+                        VAL_I32
+                    }
+                    (VAL_I64, '<') => {
+                        self.code.push(0x53);
+                        VAL_I32
+                    }
+                    (VAL_I64, 'g') => {
+                        self.code.push(0x59);
+                        VAL_I32
+                    }
+                    (VAL_I64, '>') => {
+                        self.code.push(0x55);
+                        VAL_I32
+                    }
+                    (VAL_I64, 'l') => {
+                        self.code.push(0x57);
+                        VAL_I32
+                    }
+                    (VAL_I32, '+') => {
+                        self.code.push(0x6A);
+                        VAL_I32
+                    }
+                    (VAL_I32, '-') => {
+                        self.code.push(0x6B);
+                        VAL_I32
+                    }
+                    (VAL_I32, '*') => {
+                        self.code.push(0x6C);
+                        VAL_I32
+                    }
+                    (VAL_I32, '/') => {
+                        self.code.push(0x6D);
+                        VAL_I32
+                    }
+                    (VAL_I32, '=') => {
+                        self.code.push(0x46);
+                        VAL_I32
+                    }
+                    (VAL_I32, 'n') => {
+                        self.code.push(0x47);
+                        VAL_I32
+                    }
+                    (VAL_I32, '<') => {
+                        self.code.push(0x48);
+                        VAL_I32
+                    }
+                    (VAL_I32, '>') => {
+                        self.code.push(0x4A);
+                        VAL_I32
+                    }
+                    (VAL_I32, 'l') => {
+                        self.code.push(0x4C);
+                        VAL_I32
+                    }
+                    (VAL_I32, 'g') => {
+                        self.code.push(0x4E);
+                        VAL_I32
+                    }
+                    (VAL_I32, '&') => {
+                        self.code.push(0x71);
+                        VAL_I32
+                    }
+                    (VAL_I32, '|') => {
+                        self.code.push(0x72);
+                        VAL_I32
+                    }
+                    (VAL_F64, '+') => {
+                        self.code.push(0xA0);
+                        VAL_F64
+                    }
+                    (VAL_F64, '-') => {
+                        self.code.push(0xA1);
+                        VAL_F64
+                    }
+                    (VAL_F64, '*') => {
+                        self.code.push(0xA2);
+                        VAL_F64
+                    }
+                    (VAL_F64, '/') => {
+                        self.code.push(0xA3);
+                        VAL_F64
+                    }
+                    (VAL_F64, '=') => {
+                        self.code.push(0x61);
+                        VAL_I32
+                    }
+                    (VAL_F64, 'n') => {
+                        self.code.push(0x62);
+                        VAL_I32
+                    }
+                    (VAL_F64, '<') => {
+                        self.code.push(0x63);
+                        VAL_I32
+                    }
+                    (VAL_F64, '>') => {
+                        self.code.push(0x64);
+                        VAL_I32
+                    }
+                    (VAL_F64, 'l') => {
+                        self.code.push(0x65);
+                        VAL_I32
+                    }
+                    (VAL_F64, 'g') => {
+                        self.code.push(0x66);
+                        VAL_I32
+                    }
+                    (VAL_F32, '+') => {
+                        self.code.push(0x92);
+                        VAL_F32
+                    }
+                    (VAL_F32, '-') => {
+                        self.code.push(0x93);
+                        VAL_F32
+                    }
+                    (VAL_F32, '*') => {
+                        self.code.push(0x94);
+                        VAL_F32
+                    }
+                    (VAL_F32, '/') => {
+                        self.code.push(0x95);
+                        VAL_F32
+                    }
                     _ => return Err(format!("unsupported Wasm binary op '{op}' on type {lt:#x}")),
                 }
             }
