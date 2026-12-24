@@ -1,0 +1,243 @@
+module codegen_aarch64;
+import std::collections as c;
+import arena as a;
+import mir_ssa as mr;
+import elf_linker as el;
+
+// AArch64 (ARMv8-A) Native Machine Code Generator (U11 / U16).
+// Emits 32-bit little-endian ARMv8-A instructions wrapped in a static
+// ELF64 EM_AARCH64 (183) executable with Linux ARM64 svc #0 entry/exit.
+
+fn emit32(out: Vec<u8>, inst: i64) -> Vec<u8> {
+    return a::push_u32_le(out, inst);
+}
+
+// movz xd, #imm16, lsl #shift16 (shift in 0..3)
+fn movz(out: Vec<u8>, rd: i64, imm16: i64, hw: i64) -> Vec<u8> {
+    let u = a::imod(imm16, 65536);
+    return emit32(out, 3531603968 + hw * 2097152 + u * 32 + rd); // 0xD2800000
+}
+
+fn movk(out: Vec<u8>, rd: i64, imm16: i64, hw: i64) -> Vec<u8> {
+    let u = a::imod(imm16, 65536);
+    return emit32(out, 4068474880 + hw * 2097152 + u * 32 + rd); // 0xF2800000
+}
+
+fn mov_imm64(out: Vec<u8>, rd: i64, val: i64) -> Vec<u8> {
+    let mut o = movz(out, rd, a::imod(val, 65536), 0);
+    let v1 = a::idiv_floor(val, 65536);
+    if a::imod(v1, 65536) != 0 { o = movk(o, rd, a::imod(v1, 65536), 1); }
+    let v2 = a::idiv_floor(v1, 65536);
+    if a::imod(v2, 65536) != 0 { o = movk(o, rd, a::imod(v2, 65536), 2); }
+    let v3 = a::idiv_floor(v2, 65536);
+    if a::imod(v3, 65536) != 0 { o = movk(o, rd, a::imod(v3, 65536), 3); }
+    return o;
+}
+
+// stp x29, x30, [sp, #-16]! -> 0xA9BF7BFD
+fn prologue_stp(out: Vec<u8>) -> Vec<u8> { return emit32(out, 2847898621); }
+// ldp x29, x30, [sp], #16   -> 0xA8C17BFD
+fn epilogue_ldp(out: Vec<u8>) -> Vec<u8> { return emit32(out, 2831252477); }
+// mov x29, sp               -> 0x910003FD
+fn mov_fp_sp(out: Vec<u8>) -> Vec<u8> { return emit32(out, 2432697341); }
+// ret                       -> 0xD65F03C0
+fn ret_inst(out: Vec<u8>) -> Vec<u8> { return emit32(out, 3596551104); }
+// svc #0                    -> 0xD4000001
+fn svc0(out: Vec<u8>) -> Vec<u8> { return emit32(out, 3556769793); }
+// adds xd, xn, xm           -> 0xAB000000
+fn adds_rrr(out: Vec<u8>, rd: i64, rn: i64, rm: i64) -> Vec<u8> {
+    return emit32(out, 2868903936 + rm * 65536 + rn * 32 + rd);
+}
+// subs xd, xn, xm           -> 0xEB000000
+fn subs_rrr(out: Vec<u8>, rd: i64, rn: i64, rm: i64) -> Vec<u8> {
+    return emit32(out, 3942645760 + rm * 65536 + rn * 32 + rd);
+}
+// mul xd, xn, xm            -> 0x9B007C00
+fn mul_rrr(out: Vec<u8>, rd: i64, rn: i64, rm: i64) -> Vec<u8> {
+    return emit32(out, 2600500224 + rm * 65536 + rn * 32 + rd);
+}
+// sdiv xd, xn, xm           -> 0x9AC00C00
+fn sdiv_rrr(out: Vec<u8>, rd: i64, rn: i64, rm: i64) -> Vec<u8> {
+    return emit32(out, 2596277248 + rm * 65536 + rn * 32 + rd);
+}
+// sub sp, sp, #imm12        -> 0xD10003FF
+fn sub_sp(out: Vec<u8>, imm: i64) -> Vec<u8> {
+    return emit32(out, 3506439167 + a::imod(imm, 4096) * 1024);
+}
+// add sp, sp, #imm12        -> 0x910003FF
+fn add_sp(out: Vec<u8>, imm: i64) -> Vec<u8> {
+    return emit32(out, 2432697343 + a::imod(imm, 4096) * 1024);
+}
+// str xt, [x29, #-off] (stur xt, [x29, #simm9]) -> 0xF80003A0
+fn stur_fp(out: Vec<u8>, rt: i64, off: i64) -> Vec<u8> {
+    let u9 = a::imod(off, 512);
+    return emit32(out, 4160750496 + u9 * 4096 + rt);
+}
+// ldur xt, [x29, #simm9] -> 0xF84003A0
+fn ldur_fp(out: Vec<u8>, rt: i64, off: i64) -> Vec<u8> {
+    let u9 = a::imod(off, 512);
+    return emit32(out, 4164944800 + u9 * 4096 + rt);
+}
+// b #imm26 (word offset) -> 0x14000000
+fn b_imm(out: Vec<u8>, words: i64) -> Vec<u8> {
+    return emit32(out, 335544320 + a::imod(words, 67108864));
+}
+// bl #imm26 -> 0x94000000
+fn bl_imm(out: Vec<u8>, words: i64) -> Vec<u8> {
+    return emit32(out, 2483027968 + a::imod(words, 67108864));
+}
+
+pub fn emit_aarch64_exec(mir: Vec<i64>) -> Vec<u8> {
+    let fcount = mr::fn_count(mir);
+    let entry = mr::entry_fn(mir);
+    let fbase = mr::fn_base(mir);
+    let bbase = mr::bb_base(mir);
+    let ibase = mr::inst_base(mir);
+    let exbase = mr::extra_base(mir);
+
+    let mut t: Vec<u8> = c::byte_vec();
+    let mut sym_offs: Vec<i64> = c::vector([0, 0]);
+    let mut sym_names = a::str_to_bytes("_start");
+    sym_names = c::push(sym_names, 0);
+
+    // _start: bl main; mov x8, #93 (exit_group); svc #0
+    let entry_bl_off = c::len(t);
+    t = bl_imm(t, 0);
+    t = movz(t, 8, 93, 0);
+    t = svc0(t);
+    // trap stub: mov x0, #1; mov x8, #93; svc #0
+    let trap_off = c::len(t);
+    t = movz(t, 0, 1, 0);
+    t = movz(t, 8, 93, 0);
+    t = svc0(t);
+
+    let mut fn_offs: Vec<i64> = c::vector([]);
+    let mut fi = 0;
+    while fi < fcount { fn_offs = c::push(fn_offs, 0); fi = fi + 1; }
+    let mut call_fx: Vec<i64> = c::vector([]);
+
+    fi = 0;
+    while fi < fcount {
+        let f_off = c::len(t);
+        fn_offs = c::set_at(fn_offs, fi, f_off);
+        let fb = fbase + fi * 8;
+        let name_sid = a::gi(mir, fb);
+        let pc = a::gi(mir, fb + 1);
+        let lcnt = a::gi(mir, fb + 4);
+        let bb_start = a::gi(mir, fb + 5);
+        let bb_cnt = a::gi(mir, fb + 6);
+        let fn_nm = mr::get_str_bytes(mir, name_sid);
+        sym_offs = c::push(sym_offs, c::len(sym_names));
+        sym_offs = c::push(sym_offs, f_off);
+        sym_names = c::append(sym_names, fn_nm);
+        sym_names = c::push(sym_names, 0);
+
+        let frame = a::align_up(lcnt * 8, 16);
+        t = prologue_stp(t);
+        t = mov_fp_sp(t);
+        if frame > 0 { t = sub_sp(t, frame); }
+        let mut pi = 0;
+        while pi < pc && pi < 8 {
+            t = stur_fp(t, pi, 0 - (pi + 1) * 8);
+            pi = pi + 1;
+        }
+        let mut bi = 0;
+        while bi < bb_cnt {
+            let bo = bbase + (bb_start + bi) * 6;
+            let ist = a::gi(mir, bo);
+            let icn = a::gi(mir, bo + 1);
+            let top = a::gi(mir, bo + 2);
+            let ta = a::gi(mir, bo + 3);
+            let mut k = 0;
+            while k < icn {
+                let io = ibase + (ist + k) * 6;
+                let op = a::gi(mir, io);
+                let dst = a::gi(mir, io + 1);
+                let a0 = a::gi(mir, io + 2);
+                let a1 = a::gi(mir, io + 3);
+                let a2 = a::gi(mir, io + 4);
+                if op == 1 || op == 2 {
+                    t = mov_imm64(t, 9, a0);
+                    t = stur_fp(t, 9, 0 - (dst + 1) * 8);
+                } else if op == 5 || op == 6 {
+                    t = ldur_fp(t, 9, 0 - (a0 + 1) * 8);
+                    t = stur_fp(t, 9, 0 - (dst + 1) * 8);
+                } else if op >= 10 && op <= 13 {
+                    t = ldur_fp(t, 9, 0 - (a0 + 1) * 8);
+                    t = ldur_fp(t, 10, 0 - (a1 + 1) * 8);
+                    if op == 10 {
+                        t = adds_rrr(t, 9, 9, 10);
+                        // b.vs trap_off
+                        let vw = (trap_off - c::len(t)) / 4;
+                        t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32); // 0x54000006 (cond=vs)
+                    } else if op == 11 {
+                        t = subs_rrr(t, 9, 9, 10);
+                        let vw = (trap_off - c::len(t)) / 4;
+                        t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32);
+                    } else if op == 12 {
+                        t = mul_rrr(t, 9, 9, 10);
+                    } else {
+                        // cbz x10, trap_off
+                        let cw = (trap_off - c::len(t)) / 4;
+                        t = emit32(t, 3019898890 + a::imod(cw, 524288) * 32); // 0xB400000A
+                        t = sdiv_rrr(t, 9, 9, 10);
+                    }
+                    t = stur_fp(t, 9, 0 - (dst + 1) * 8);
+                } else if op == 30 {
+                    let mut ai = 0;
+                    while ai < a2 && ai < 8 {
+                        t = ldur_fp(t, ai, 0 - (a::gi(mir, exbase + a1 + ai) + 1) * 8);
+                        ai = ai + 1;
+                    }
+                    call_fx = c::push(call_fx, c::len(t));
+                    call_fx = c::push(call_fx, a0);
+                    t = bl_imm(t, 0);
+                    t = stur_fp(t, 0, 0 - (dst + 1) * 8);
+                }
+                k = k + 1;
+            }
+            if top == 2 || top == 3 {
+                if top == 2 { t = ldur_fp(t, 0, 0 - (ta + 1) * 8); }
+                else { t = movz(t, 0, 0, 0); }
+                if frame > 0 { t = add_sp(t, frame); }
+                t = epilogue_ldp(t);
+                t = ret_inst(t);
+            }
+            bi = bi + 1;
+        }
+        // Fallback return
+        if frame > 0 { t = add_sp(t, frame); }
+        t = epilogue_ldp(t);
+        t = ret_inst(t);
+        fi = fi + 1;
+    }
+
+    // Patch entry BL and user BL calls.
+    let ew = (a::gi(fn_offs, entry) - entry_bl_off) / 4;
+    let e_inst = 2483027968 + a::imod(ew, 67108864);
+    t = c::set_at(t, entry_bl_off, a::imod(e_inst, 256));
+    let e1 = a::idiv_floor(e_inst, 256);
+    t = c::set_at(t, entry_bl_off + 1, a::imod(e1, 256));
+    let e2 = a::idiv_floor(e1, 256);
+    t = c::set_at(t, entry_bl_off + 2, a::imod(e2, 256));
+    let e3 = a::idiv_floor(e2, 256);
+    t = c::set_at(t, entry_bl_off + 3, a::imod(e3, 256));
+
+    let mut cxi = 0;
+    while cxi < c::len(call_fx) {
+        let off = a::gi(call_fx, cxi);
+        let fid = a::gi(call_fx, cxi + 1);
+        let ww = (a::gi(fn_offs, fid) - off) / 4;
+        let ci = 2483027968 + a::imod(ww, 67108864);
+        t = c::set_at(t, off, a::imod(ci, 256));
+        let c1 = a::idiv_floor(ci, 256);
+        t = c::set_at(t, off + 1, a::imod(c1, 256));
+        let c2 = a::idiv_floor(c1, 256);
+        t = c::set_at(t, off + 2, a::imod(c2, 256));
+        let c3 = a::idiv_floor(c2, 256);
+        t = c::set_at(t, off + 3, a::imod(c3, 256));
+        cxi = cxi + 2;
+    }
+
+    return el::emit_elf64_exec(183, t, c::byte_vec(), 0, sym_offs, sym_names);
+}

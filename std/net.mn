@@ -1,0 +1,51 @@
+module std::net;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+
+pub fn pack_ipv4(a: i64, b: i64, d: i64, f: i64) -> i64 {
+    return a * 16777216 + b * 65536 + d * 256 + f;
+}
+pub fn ipv4_octet(addr: i64, index: i64) -> i64 {
+    let mut x = addr;
+    let mut shift = 3 - index;
+    while shift > 0 {
+        x = x / 256;
+        shift = shift - 1;
+    }
+    return x - (x / 256) * 256;
+}
+pub fn valid_port(port: i64) -> bool {
+    return port >= 1 && port <= 65535;
+}
+pub fn http_status_code(resp: Vec<u8>) -> i64 {
+    // Parse "HTTP/1.x NNN" status code, returning -1 if malformed.
+    let n = c::len(resp);
+    if n < 12 { return -1; }
+    if e::unwrap_or(c::get(resp, 0), 0) != 72 { return -1; }
+    if e::unwrap_or(c::get(resp, 1), 0) != 84 { return -1; }
+    if e::unwrap_or(c::get(resp, 2), 0) != 84 { return -1; }
+    if e::unwrap_or(c::get(resp, 3), 0) != 80 { return -1; }
+    if e::unwrap_or(c::get(resp, 4), 0) != 47 { return -1; }
+    let d0 = e::unwrap_or(c::get(resp, 9), 0) - 48;
+    let d1 = e::unwrap_or(c::get(resp, 10), 0) - 48;
+    let d2 = e::unwrap_or(c::get(resp, 11), 0) - 48;
+    if d0 < 0 || d0 > 9 || d1 < 0 || d1 > 9 || d2 < 0 || d2 > 9 { return -1; }
+    return d0 * 100 + d1 * 10 + d2;
+}
+pub fn has_http_scheme(url: string) -> bool {
+    let n = s::bytes(url);
+    if n < 7 { return false; }
+    return e::unwrap_or(s::byte_at(url, 0), 0) == 104
+        && e::unwrap_or(s::byte_at(url, 1), 0) == 116
+        && e::unwrap_or(s::byte_at(url, 2), 0) == 116
+        && e::unwrap_or(s::byte_at(url, 3), 0) == 112
+        && ((e::unwrap_or(s::byte_at(url, 4), 0) == 58
+            && e::unwrap_or(s::byte_at(url, 5), 0) == 47
+            && e::unwrap_or(s::byte_at(url, 6), 0) == 47)
+            || (n >= 8
+                && e::unwrap_or(s::byte_at(url, 4), 0) == 115
+                && e::unwrap_or(s::byte_at(url, 5), 0) == 58
+                && e::unwrap_or(s::byte_at(url, 6), 0) == 47
+                && e::unwrap_or(s::byte_at(url, 7), 0) == 47));
+}

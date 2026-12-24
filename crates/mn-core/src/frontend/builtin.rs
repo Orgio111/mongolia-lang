@@ -73,28 +73,37 @@ operations! {
 55 Exit "std::process::exit" (1),
 56 ReadFile "std::io::read_file" (1),
 57 WriteFile "std::io::write_file" (2),
-58 BitExtract "std::bits::extract" (3),
-59 BitSliceTail "std::bits::slice_from" (2),
-60 MemStack "std::mem::stack" (0),
-61 MemArena "std::mem::arena" (0),
-62 MemHeap "std::mem::heap" (0),
-63 MemGpu "std::mem::gpu" (0),
-64 MemRam "std::mem::ram" (0),
-65 MemAllocVec "std::mem::alloc_vec" (2),
-66 SimdSplat4 "std::simd::splat4" (1),
-67 SimdVec4 "std::simd::vec4" (4),
-68 SimdDot "std::simd::dot" (2),
-69 SimdSum "std::simd::sum" (1),
-70 SimdFma "std::simd::fma" (3),
-71 ChanNew "std::sync::channel" (0),
-72 ChanSend "std::sync::send" (2),
-73 ChanRecv "std::sync::recv" (1),
-74 ChanClose "std::sync::close" (1),
-75 JsonValidate "std::json::validate" (1),
-76 JsonGetI64 "std::json::get_i64" (2),
-77 JsonGetStr "std::json::get_str" (2),
-78 AiRenderPrompt "std::ai::render_prompt" (3),
-79 StopGrad "std::ad::freeze" (1)
+58 SetAt "std::collections::set_at" (3),
+59 Append "std::collections::append" (2),
+60 Slice "std::collections::slice" (3),
+61 FileExists "std::fs::exists" (1),
+62 RemoveFile "std::fs::remove" (1),
+63 MakeDir "std::fs::mkdir" (1),
+64 MonotonicNs "std::time::monotonic_ns" (0),
+65 UnixMs "std::time::unix_ms" (0),
+66 OsRandom "std::random::entropy_i64" (0),
+67 BitExtract "std::bits::extract" (3),
+68 BitSliceTail "std::bits::slice_from" (2),
+69 MemStack "std::mem::stack" (0),
+70 MemArena "std::mem::arena" (0),
+71 MemHeap "std::mem::heap" (0),
+72 MemGpu "std::mem::gpu" (0),
+73 MemRam "std::mem::ram" (0),
+74 MemAllocVec "std::mem::alloc_vec" (2),
+75 SimdSplat4 "std::simd::splat4" (1),
+76 SimdVec4 "std::simd::vec4" (4),
+77 SimdDot "std::simd::dot" (2),
+78 SimdSum "std::simd::sum" (1),
+79 SimdFma "std::simd::fma" (3),
+80 ChanNew "std::sync::channel" (0),
+81 ChanSend "std::sync::send" (2),
+82 ChanRecv "std::sync::recv" (1),
+83 ChanClose "std::sync::close" (1),
+84 JsonValidate "std::json::validate" (1),
+85 JsonGetI64 "std::json::get_i64" (2),
+86 JsonGetStr "std::json::get_str" (2),
+87 AiRenderPrompt "std::ai::render_prompt" (3),
+88 StopGrad "std::ad::freeze" (1)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -123,13 +132,22 @@ impl Builtin {
             (ByteVec | Args, [])
             | (ToBytes, [VectorI64])
             | (Push, [VectorU8, I64])
+            | (SetAt, [VectorU8, I64, I64])
+            | (Append, [VectorU8, VectorU8])
+            | (Slice, [VectorU8, I64, I64])
             | (ReadFile, [String]) => VectorU8,
             (FromBytes, [VectorU8]) => String,
-            (WriteFile, [String, VectorU8]) => Bool,
+            (WriteFile, [String, VectorU8]) | (FileExists | RemoveFile | MakeDir, [String]) => Bool,
+            (MonotonicNs | UnixMs | OsRandom, []) => I64,
             (ArrayLiteral, x) if x.len() <= COLLECTION_LIMIT && x.iter().all(|t| *t == I64) => {
                 Array(x.len())
             }
-            (Vector, [Array(_)]) | (Push, [VectorI64, I64]) | (Range, [I64]) => VectorI64,
+            (Vector, [Array(_)])
+            | (Push, [VectorI64, I64])
+            | (SetAt, [VectorI64, I64, I64])
+            | (Append, [VectorI64, VectorI64])
+            | (Slice, [VectorI64, I64, I64])
+            | (Range, [I64]) => VectorI64,
             (Get, [VectorI64 | Array(_), I64])
             | (Lookup, [MapI64, I64])
             | (ByteAt, [String, I64])

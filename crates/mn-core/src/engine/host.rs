@@ -1,5 +1,5 @@
 //! Explicit thread-local capabilities. No fallback to cwd, environment or process argv.
-use super::error;
+use super::{error, MAX_DEPTH, MAX_STEPS};
 use crate::frontend::{Error, Program, Span, COLLECTION_LIMIT};
 use std::{
     cell::RefCell,
@@ -8,10 +8,66 @@ use std::{
     path::Path,
     rc::Rc,
 };
+
+/// Explicit resource budget for running the self-hosted compiler via `mn bootstrap`.
+/// Default sandbox limits (`COLLECTION_LIMIT`, `MAX_STEPS`, `MAX_DEPTH`) remain
+/// unchanged for all other entry points.
+#[derive(Clone, Copy, Debug)]
+pub struct BootstrapBudget {
+    pub max_collection: usize,
+    pub max_file_bytes: usize,
+    pub max_steps: usize,
+    pub max_depth: usize,
+}
+
+impl Default for BootstrapBudget {
+    fn default() -> Self {
+        Self {
+            max_collection: 8 * 1024 * 1024,
+            max_file_bytes: 32 * 1024 * 1024,
+            max_steps: 2_000_000_000,
+            max_depth: 1024,
+        }
+    }
+}
+
+struct BootstrapState {
+    root: File,
+    budget: BootstrapBudget,
+}
+
 thread_local! {
  static ROOT: RefCell<Option<File>> = const { RefCell::new(None) };
+ static BOOTSTRAP: RefCell<Option<BootstrapState>> = const { RefCell::new(None) };
  static ARGS: RefCell<Rc<Vec<u8>>> = RefCell::default();
 }
+
+pub(crate) fn active_collection_limit() -> usize {
+    BOOTSTRAP.with_borrow(|b| {
+        b.as_ref()
+            .map_or(COLLECTION_LIMIT, |s| s.budget.max_collection)
+    })
+}
+
+pub(crate) fn active_max_file_bytes() -> usize {
+    BOOTSTRAP.with_borrow(|b| {
+        b.as_ref()
+            .map_or(COLLECTION_LIMIT, |s| s.budget.max_file_bytes)
+    })
+}
+
+pub(crate) fn active_max_steps() -> usize {
+    BOOTSTRAP.with_borrow(|b| b.as_ref().map_or(MAX_STEPS, |s| s.budget.max_steps))
+}
+
+pub(crate) fn active_max_depth() -> usize {
+    BOOTSTRAP.with_borrow(|b| b.as_ref().map_or(MAX_DEPTH, |s| s.budget.max_depth))
+}
+
+pub(crate) fn is_bootstrap() -> bool {
+    BOOTSTRAP.with_borrow(Option::is_some)
+}
+
 /// Grant this thread access to single regular filenames until revoked or replaced.
 /// `import std::io as io;` names the operations but does not grant access.
 /// Reads and writes are limited to 4096 bytes. Revoke before reusing a worker
@@ -31,15 +87,58 @@ pub(super) fn args() -> Rc<Vec<u8>> {
 pub fn run_with_args(program: &Program, argv: &[String]) -> Result<String, Error> {
     with_args(argv, || super::run(program))
 }
+
+/// Execute a validated program with a pinned workspace root and explicit bootstrap budget.
+pub fn run_bootstrap(
+    program: &Program,
+    workspace_root: &Path,
+    argv: &[String],
+    budget: BootstrapBudget,
+) -> Result<String, Error> {
+    let checked = super::validate(program)?;
+    with_bootstrap(workspace_root, argv, budget, || {
+        let mir = checked.mir()?;
+        let executable = mir.compile(true)?;
+        executable.run_bootstrap_inner(budget)
+    })
+}
+
+pub(super) fn with_bootstrap(
+    workspace_root: &Path,
+    argv: &[String],
+    budget: BootstrapBudget,
+    run: impl FnOnce() -> Result<String, Error>,
+) -> Result<String, Error> {
+    let span = Span::default();
+    let root = platform::directory(workspace_root)
+        .map_err(|_| error(&span, "E_IO", "bootstrap workspace root unavailable"))?;
+    struct RestoreBoot(Option<BootstrapState>);
+    impl Drop for RestoreBoot {
+        fn drop(&mut self) {
+            BOOTSTRAP.set(self.0.take());
+        }
+    }
+    let _restore_boot = RestoreBoot(BOOTSTRAP.replace(Some(BootstrapState { root, budget })));
+    with_args_limit(argv, budget.max_file_bytes, run)
+}
+
 pub(super) fn with_args(
     argv: &[String],
+    run: impl FnOnce() -> Result<String, Error>,
+) -> Result<String, Error> {
+    with_args_limit(argv, active_max_file_bytes(), run)
+}
+
+fn with_args_limit(
+    argv: &[String],
+    max_bytes: usize,
     run: impl FnOnce() -> Result<String, Error>,
 ) -> Result<String, Error> {
     let span = Span::default();
     let len = argv
         .iter()
         .try_fold(argv.len().saturating_sub(1), |n, s| n.checked_add(s.len()))
-        .filter(|n| *n <= COLLECTION_LIMIT)
+        .filter(|n| *n <= max_bytes)
         .ok_or_else(|| error(&span, "E_LIMIT", "argument budget exceeded"))?;
     let mut data = Vec::new();
     data.try_reserve_exact(len)
@@ -59,45 +158,120 @@ pub(super) fn with_args(
     let _restore = Restore(ARGS.replace(Rc::new(data)));
     run()
 }
-fn open(name: &str, write: bool, span: &Span) -> Result<File, Error> {
+
+fn open(name: &str, write: bool, executable: bool, span: &Span) -> Result<File, Error> {
     let denied = || error(span, "E_IO", "host file unavailable or denied");
+    let has_boot = is_bootstrap();
+    if has_boot {
+        return BOOTSTRAP.with_borrow(|b| {
+            let state = b.as_ref().ok_or_else(denied)?;
+            platform::open_relative(&state.root, name, write, executable).map_err(|_| denied())
+        });
+    }
     if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
         return Err(denied());
     }
+    let mode = if executable { 0o755 } else { 0o600 };
     ROOT.with_borrow(|root| {
-        platform::open(root.as_ref().ok_or_else(denied)?, name, write).map_err(|_| denied())
+        platform::open(root.as_ref().ok_or_else(denied)?, name, write, mode).map_err(|_| denied())
     })
 }
+
 pub(super) fn read(name: &str, span: &Span) -> Result<Vec<u8>, Error> {
-    let file = open(name, false, span)?;
+    let limit = active_max_file_bytes();
+    let file = open(name, false, false, span)?;
     let mut buf = Vec::new();
-    buf.try_reserve_exact(COLLECTION_LIMIT + 1)
+    let cap = limit
+        .checked_add(1)
+        .ok_or_else(|| error(span, "E_LIMIT", "file limit overflow"))?;
+    // Read incrementally for large bootstrap budgets to avoid over-allocating on small files.
+    let reserve = cap.min(64 * 1024);
+    buf.try_reserve(reserve)
         .map_err(|_| error(span, "E_ALLOCATION", "read allocation failed"))?;
-    file.take((COLLECTION_LIMIT + 1) as u64)
+    file.take(cap as u64)
         .read_to_end(&mut buf)
         .map_err(|_| error(span, "E_IO", "read failed"))?;
-    if buf.len() > COLLECTION_LIMIT {
+    if buf.len() > limit {
         return Err(error(span, "E_IO", "file exceeds byte limit"));
     }
     Ok(buf)
 }
+
 pub(super) fn write(name: &str, data: &[u8], span: &Span) -> Result<(), Error> {
-    let mut file = open(name, true, span)?;
+    let limit = active_max_file_bytes();
+    if data.len() > limit {
+        return Err(error(span, "E_IO", "file exceeds byte limit"));
+    }
+    let is_elf = data.starts_with(b"\x7fELF");
+    let mut file = open(name, true, is_elf, span)?;
     file.set_len(0)
         .and_then(|_| file.write_all(data))
-        .map_err(|_| error(span, "E_IO", "write failed"))
+        .map_err(|_| error(span, "E_IO", "write failed"))?;
+    if is_elf {
+        platform::set_executable(&file).map_err(|_| error(span, "E_IO", "chmod failed"))?;
+    }
+    Ok(())
 }
+
+pub(super) fn exists(name: &str, span: &Span) -> Result<bool, Error> {
+    let denied = || error(span, "E_IO", "host file unavailable or denied");
+    if is_bootstrap() {
+        return BOOTSTRAP.with_borrow(|b| {
+            let state = b.as_ref().ok_or_else(denied)?;
+            platform::exists_relative(&state.root, name).map_err(|_| denied())
+        });
+    }
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+        return Err(denied());
+    }
+    ROOT.with_borrow(|root| {
+        platform::exists(root.as_ref().ok_or_else(denied)?, name).map_err(|_| denied())
+    })
+}
+
+pub(super) fn remove(name: &str, span: &Span) -> Result<bool, Error> {
+    let denied = || error(span, "E_IO", "host file unavailable or denied");
+    if is_bootstrap() {
+        return BOOTSTRAP.with_borrow(|b| {
+            let state = b.as_ref().ok_or_else(denied)?;
+            platform::remove_relative(&state.root, name).map_err(|_| denied())
+        });
+    }
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+        return Err(denied());
+    }
+    ROOT.with_borrow(|root| {
+        platform::remove(root.as_ref().ok_or_else(denied)?, name).map_err(|_| denied())
+    })
+}
+
+pub(super) fn mkdir(name: &str, span: &Span) -> Result<bool, Error> {
+    let denied = || error(span, "E_IO", "host file unavailable or denied");
+    if is_bootstrap() {
+        return BOOTSTRAP.with_borrow(|b| {
+            let state = b.as_ref().ok_or_else(denied)?;
+            platform::mkdir_relative(&state.root, name).map_err(|_| denied())
+        });
+    }
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+        return Err(denied());
+    }
+    ROOT.with_borrow(|root| {
+        platform::mkdir(root.as_ref().ok_or_else(denied)?, name).map_err(|_| denied())
+    })
+}
+
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86")
 ))]
 mod platform {
     use std::{
-        fs::{File, OpenOptions},
+        fs::{self, File, OpenOptions},
         io,
         os::{
             fd::AsRawFd,
-            unix::fs::{MetadataExt, OpenOptionsExt},
+            unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         },
         path::{Component, Path},
     };
@@ -111,6 +285,35 @@ mod platform {
     const PATH_ONLY: i32 = 0o10000000;
     fn child(parent: &File, name: &std::ffi::OsStr) -> std::path::PathBuf {
         Path::new(&format!("/proc/self/fd/{}", parent.as_raw_fd())).join(name)
+    }
+    fn split_relative<'a>(root: &File, name: &'a str) -> io::Result<(File, &'a str)> {
+        if name.is_empty() || name.starts_with('/') || name.contains(['\\', '\0']) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut parts = Vec::new();
+        for seg in name.split('/') {
+            if seg.is_empty() || seg == "." {
+                continue;
+            }
+            if seg == ".." || seg.len() > 255 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            parts.push(seg);
+        }
+        let Some((&leaf, parents)) = parts.split_last() else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let mut dir = root.try_clone()?;
+        for seg in parents {
+            dir = OpenOptions::new()
+                .read(true)
+                .custom_flags(NOFOLLOW | PATH_ONLY)
+                .open(child(&dir, seg.as_ref()))?;
+            if !dir.metadata()?.is_dir() {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
+        Ok((dir, leaf))
     }
     pub fn directory(path: &Path) -> io::Result<File> {
         if path.as_os_str().is_empty() {
@@ -134,7 +337,7 @@ mod platform {
         }
         Ok(dir)
     }
-    pub fn open(dir: &File, name: &str, write: bool) -> io::Result<File> {
+    pub fn open(dir: &File, name: &str, write: bool, mode: u32) -> io::Result<File> {
         // Inspect the pinned inode before opening devices or FIFOs for I/O.
         let path = child(dir, name.as_ref());
         let file = match OpenOptions::new()
@@ -147,7 +350,7 @@ mod platform {
                 return OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .mode(0o600)
+                    .mode(mode)
                     .open(path);
             }
             Err(e) => return Err(e),
@@ -161,6 +364,98 @@ mod platform {
             .write(write)
             .open(format!("/proc/self/fd/{}", file.as_raw_fd()))
     }
+    pub fn open_relative(
+        root: &File,
+        name: &str,
+        write: bool,
+        executable: bool,
+    ) -> io::Result<File> {
+        let (dir, leaf) = split_relative(root, name)?;
+        let mode = if executable { 0o755 } else { 0o600 };
+        open(&dir, leaf, write, mode)
+    }
+    pub fn set_executable(file: &File) -> io::Result<()> {
+        file.set_permissions(fs::Permissions::from_mode(0o755))
+    }
+    pub fn exists(dir: &File, name: &str) -> io::Result<bool> {
+        let path = child(dir, name.as_ref());
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn exists_relative(root: &File, name: &str) -> io::Result<bool> {
+        let (dir, leaf) = match split_relative(root, name) {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        exists(&dir, leaf)
+    }
+    pub fn remove(dir: &File, name: &str) -> io::Result<bool> {
+        let path = child(dir, name.as_ref());
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if meta.is_dir() {
+            fs::remove_dir(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+        Ok(true)
+    }
+    pub fn remove_relative(root: &File, name: &str) -> io::Result<bool> {
+        let (dir, leaf) = match split_relative(root, name) {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        remove(&dir, leaf)
+    }
+    pub fn mkdir(dir: &File, name: &str) -> io::Result<bool> {
+        let path = child(dir, name.as_ref());
+        match fs::create_dir(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let meta = fs::symlink_metadata(&path)?;
+                if meta.is_dir() && !meta.file_type().is_symlink() {
+                    Ok(true)
+                } else {
+                    Err(io::ErrorKind::AlreadyExists.into())
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+    pub fn mkdir_relative(root: &File, name: &str) -> io::Result<bool> {
+        if name.is_empty() || name.starts_with('/') || name.contains(['\\', '\0']) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut dir = root.try_clone()?;
+        for seg in name.split('/') {
+            if seg.is_empty() || seg == "." {
+                continue;
+            }
+            if seg == ".." || seg.len() > 255 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            mkdir(&dir, seg)?;
+            dir = OpenOptions::new()
+                .read(true)
+                .custom_flags(NOFOLLOW | PATH_ONLY)
+                .open(child(&dir, seg.as_ref()))?;
+            if !dir.metadata()?.is_dir() {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
+        Ok(true)
+    }
 }
 #[cfg(not(all(
     target_os = "linux",
@@ -171,7 +466,31 @@ mod platform {
     pub fn directory(_: &Path) -> io::Result<File> {
         Err(io::ErrorKind::Unsupported.into())
     }
-    pub fn open(_: &File, _: &str, _: bool) -> io::Result<File> {
+    pub fn open(_: &File, _: &str, _: bool, _: u32) -> io::Result<File> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn open_relative(_: &File, _: &str, _: bool, _: bool) -> io::Result<File> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn set_executable(_: &File) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn exists(_: &File, _: &str) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn exists_relative(_: &File, _: &str) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn remove(_: &File, _: &str) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn remove_relative(_: &File, _: &str) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn mkdir(_: &File, _: &str) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn mkdir_relative(_: &File, _: &str) -> io::Result<bool> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }

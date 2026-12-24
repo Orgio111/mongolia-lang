@@ -124,13 +124,20 @@ impl Sources {
                 let contents = match i.path.as_str() {
                     "std::collections" | "std::string" | "std::error" | "std::hardware"
                     | "std::io" | "std::process" | "std::bits" | "std::mem" | "std::simd"
-                    | "std::sync" | "std::json" | "std::ai" | "std::ad" => {
+                    | "std::json" | "std::ai" | "std::ad" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),
                     "std::math" => include_str!("../../../../std/math.mn").into(),
                     "std::nn" => include_str!("../../../../std/nn.mn").into(),
                     "std::tensor" => include_str!("../../../../std/tensor.mn").into(),
+                    "std::fs" => include_str!("../../../../std/fs.mn").into(),
+                    "std::time" => include_str!("../../../../std/time.mn").into(),
+                    "std::random" => include_str!("../../../../std/random.mn").into(),
+                    "std::device" => include_str!("../../../../std/device.mn").into(),
+                    "std::serialization" => include_str!("../../../../std/serialization.mn").into(),
+                    "std::sync" => include_str!("../../../../std/sync.mn").into(),
+                    "std::net" => include_str!("../../../../std/net.mn").into(),
                     "std::ai::byte" => include_str!("../../../../std/ai/byte.mn").into(),
                     "std::ai::reflex" => include_str!("../../../../std/ai/reflex.mn").into(),
                     "std::ai::bitlm" => include_str!("../../../../std/ai/bitlm.mn").into(),

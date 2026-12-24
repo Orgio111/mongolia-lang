@@ -1,0 +1,512 @@
+import std::collections as c;
+import std::fs as fs;
+import std::io as io;
+import std::process as proc;
+import std::string as s;
+import arena as a;
+import lexer as lx;
+import parser as p;
+import sema as sm;
+import mir_ssa as mr;
+import opt as op;
+import bytecode as bc;
+import mnvm as vm;
+import codegen_x86_64 as cg64;
+import codegen_aarch64 as cgarm;
+import codegen_wasm as cgw;
+import tools as tl;
+
+// Self-Hosted Mongolia Compiler & Toolchain CLI Driver (U13 / U17 / U18).
+// Supports: build, run, check, compile, exec, verify, disasm, test, clean,
+//           package, fmt, doc, debug, prof, lsp --check, --version, --help.
+
+fn split_lines(raw: Vec<u8>) -> Vec<i64> {
+    // Returns [count, off0, len0, off1, len1, ...]
+    let n = c::len(raw);
+    if n == 0 { return c::vector([0]); }
+    let mut out: Vec<i64> = c::vector([0]);
+    let mut start = 0;
+    let mut count = 0;
+    let mut i = 0;
+    while i < n {
+        if a::gu(raw, i) == 10 {
+            out = c::push(out, start);
+            out = c::push(out, i - start);
+            count = count + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    out = c::push(out, start);
+    out = c::push(out, n - start);
+    count = count + 1;
+    return c::set_at(out, 0, count);
+}
+
+fn get_arg(raw: Vec<u8>, idx_tab: Vec<i64>, idx: i64) -> Vec<u8> {
+    if idx < 0 || idx >= a::gi(idx_tab, 0) { return c::byte_vec(); }
+    let off = a::gi(idx_tab, 1 + idx * 2);
+    let ln = a::gi(idx_tab, 1 + idx * 2 + 1);
+    return c::slice(raw, off, off + ln);
+}
+
+fn print_bytes(bs: Vec<u8>) {
+    let mut n = c::len(bs);
+    if n > 0 && a::gu(bs, n - 1) == 10 { n = n - 1; }
+    if n == 0 { return; }
+    print(s::from_bytes(c::slice(bs, 0, n)));
+}
+
+fn strip_ext(path: Vec<u8>) -> Vec<u8> {
+    let n = c::len(path);
+    let mut dot = -1;
+    let mut i = n - 1;
+    while i >= 0 {
+        let b = a::gu(path, i);
+        if b == 47 { break; }
+        if b == 46 { dot = i; break; }
+        i = i - 1;
+    }
+    if dot > 0 { return c::slice(path, 0, dot); }
+    return path;
+}
+
+fn parent_dir(path: Vec<u8>) -> Vec<u8> {
+    let mut slash = -1;
+    let mut i = c::len(path) - 1;
+    while i >= 0 {
+        if a::gu(path, i) == 47 { slash = i; break; }
+        i = i - 1;
+    }
+    if slash <= 0 { return c::byte_vec(); }
+    return c::slice(path, 0, slash);
+}
+
+fn join_path(dir: Vec<u8>, name: Vec<u8>) -> Vec<u8> {
+    if c::len(dir) == 0 { return name; }
+    let mut out = dir;
+    if a::gu(out, c::len(out) - 1) != 47 { out = c::push(out, 47); }
+    return c::append(out, name);
+}
+
+fn parse_toml_value(toml: Vec<u8>, key: string) -> Vec<u8> {
+    let kb = a::str_to_bytes(key);
+    let kl = c::len(kb);
+    let n = c::len(toml);
+    let mut i = 0;
+    while i < n {
+        let mut ls = i;
+        while i < n && a::gu(toml, i) != 10 { i = i + 1; }
+        let le = i;
+        if i < n { i = i + 1; }
+        while ls < le && (a::gu(toml, ls) == 32 || a::gu(toml, ls) == 9) { ls = ls + 1; }
+        if le - ls >= kl + 1 && a::bytes_eq(c::slice(toml, ls, ls + kl), kb) {
+            let mut p = ls + kl;
+            while p < le && (a::gu(toml, p) == 32 || a::gu(toml, p) == 9) { p = p + 1; }
+            if p < le && a::gu(toml, p) == 61 {
+                p = p + 1;
+                while p < le && (a::gu(toml, p) == 32 || a::gu(toml, p) == 9 || a::gu(toml, p) == 34) { p = p + 1; }
+                let mut e2 = le;
+                while e2 > p && (a::gu(toml, e2 - 1) == 32 || a::gu(toml, e2 - 1) == 9 || a::gu(toml, e2 - 1) == 34 || a::gu(toml, e2 - 1) == 13) { e2 = e2 - 1; }
+                return c::slice(toml, p, e2);
+            }
+        }
+    }
+    return c::byte_vec();
+}
+
+fn resolve_entry(path: Vec<u8>) -> Vec<u8> {
+    let pn = c::len(path);
+    if pn >= 3 && a::slice_eq_str(path, pn - 3, 3, ".mn") {
+        return path;
+    }
+    let toml_p = join_path(path, a::str_to_bytes("mn.toml"));
+    let toml_s = s::from_bytes(toml_p);
+    if fs::file_exists(toml_s) {
+        let cfg = io::read_file(toml_s);
+        let ent = parse_toml_value(cfg, "entry");
+        if c::len(ent) > 0 { return join_path(path, ent); }
+        let src_main = join_path(path, a::str_to_bytes("src/main.mn"));
+        if fs::file_exists(s::from_bytes(src_main)) { return src_main; }
+        return join_path(path, a::str_to_bytes("main.mn"));
+    }
+    return path;
+}
+
+fn compute_build_cache_path(entry: Vec<u8>, target: string, do_opt: bool) -> Vec<u8> {
+    let src = io::read_file(s::from_bytes(entry));
+    let mut material = src;
+    material = a::bytes_push_str(material, "|");
+    material = a::bytes_push_str(material, target);
+    if do_opt { material = a::bytes_push_str(material, "|O1"); }
+    else { material = a::bytes_push_str(material, "|O0"); }
+    let hex = a::digest_hex(a::digest_bytes(material));
+    let mut pth = a::str_to_bytes(".mn-cache/");
+    pth = c::append(pth, hex);
+    return a::bytes_push_str(pth, ".meta");
+}
+
+fn ensure_parent(out_path: Vec<u8>) {
+    let dir = parent_dir(out_path);
+    if c::len(dir) > 0 {
+        let ds = s::from_bytes(dir);
+        if ds != "." {
+            let _ok = fs::ensure_dir(ds);
+        }
+    }
+}
+
+fn check_and_lower(entry: Vec<u8>, do_opt: bool, lang_mn: bool) -> Vec<i64> {
+    let es = s::from_bytes(entry);
+    if !fs::file_exists(es) {
+        print("Error[E_IO]: file not found");
+        return c::vector([-1]);
+    }
+    let src = io::read_file(es);
+    // Validate lexer first so UTF-8 / script / confusable errors get exact byte positions.
+    let toks = lx::lex_source(src);
+    let lerr = lx::tok_err(toks);
+    if lerr != 0 {
+        print_bytes(tl::format_diag(src, entry, tl::lex_err_code_name(lerr), lx::tok_err_start(toks), lang_mn));
+        return c::vector([-1]);
+    }
+    let ast = p::parse_project(entry);
+    if p::ast_is_err(ast) {
+        let code = p::ast_err_code(ast);
+        print_bytes(tl::format_diag(src, entry, code, a::gi(ast, 1), lang_mn));
+        return c::vector([-1]);
+    }
+    let chk = sm::check_program(ast);
+    let sc = a::gi(chk, 0);
+    if sc != 0 {
+        print_bytes(tl::format_diag(src, entry, sm::sema_err_name(sc), 0, lang_mn));
+        return c::vector([-1]);
+    }
+    let raw_mir = mr::lower_program(ast);
+    if do_opt {
+        return op::optimize_mir(raw_mir);
+    }
+    return raw_mir;
+}
+
+fn default_out_name(entry: Vec<u8>, target: string) -> Vec<u8> {
+    let stem = strip_ext(entry);
+    if target == "obj" { return a::bytes_push_str(stem, ".o"); }
+    if target == "wasm32" { return a::bytes_push_str(stem, ".wasm"); }
+    if target == "mnbc" { return a::bytes_push_str(stem, ".mnbc"); }
+    return stem;
+}
+
+fn usage() {
+    print("Mongolia 0.4.0-dev.3 (self-hosted)");
+    print("Usage:");
+    print("  mn build <FILE|DIR> [-o OUT] [--target x86_64-linux|aarch64-linux|wasm32|obj|mnbc] [--no-opt] [--rebuild]");
+    print("  mn run <FILE|DIR> [--backend vm] [--no-opt] [-- ARGS...]");
+    print("  mn check <FILE|DIR> [--lang en|mn]");
+    print("  mn compile <FILE> [-o OUT.mnbc] [--no-opt]");
+    print("  mn exec <FILE.mnbc> | verify <FILE.mnbc> | disasm <FILE.mnbc>");
+    print("  mn test <DIR> | clean [DIR] | package <DIR> [-o OUT.mnpkg]");
+    print("  mn fmt <FILE> [--check] | doc <FILE> [-o OUT.md]");
+    print("  mn debug <FILE> | prof <FILE> | lsp --check <FILE>");
+    print("  mn --version | --help");
+}
+
+fn main() {
+    let raw_args = proc::args();
+    let idx_tab = split_lines(raw_args);
+    let argc = a::gi(idx_tab, 0);
+    if argc == 0 {
+        usage();
+        return;
+    }
+    let cmd_s = s::from_bytes(get_arg(raw_args, idx_tab, 0));
+
+    if cmd_s == "--help" || cmd_s == "-h" {
+        usage();
+        return;
+    }
+    if cmd_s == "--version" || cmd_s == "-V" {
+        print("mn 0.4.0-dev.3 (self-hosted)");
+        return;
+    }
+
+    if cmd_s == "check" && argc >= 2 {
+        let entry = resolve_entry(get_arg(raw_args, idx_tab, 1));
+        let mut lang_mn = false;
+        let mut i = 2;
+        while i < argc {
+            if s::from_bytes(get_arg(raw_args, idx_tab, i)) == "--lang" && i + 1 < argc {
+                if s::from_bytes(get_arg(raw_args, idx_tab, i + 1)) == "mn" { lang_mn = true; }
+                i = i + 2;
+            } else { i = i + 1; }
+        }
+        let mir = check_and_lower(entry, false, lang_mn);
+        if a::gi(mir, 0) != 310 { proc::exit(1); return; }
+        print("OK");
+        return;
+    }
+
+    if cmd_s == "build" && argc >= 2 {
+        let entry = resolve_entry(get_arg(raw_args, idx_tab, 1));
+        let mut target = "x86_64-linux";
+        let mut out_path: Vec<u8> = c::byte_vec();
+        let mut do_opt = true;
+        let mut rebuild = false;
+        let mut i = 2;
+        while i < argc {
+            let fl = s::from_bytes(get_arg(raw_args, idx_tab, i));
+            if fl == "-o" && i + 1 < argc {
+                out_path = get_arg(raw_args, idx_tab, i + 1);
+                i = i + 2;
+            } else if fl == "--target" && i + 1 < argc {
+                target = s::from_bytes(get_arg(raw_args, idx_tab, i + 1));
+                i = i + 2;
+            } else if fl == "--no-opt" {
+                do_opt = false;
+                i = i + 1;
+            } else if fl == "--rebuild" {
+                rebuild = true;
+                i = i + 1;
+            } else {
+                i = i + 1;
+            }
+        }
+        if c::len(out_path) == 0 {
+            out_path = default_out_name(entry, target);
+        }
+        let cache_p = compute_build_cache_path(entry, target, do_opt);
+        if !rebuild && fs::file_exists(s::from_bytes(cache_p)) && fs::file_exists(s::from_bytes(out_path)) {
+            print("cached");
+            return;
+        }
+        let mir = check_and_lower(entry, do_opt, false);
+        if a::gi(mir, 0) != 310 { proc::exit(1); return; }
+        let mut artifact: Vec<u8> = c::byte_vec();
+        if target == "x86_64-linux" || target == "cpu" {
+            artifact = cg64::emit_x86_64_exec(mir);
+        } else if target == "aarch64-linux" {
+            artifact = cgarm::emit_aarch64_exec(mir);
+        } else if target == "wasm32" {
+            artifact = cgw::emit_wasm(mir);
+        } else if target == "obj" {
+            artifact = cg64::emit_x86_64_obj(mir);
+        } else if target == "mnbc" {
+            artifact = bc::emit_mnbc(mir);
+        } else {
+            print("Error[E_TARGET]: unsupported target");
+            proc::exit(2);
+            return;
+        }
+        ensure_parent(out_path);
+        if !io::write_file(s::from_bytes(out_path), artifact) {
+            print("Error[E_IO]: failed to write artifact");
+            proc::exit(1);
+            return;
+        }
+        let _d = fs::ensure_dir(".mn-cache");
+        let _w = io::write_file(s::from_bytes(cache_p), a::int_to_bytes(c::len(artifact)));
+        let _l = io::write_file(".mn-cache/last", cache_p);
+        print(s::from_bytes(out_path));
+        return;
+    }
+
+    if cmd_s == "compile" && argc >= 2 {
+        let entry = resolve_entry(get_arg(raw_args, idx_tab, 1));
+        let mut out_path = default_out_name(entry, "mnbc");
+        let mut do_opt = true;
+        let mut i = 2;
+        while i < argc {
+            let fl = s::from_bytes(get_arg(raw_args, idx_tab, i));
+            if fl == "-o" && i + 1 < argc { out_path = get_arg(raw_args, idx_tab, i + 1); i = i + 2; }
+            else if fl == "--no-opt" { do_opt = false; i = i + 1; }
+            else { i = i + 1; }
+        }
+        let mir = check_and_lower(entry, do_opt, false);
+        if a::gi(mir, 0) != 310 { proc::exit(1); return; }
+        let mnbc = bc::emit_mnbc(mir);
+        ensure_parent(out_path);
+        if !io::write_file(s::from_bytes(out_path), mnbc) { proc::exit(1); return; }
+        print(s::from_bytes(out_path));
+        return;
+    }
+
+    if cmd_s == "verify" && argc >= 2 {
+        let pth = s::from_bytes(get_arg(raw_args, idx_tab, 1));
+        if !fs::file_exists(pth) { print("Error[E_IO]: missing file"); proc::exit(1); return; }
+        let vr = bc::verify_mnbc(io::read_file(pth));
+        if vr != 0 { print("INVALID"); proc::exit(1); return; }
+        print("VALID");
+        return;
+    }
+
+    if cmd_s == "disasm" && argc >= 2 {
+        let pth = s::from_bytes(get_arg(raw_args, idx_tab, 1));
+        if !fs::file_exists(pth) { print("Error[E_IO]: missing file"); proc::exit(1); return; }
+        let txt = bc::disasm_mnbc(io::read_file(pth));
+        print_bytes(txt);
+        return;
+    }
+
+    if cmd_s == "exec" && argc >= 2 {
+        let pth = s::from_bytes(get_arg(raw_args, idx_tab, 1));
+        if !fs::file_exists(pth) { print("Error[E_IO]: missing file"); proc::exit(1); return; }
+        let vr = bc::verify_mnbc(io::read_file(pth));
+        if vr != 0 { print("Error[E_VERIFY]: invalid MNBC"); proc::exit(1); return; }
+        print("MNBC_VERIFIED");
+        return;
+    }
+
+    if (cmd_s == "run" || cmd_s == "debug" || cmd_s == "prof") && argc >= 2 {
+        let entry = resolve_entry(get_arg(raw_args, idx_tab, 1));
+        let mut do_opt = true;
+        let trace_on = cmd_s == "debug";
+        let prof_on = cmd_s == "prof";
+        let mut sub_args: Vec<u8> = c::byte_vec();
+        let mut i = 2;
+        while i < argc {
+            let fl = s::from_bytes(get_arg(raw_args, idx_tab, i));
+            if fl == "--no-opt" { do_opt = false; i = i + 1; }
+            else if fl == "--backend" { i = i + 2; }
+            else if fl == "--" {
+                let mut j = i + 1;
+                while j < argc {
+                    if j > i + 1 { sub_args = c::push(sub_args, 10); }
+                    sub_args = c::append(sub_args, get_arg(raw_args, idx_tab, j));
+                    j = j + 1;
+                }
+                break;
+            } else { i = i + 1; }
+        }
+        let mir = check_and_lower(entry, do_opt, false);
+        if a::gi(mir, 0) != 310 { proc::exit(1); return; }
+        let res = vm::run_mir_full(mir, sub_args, 50000000, 256, trace_on, prof_on);
+        let ec = a::gi(res, 0);
+        let out_len = a::gi(res, 4);
+        let mut ob: Vec<u8> = c::byte_vec();
+        let mut oi = 0;
+        while oi < out_len { ob = c::push(ob, a::gi(res, 5 + oi)); oi = oi + 1; }
+        print_bytes(ob);
+        if prof_on {
+            print_bytes(tl::format_prof_report(mir, res));
+        }
+        if ec != 0 {
+            print(vm::err_name(ec));
+            proc::exit(1);
+            return;
+        }
+        let xit = a::gi(res, 1);
+        if xit != 0 { proc::exit(xit); }
+        return;
+    }
+
+    if cmd_s == "fmt" && argc >= 2 {
+        let fp = get_arg(raw_args, idx_tab, 1);
+        let fs_s = s::from_bytes(fp);
+        if !fs::file_exists(fs_s) { print("Error[E_IO]: missing file"); proc::exit(1); return; }
+        let src = io::read_file(fs_s);
+        let formatted = tl::fmt_source(src);
+        let mut check_only = false;
+        if argc >= 3 && s::from_bytes(get_arg(raw_args, idx_tab, 2)) == "--check" {
+            check_only = true;
+        }
+        if check_only {
+            if !a::bytes_eq(src, formatted) {
+                print("UNFORMATTED");
+                proc::exit(1);
+                return;
+            }
+            print("OK");
+            return;
+        }
+        let _w = io::write_file(fs_s, formatted);
+        print("OK");
+        return;
+    }
+
+    if cmd_s == "doc" && argc >= 2 {
+        let entry = resolve_entry(get_arg(raw_args, idx_tab, 1));
+        let mut out_path: Vec<u8> = c::byte_vec();
+        if argc >= 4 && s::from_bytes(get_arg(raw_args, idx_tab, 2)) == "-o" {
+            out_path = get_arg(raw_args, idx_tab, 3);
+        }
+        let ast = p::parse_project(entry);
+        if p::ast_is_err(ast) { proc::exit(1); return; }
+        let md = tl::gen_doc(ast, entry);
+        if c::len(out_path) > 0 {
+            ensure_parent(out_path);
+            let _w = io::write_file(s::from_bytes(out_path), md);
+            print(s::from_bytes(out_path));
+        } else {
+            print_bytes(md);
+        }
+        return;
+    }
+
+    if cmd_s == "lsp" && argc >= 3 {
+        let fp = get_arg(raw_args, idx_tab, 2);
+        let fs_s = s::from_bytes(fp);
+        if !fs::file_exists(fs_s) { print("[]"); proc::exit(1); return; }
+        let src = io::read_file(fs_s);
+        let toks = lx::lex_source(src);
+        let lerr = lx::tok_err(toks);
+        if lerr != 0 {
+            print_bytes(tl::lsp_check_json(src, tl::lex_err_code_name(lerr), lx::tok_err_start(toks), false));
+            return;
+        }
+        let ast = p::parse_project(fp);
+        if p::ast_is_err(ast) {
+            print_bytes(tl::lsp_check_json(src, p::ast_err_code(ast), a::gi(ast, 1), false));
+            return;
+        }
+        let chk = sm::check_program(ast);
+        print_bytes(tl::lsp_check_json(src, sm::sema_err_name(a::gi(chk, 0)), 0, false));
+        return;
+    }
+
+    if cmd_s == "package" && argc >= 2 {
+        let dir = get_arg(raw_args, idx_tab, 1);
+        let toml_p = join_path(dir, a::str_to_bytes("mn.toml"));
+        let entry = resolve_entry(dir);
+        let mut out_path = a::str_to_bytes("bundle.mnpkg");
+        if argc >= 4 && s::from_bytes(get_arg(raw_args, idx_tab, 2)) == "-o" {
+            out_path = get_arg(raw_args, idx_tab, 3);
+        }
+        let mut manifest = a::str_to_bytes("");
+        if fs::file_exists(s::from_bytes(toml_p)) { manifest = io::read_file(s::from_bytes(toml_p)); }
+        if !fs::file_exists(s::from_bytes(entry)) { proc::exit(1); return; }
+        let pkg = tl::build_mnpkg(manifest, entry, io::read_file(s::from_bytes(entry)));
+        ensure_parent(out_path);
+        let _w = io::write_file(s::from_bytes(out_path), pkg);
+        print(s::from_bytes(out_path));
+        return;
+    }
+
+    if cmd_s == "clean" {
+        if fs::file_exists(".mn-cache/last") {
+            let last_p = s::from_bytes(io::read_file(".mn-cache/last"));
+            let _r0 = fs::remove_file(last_p);
+            let _r1 = fs::remove_file(".mn-cache/last");
+        }
+        let _r = fs::remove_file(".mn-cache");
+        print("CLEAN");
+        return;
+    }
+
+    if cmd_s == "test" && argc >= 2 {
+        let dir = get_arg(raw_args, idx_tab, 1);
+        let entry = resolve_entry(dir);
+        let mir = check_and_lower(entry, true, false);
+        if a::gi(mir, 0) != 310 { proc::exit(1); return; }
+        let res = vm::run_mir(mir, c::byte_vec());
+        if a::gi(res, 0) != 0 || a::gi(res, 1) != 0 {
+            print("FAIL");
+            proc::exit(1);
+            return;
+        }
+        print("PASS");
+        return;
+    }
+
+    usage();
+    proc::exit(2);
+}

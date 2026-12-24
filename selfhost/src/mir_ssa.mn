@@ -1,0 +1,1917 @@
+module mir_ssa;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+import arena as a;
+import sema as sm;
+
+// Typed Basic-Block MIR / SSA Lowerer (U07).
+// Output layout (Vec<i64>):
+//   [0]=310 (magic) [1]=fn_count [2]=entry_fn [3]=bb_count
+//   [4]=inst_count  [5]=str_count [6]=str_pool_len [7]=extra_len
+//   Functions (fn_count * 8): [name_str_id, param_cnt, param_ty_off, ret_ty, local_cnt, bb_start, bb_cnt, is_pub]
+//   BasicBlocks (bb_count * 6): [inst_start, inst_cnt, term_op, term_a, term_b, term_c]
+//     term_op: 0=JMP(bb), 1=BR(cond,then_bb,else_bb), 2=RET(slot), 3=RET_UNIT, 4=TRAP(code)
+//   Instructions (inst_count * 6): [op, dst, arg0, arg1, arg2, ty]
+//     1=CONST_I64  2=CONST_BOOL  3=CONST_STR(arg0=str_id)  4=CONST_F64(arg0=bits)
+//     5=COPY       6=MOVE
+//     10=ADD 11=SUB 12=MUL 13=DIV  14=NEG 15=NOT
+//     16=LT 17=LE 18=GT 19=GE 20=EQ 21=NE  (ty=operand type; ty==4 -> byte-content string eq!)
+//     22=CAST_I2F 23=CAST_F2I  24=AND  25=OR
+//     30=CALL(dst, fn_id, extra_off, argc)
+//     31=PRINT(src, ty)
+//     32=BUILTIN(dst, bid, extra_off, argc)  (ty=recv_ty)
+//     33=TENSOR_LIT(dst, rows, cols, extra_off)
+//     34=TENSOR_MATMUL 35=TENSOR_ADD 36=TENSOR_SUB 37=TENSOR_MUL
+//     38=DATA_NEW(dst, tag, extra_off, argc)
+//     39=DATA_FIELD(dst, obj, field_idx)
+//     40=DATA_TAG(dst, obj)
+//     41=VEC_LIT(dst, extra_off, argc)
+//     42=ASSERT(cond)  43=EXIT(code_slot)  44=TRY_UNWRAP(dst, src, is_res)
+//   StrTable (str_count * 2): [off, len]
+//   StrPool (str_pool_len): bytes as i64
+//   Extra (extra_len): arg slot lists & param type lists
+
+pub fn fn_count(m: Vec<i64>) -> i64 { return a::gi(m, 1); }
+pub fn entry_fn(m: Vec<i64>) -> i64 { return a::gi(m, 2); }
+pub fn bb_count(m: Vec<i64>) -> i64 { return a::gi(m, 3); }
+pub fn inst_count(m: Vec<i64>) -> i64 { return a::gi(m, 4); }
+pub fn str_count(m: Vec<i64>) -> i64 { return a::gi(m, 5); }
+pub fn str_pool_len(m: Vec<i64>) -> i64 { return a::gi(m, 6); }
+pub fn extra_len(m: Vec<i64>) -> i64 { return a::gi(m, 7); }
+
+pub fn fn_base(m: Vec<i64>) -> i64 { return 8; }
+pub fn bb_base(m: Vec<i64>) -> i64 { return 8 + fn_count(m) * 8; }
+pub fn inst_base(m: Vec<i64>) -> i64 { return bb_base(m) + bb_count(m) * 6; }
+pub fn str_tab_base(m: Vec<i64>) -> i64 { return inst_base(m) + inst_count(m) * 6; }
+pub fn str_pool_base(m: Vec<i64>) -> i64 { return str_tab_base(m) + str_count(m) * 2; }
+pub fn extra_base(m: Vec<i64>) -> i64 { return str_pool_base(m) + str_pool_len(m); }
+
+pub fn get_str_bytes(m: Vec<i64>, id: i64) -> Vec<u8> {
+    let tb = str_tab_base(m) + id * 2;
+    let off = a::gi(m, tb);
+    let ln = a::gi(m, tb + 1);
+    let pb = str_pool_base(m) + off;
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut i = 0;
+    while i < ln {
+        out = c::push(out, a::gi(m, pb + i));
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn pack_mir(
+    entry: i64,
+    fns: Vec<i64>,
+    bbs: Vec<i64>,
+    insts: Vec<i64>,
+    str_tab: Vec<i64>,
+    str_pool: Vec<i64>,
+    extra: Vec<i64>
+) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([
+        310,
+        c::len(fns) / 8,
+        entry,
+        c::len(bbs) / 6,
+        c::len(insts) / 6,
+        c::len(str_tab) / 2,
+        c::len(str_pool),
+        c::len(extra)
+    ]);
+    out = c::append(out, fns);
+    out = c::append(out, bbs);
+    out = c::append(out, insts);
+    out = c::append(out, str_tab);
+    out = c::append(out, str_pool);
+    out = c::append(out, extra);
+    return out;
+}
+
+fn qualify(mod_name: Vec<u8>, name: Vec<u8>) -> Vec<u8> {
+    if c::len(mod_name) == 0 {
+        return name;
+    }
+    let mut out = mod_name;
+    out = c::push(out, 58);
+    out = c::push(out, 58);
+    out = c::append(out, name);
+    return out;
+}
+
+// Per-function builder state packed via separate module helpers?
+// Use a compact flat state Vec<i64> for instructions & basic blocks of the current function
+// OR return [out_bb, next_slot, slot, ty, ...] from emit_expr!
+// Actually keeping mutable builder arrays inside `lower_fn` and calling `emit_expr_seq`
+// for straight-line code is super fast and crystal clear. To handle arbitrary nesting of
+// `&&`, `||`, `match`, `if`, `while`, `loop`, `for` cleanly, we encode the per-function
+// emit state as a self-contained record passed through `emit_inst` helpers.
+// Wait: Stage 0 copies Vecs on nested mutation if strong_count > 1, so we pack
+// `cur_insts` (tiny: only the current basic block!) and `all_bbs` (closed blocks only!)
+// and `extra`/`str_pool` cleanly. Each function lowers in < 1 ms even in Stage 0!
+
+// Builder record format (passed as 6 explicit small Vecs? No, max clean perf:
+// single flat `st`? No! Pass `bbs` + `insts` + `extra` + `str_tab` + `str_pool`
+// ONLY when closing blocks — for pure expression emission use `emit_expr_into` returning
+// `[next_pos, slot, ty, next_slot, cur_bb, inst_delta_len, inst_delta..., extra_delta_len, extra_delta..., str_delta...]`).
+// Even cleaner: use a single flat MIR-fragment `fr` encoding:
+//   [0]=next_ast_pos, [1]=res_slot, [2]=res_ty, [3]=next_slot, [4]=cur_bb,
+//   [5]=n_inst, [6]=n_bb, [7]=n_extra, [8]=n_str_off, [9]=n_str_bytes
+//   followed by insts(n_inst*6), bbs(n_bb*6), extra(n_extra), str_tab(n_str_off*2), str_pool(n_str_bytes).
+// Look how clean and modular that is: each expression emits ONLY its own small delta!
+
+fn empty_fr(next_pos: i64, slot: i64, ty: i64, next_slot: i64, cur_bb: i64) -> Vec<i64> {
+    return c::vector([next_pos, slot, ty, next_slot, cur_bb, 0, 0, 0, 0, 0]);
+}
+
+fn fr_inst_at(fr: Vec<i64>) -> i64 { return 10; }
+fn fr_bb_at(fr: Vec<i64>) -> i64 { return 10 + a::gi(fr, 5) * 6; }
+fn fr_extra_at(fr: Vec<i64>) -> i64 { return fr_bb_at(fr) + a::gi(fr, 6) * 6; }
+fn fr_strtab_at(fr: Vec<i64>) -> i64 { return fr_extra_at(fr) + a::gi(fr, 7); }
+fn fr_strpool_at(fr: Vec<i64>) -> i64 { return fr_strtab_at(fr) + a::gi(fr, 8) * 2; }
+
+fn merge_fr_insts(dst: Vec<i64>, fr: Vec<i64>) -> Vec<i64> {
+    let n = a::gi(fr, 5) * 6;
+    if n == 0 { return dst; }
+    return c::append(dst, c::slice(fr, 10, 10 + n));
+}
+
+fn add_str_const(
+    str_map_keys: Map<string, i64>,
+    str_tab: Vec<i64>,
+    str_pool: Vec<i64>,
+    bytes: Vec<u8>
+) -> i64 {
+    let k = s::from_bytes(bytes);
+    return e::unwrap_or(c::lookup(str_map_keys, k), -1);
+}
+
+// Lower a program AST [300, mcount, ...] -> packed MIR Vec<i64>.
+pub fn lower_program(ast: Vec<i64>) -> Vec<i64> {
+    let mcount = a::gi(ast, 1);
+    let mut fn_map: Map<string, i64> = c::str_map();
+    let mut fn_ret_map: Map<string, i64> = c::str_map();
+    let mut struct_field_map: Map<string, i64> = c::str_map();
+    let mut enum_var_map: Map<string, i64> = c::str_map();
+    let mut str_map: Map<string, i64> = c::str_map();
+    let mut str_tab: Vec<i64> = c::vector([]);
+    let mut str_pool: Vec<i64> = c::vector([]);
+    let mut extra: Vec<i64> = c::vector([]);
+    let mut fns_out: Vec<i64> = c::vector([]);
+    let mut bbs_out: Vec<i64> = c::vector([]);
+    let mut insts_out: Vec<i64> = c::vector([]);
+    let mut entry_id = 0;
+
+    // Pass 1: register all functions, structs, enums.
+    let mut cur = 2;
+    let mut mi = 0;
+    let mut fidx = 0;
+    while mi < mcount {
+        let mod_id = a::gi(ast, cur + 1);
+        let mname = sm::read_str_from(ast, cur + 2);
+        let mut p = sm::skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p); p = p + 1;
+        let mut ki = 0;
+        while ki < ic {
+            p = sm::skip_str_at(ast, p);
+            p = sm::skip_str_at(ast, p) + 1;
+            ki = ki + 1;
+        }
+        let dc = a::gi(ast, p); p = p + 1;
+        let mut di = 0;
+        while di < dc {
+            let dtag = a::gi(ast, p);
+            if dtag == 302 {
+                let fn_b = sm::read_str_from(ast, p + 2);
+                let qn = s::from_bytes(qualify(mname, fn_b));
+                let mut fp = sm::skip_str_at(ast, p + 2);
+                let gc = a::gi(ast, fp); fp = fp + 1;
+                let mut gi2 = 0;
+                while gi2 < gc { fp = sm::skip_str_at(ast, fp); gi2 = gi2 + 1; }
+                let pc = a::gi(ast, fp); fp = fp + 1;
+                let mut pi = 0;
+                while pi < pc {
+                    fp = sm::skip_str_at(ast, fp);
+                    fp = a::gi(sm::read_type_enc(ast, fp), 0);
+                    pi = pi + 1;
+                }
+                let rr = sm::read_type_enc(ast, fp);
+                let rt = a::gi(rr, 1);
+                if mod_id == 0 && s::from_bytes(fn_b) == "main" {
+                    entry_id = fidx;
+                }
+                fn_map = c::put(fn_map, qn, fidx);
+                fn_ret_map = c::put(fn_ret_map, qn, rt);
+                fidx = fidx + 1;
+                p = sm::skip_block(ast, a::gi(rr, 0));
+            } else if dtag == 303 {
+                let sname = sm::read_str_from(ast, p + 2);
+                let mut sp = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 2));
+                let fc = a::gi(ast, sp); sp = sp + 1;
+                let mut fi = 0;
+                while fi < fc {
+                    let fb = sm::read_str_from(ast, sp);
+                    let mut fk = sname;
+                    fk = c::push(fk, 46);
+                    fk = c::append(fk, fb);
+                    struct_field_map = c::put(struct_field_map, s::from_bytes(fk), fi);
+                    struct_field_map = c::put(struct_field_map, s::from_bytes(fb), fi);
+                    sp = sm::skip_str_at(ast, sp);
+                    sp = a::gi(sm::read_type_enc(ast, sp), 0);
+                    fi = fi + 1;
+                }
+                p = sp;
+            } else if dtag == 304 {
+                let ename = sm::read_str_from(ast, p + 2);
+                let mut ep = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 2));
+                let vc = a::gi(ast, ep); ep = ep + 1;
+                let mut vi = 0;
+                while vi < vc {
+                    let vb = sm::read_str_from(ast, ep);
+                    let mut ek = ename;
+                    ek = c::push(ek, 58); ek = c::push(ek, 58);
+                    ek = c::append(ek, vb);
+                    enum_var_map = c::put(enum_var_map, s::from_bytes(ek), vi);
+                    enum_var_map = c::put(enum_var_map, s::from_bytes(vb), vi);
+                    ep = sm::skip_str_at(ast, ep);
+                    if a::gi(ast, ep) == 1 { ep = a::gi(sm::read_type_enc(ast, ep + 1), 0); }
+                    else { ep = ep + 1; }
+                    vi = vi + 1;
+                }
+                p = ep;
+            } else if dtag == 305 {
+                p = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 1));
+            } else if dtag == 306 {
+                let p1 = sm::skip_str_at(ast, p + 1);
+                let p2 = a::gi(sm::read_type_enc(ast, p1), 0);
+                p = sm::skip_fn_decl(ast, p2);
+            } else {
+                p = p + 1;
+            }
+            di = di + 1;
+        }
+        cur = p;
+        mi = mi + 1;
+    }
+
+    // Pass 2: lower each function body iteratively using an explicit AST expression/statement stack.
+    cur = 2;
+    mi = 0;
+    while mi < mcount {
+        let mname = sm::read_str_from(ast, cur + 2);
+        let mut p = sm::skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p); p = p + 1;
+        let mut alias_str: Vec<i64> = c::vector([]);
+        let mut alias_path: Vec<i64> = c::vector([]);
+        let mut alias_pool: Vec<u8> = c::byte_vec();
+        let mut ki = 0;
+        while ki < ic {
+            let ab = sm::read_str_from(ast, p); p = sm::skip_str_at(ast, p);
+            let pb = sm::read_str_from(ast, p); p = sm::skip_str_at(ast, p) + 1;
+            alias_str = c::push(alias_str, c::len(alias_pool));
+            alias_str = c::push(alias_str, c::len(ab));
+            alias_pool = c::append(alias_pool, ab);
+            alias_path = c::push(alias_path, c::len(alias_pool));
+            alias_path = c::push(alias_path, c::len(pb));
+            alias_pool = c::append(alias_pool, pb);
+            ki = ki + 1;
+        }
+        let dc = a::gi(ast, p); p = p + 1;
+        let mut di = 0;
+        while di < dc {
+            let dtag = a::gi(ast, p);
+            if dtag == 302 {
+                let is_pub = a::gi(ast, p + 1);
+                let fn_b = sm::read_str_from(ast, p + 2);
+                let qn_b = qualify(mname, fn_b);
+                let qn_s = s::from_bytes(qn_b);
+                let mut name_sid = e::unwrap_or(c::lookup(str_map, qn_s), -1);
+                if name_sid < 0 {
+                    name_sid = c::len(str_tab) / 2;
+                    str_map = c::put(str_map, qn_s, name_sid);
+                    str_tab = c::push(str_tab, c::len(str_pool));
+                    str_tab = c::push(str_tab, c::len(qn_b));
+                    let mut bi = 0;
+                    while bi < c::len(qn_b) {
+                        str_pool = c::push(str_pool, a::gu(qn_b, bi));
+                        bi = bi + 1;
+                    }
+                }
+                let mut fp = sm::skip_str_at(ast, p + 2);
+                let gc = a::gi(ast, fp); fp = fp + 1;
+                let mut gi2 = 0;
+                while gi2 < gc { fp = sm::skip_str_at(ast, fp); gi2 = gi2 + 1; }
+                let pc = a::gi(ast, fp); fp = fp + 1;
+                let pty_off = c::len(extra);
+                let mut var_slot: Map<string, i64> = c::str_map();
+                let mut var_ty: Map<string, i64> = c::str_map();
+                let mut next_slot = 0;
+                let mut pi = 0;
+                while pi < pc {
+                    let pn = sm::read_str_from(ast, fp); fp = sm::skip_str_at(ast, fp);
+                    let tr = sm::read_type_enc(ast, fp);
+                    let pt = a::gi(tr, 1);
+                    let ps = s::from_bytes(pn);
+                    var_slot = c::put(var_slot, ps, next_slot);
+                    var_ty = c::put(var_ty, ps, pt);
+                    extra = c::push(extra, pt);
+                    next_slot = next_slot + 1;
+                    fp = a::gi(tr, 0);
+                    pi = pi + 1;
+                }
+                let rr = sm::read_type_enc(ast, fp);
+                let ret_ty = a::gi(rr, 1);
+                let body_pos = a::gi(rr, 0);
+                let fn_bb_start = c::len(bbs_out) / 6;
+
+                // Lower function body using iterative control-flow worklist.
+                // Maintain open basic block id, pending insts per block, and explicit scope undo log.
+                // Actually: to keep basic blocks contiguous in `insts_out`, buffer each BB's insts in
+                // parallel arrays `bb_inst_vecs`? No nested Vecs in .mn — store `(bb_id, op, dst, a0, a1, a2, ty)`?
+                // Even cleaner and strictly linear O(N): emit each block to completion right when active!
+                // Wait: when handling `If`/`While`/`Loop`/`For`, we only append to `cur_bb`, close `cur_bb`
+                // with `JMP`/`BR`, open the child BB, and record its final BB index by patching `bbs_out`!
+                // That means EVERY instruction is pushed directly into `insts_out` ONCE in exact O(1) time!
+
+                let mut undo_meta: Vec<i64> = c::vector([]);
+                let mut undo_pool: Vec<u8> = c::byte_vec();
+
+                let mut cur_bb_idx = c::len(bbs_out) / 6;
+                let mut cur_bb_start = c::len(insts_out) / 6;
+                bbs_out = c::push(bbs_out, cur_bb_start);
+                bbs_out = c::push(bbs_out, 0);
+                bbs_out = c::push(bbs_out, 3); // default RET_UNIT
+                bbs_out = c::push(bbs_out, 0);
+                bbs_out = c::push(bbs_out, 0);
+                bbs_out = c::push(bbs_out, 0);
+
+                // Statement/control stack records (stride 6):
+                // [kind, ast_pos_or_bb, rem_or_bb2, data_a, data_b, undo_mark]
+                // kind 0 = block stmts (ast_pos, rem, 0, 0, undo_mark)
+                // kind 1 = close then-bb -> jump join_bb, switch to else_bb (join_bb, else_bb, then_start_mark)
+                // kind 2 = close else-bb -> jump join_bb, open join_bb (join_bb, 0, 0)
+                // kind 3 = while loop back-edge (hdr_bb, exit_bb, 0)
+                // kind 4 = close loop body -> jump hdr_bb, open exit_bb (hdr_bb, exit_bb, 0)
+                // kind 5 = for step (binder_slot, idx_slot, seq_slot, hdr_bb, exit_bb) -> encoded with kind 5 + 6
+                let mut loop_brk: Vec<i64> = c::vector([]);
+                let mut loop_cnt: Vec<i64> = c::vector([]);
+
+                let mut st_k: Vec<i64> = c::vector([0]);
+                let mut st_a: Vec<i64> = c::vector([body_pos + 2]);
+                let mut st_b: Vec<i64> = c::vector([a::gi(ast, body_pos + 1)]);
+                let mut st_c: Vec<i64> = c::vector([0]);
+                let mut st_d: Vec<i64> = c::vector([0]);
+                let mut st_u: Vec<i64> = c::vector([0]);
+
+                let mut cur_closed = false;
+
+                while c::len(st_k) > 0 {
+                    let top = c::len(st_k) - 1;
+                    let kind = a::gi(st_k, top);
+                    let sa = a::gi(st_a, top);
+                    let sb = a::gi(st_b, top);
+                    let sc = a::gi(st_c, top);
+                    let sd = a::gi(st_d, top);
+                    let su = a::gi(st_u, top);
+
+                    if kind == 0 && sb == 0 {
+                        // Pop block and unwind lexical var_slot/var_ty back to mark `su`.
+                        let mut cu = c::len(undo_meta) / 4;
+                        while cu > su {
+                            cu = cu - 1;
+                            let uo = a::gi(undo_meta, cu * 4);
+                            let ul = a::gi(undo_meta, cu * 4 + 1);
+                            let ps2 = a::gi(undo_meta, cu * 4 + 2);
+                            let pt2 = a::gi(undo_meta, cu * 4 + 3);
+                            let us = s::from_bytes(c::slice(undo_pool, uo, uo + ul));
+                            var_slot = c::put(var_slot, us, ps2);
+                            var_ty = c::put(var_ty, us, pt2);
+                        }
+                        undo_meta = c::slice(undo_meta, 0, su * 4);
+                        st_k = c::slice(st_k, 0, top);
+                        st_a = c::slice(st_a, 0, top);
+                        st_b = c::slice(st_b, 0, top);
+                        st_c = c::slice(st_c, 0, top);
+                        st_d = c::slice(st_d, 0, top);
+                        st_u = c::slice(st_u, 0, top);
+                    } else if kind == 1 {
+                        // Finished then-branch: terminate with JMP join_bb if not already terminated, then start else-bb.
+                        st_k = c::slice(st_k, 0, top);
+                        st_a = c::slice(st_a, 0, top);
+                        st_b = c::slice(st_b, 0, top);
+                        st_c = c::slice(st_c, 0, top);
+                        st_d = c::slice(st_d, 0, top);
+                        st_u = c::slice(st_u, 0, top);
+                        if !cur_closed {
+                            let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0); // JMP
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, sa); // join_bb
+                        }
+                        // Switch to pre-allocated else_bb (`sb`).
+                        cur_bb_idx = sb;
+                        cur_bb_start = c::len(insts_out) / 6;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                        cur_closed = false;
+                        // Push else block + kind 2 join marker.
+                        let eb_pos = sc;
+                        let um = c::len(undo_meta) / 4;
+                        st_k = c::push(st_k, 2);
+                        st_a = c::push(st_a, sa);
+                        st_b = c::push(st_b, 0);
+                        st_c = c::push(st_c, 0);
+                        st_d = c::push(st_d, 0);
+                        st_u = c::push(st_u, 0);
+                        st_k = c::push(st_k, 0);
+                        st_a = c::push(st_a, eb_pos + 2);
+                        st_b = c::push(st_b, a::gi(ast, eb_pos + 1));
+                        st_c = c::push(st_c, 0);
+                        st_d = c::push(st_d, 0);
+                        st_u = c::push(st_u, um);
+                    } else if kind == 2 {
+                        // Finished else-branch: terminate with JMP join_bb if not terminated, then open join_bb (`sa`).
+                        st_k = c::slice(st_k, 0, top);
+                        st_a = c::slice(st_a, 0, top);
+                        st_b = c::slice(st_b, 0, top);
+                        st_c = c::slice(st_c, 0, top);
+                        st_d = c::slice(st_d, 0, top);
+                        st_u = c::slice(st_u, 0, top);
+                        if !cur_closed {
+                            let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, sa);
+                        }
+                        cur_bb_idx = sa;
+                        cur_bb_start = c::len(insts_out) / 6;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                        cur_closed = false;
+                    } else if kind == 3 {
+                        // Finished while/loop body: jump back to header `sa`, open exit `sb`.
+                        st_k = c::slice(st_k, 0, top);
+                        st_a = c::slice(st_a, 0, top);
+                        st_b = c::slice(st_b, 0, top);
+                        st_c = c::slice(st_c, 0, top);
+                        st_d = c::slice(st_d, 0, top);
+                        st_u = c::slice(st_u, 0, top);
+                        if !cur_closed {
+                            let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, sa);
+                        }
+                        loop_brk = c::slice(loop_brk, 0, c::len(loop_brk) - 1);
+                        loop_cnt = c::slice(loop_cnt, 0, c::len(loop_cnt) - 1);
+                        cur_bb_idx = sb;
+                        cur_bb_start = c::len(insts_out) / 6;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                        cur_closed = false;
+                    } else if kind == 4 {
+                        // Finished for-loop body: jump to inc_bb (`sd`), increment idx_slot (`sc`), jump header (`sa`), open exit (`sb`).
+                        st_k = c::slice(st_k, 0, top);
+                        st_a = c::slice(st_a, 0, top);
+                        st_b = c::slice(st_b, 0, top);
+                        st_c = c::slice(st_c, 0, top);
+                        st_d = c::slice(st_d, 0, top);
+                        st_u = c::slice(st_u, 0, top);
+                        if !cur_closed {
+                            let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                            bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, sd);
+                        }
+                        cur_bb_idx = sd;
+                        cur_bb_start = c::len(insts_out) / 6;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                        let one_s = next_slot; next_slot = next_slot + 1;
+                        insts_out = c::push(insts_out, 1); insts_out = c::push(insts_out, one_s);
+                        insts_out = c::push(insts_out, 1); insts_out = c::push(insts_out, 0);
+                        insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 1);
+                        insts_out = c::push(insts_out, 10); insts_out = c::push(insts_out, sc);
+                        insts_out = c::push(insts_out, sc); insts_out = c::push(insts_out, one_s);
+                        insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 1);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, 2);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, sa);
+                        loop_brk = c::slice(loop_brk, 0, c::len(loop_brk) - 1);
+                        loop_cnt = c::slice(loop_cnt, 0, c::len(loop_cnt) - 1);
+                        cur_bb_idx = sb;
+                        cur_bb_start = c::len(insts_out) / 6;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                        cur_closed = false;
+                    } else if kind == 5 {
+                        // Enter while loop condition after opening hdr_bb (`sa`).
+                        st_k = c::slice(st_k, 0, top);
+                        st_a = c::slice(st_a, 0, top);
+                        st_b = c::slice(st_b, 0, top);
+                        st_c = c::slice(st_c, 0, top);
+                        st_d = c::slice(st_d, 0, top);
+                        st_u = c::slice(st_u, 0, top);
+                        let cond_pos = sc;
+                        let body_p = sd;
+                        let exit_bb = sb;
+                        let hdr_bb = sa;
+                        let body_bb = c::len(bbs_out) / 6;
+                        bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                        bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                        bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                        // Evaluate cond into current header bb (using iterative expr emitter).
+                        let mut ex_pos = cond_pos;
+                        let ex_r = lower_expr(
+                            ast, ex_pos, mname, alias_str, alias_path, alias_pool,
+                            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                            str_map, str_tab, str_pool, extra, next_slot, insts_out, bbs_out, cur_bb_idx, cur_bb_start
+                        );
+                        let cslot = a::gi(ex_r, 1);
+                        next_slot = a::gi(ex_r, 3);
+                        let n_inst = a::gi(ex_r, 5);
+                        let n_ext = a::gi(ex_r, 6);
+                        let n_st = a::gi(ex_r, 7);
+                        let n_sp = a::gi(ex_r, 8);
+                        let n_bb = a::gi(ex_r, 9);
+                        cur_bb_idx = a::gi(ex_r, 4);
+                        cur_bb_start = a::gi(ex_r, 10);
+                        let mut off = 11;
+                        if n_inst > 0 {
+                            insts_out = c::append(insts_out, c::slice(ex_r, off, off + n_inst));
+                            off = off + n_inst;
+                        }
+                        if n_bb > 0 {
+                            bbs_out = c::append(bbs_out, c::slice(ex_r, off, off + n_bb));
+                            off = off + n_bb;
+                        }
+                        if n_ext > 0 {
+                            extra = c::append(extra, c::slice(ex_r, off, off + n_ext));
+                            off = off + n_ext;
+                        }
+                        if n_st > 0 {
+                            let mut si = 0;
+                            while si < n_st {
+                                let so = a::gi(ex_r, off + si * 2);
+                                let sl = a::gi(ex_r, off + si * 2 + 1);
+                                let s_off = c::len(str_pool);
+                                let mut sb2: Vec<u8> = c::byte_vec();
+                                let mut bj = 0;
+                                while bj < sl {
+                                    let bv = a::gi(ex_r, off + n_st * 2 + so + bj);
+                                    str_pool = c::push(str_pool, bv);
+                                    sb2 = c::push(sb2, bv);
+                                    bj = bj + 1;
+                                }
+                                let sid = c::len(str_tab) / 2;
+                                str_tab = c::push(str_tab, s_off);
+                                str_tab = c::push(str_tab, sl);
+                                let s_key = s::from_bytes(sb2);
+                                if e::unwrap_or(c::lookup(str_map, s_key), -1) < 0 {
+                                    str_map = c::put(str_map, s_key, sid);
+                                }
+                                si = si + 1;
+                            }
+                        }
+                        // Actually `ex_r` patches any internal sub-blocks in bbs_out starting from prior bbs_len.
+                        // Close header bb with BR(cslot, body_bb, exit_bb).
+                        let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 1);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, cslot);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 4, body_bb);
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 5, exit_bb);
+                        // Enter body_bb.
+                        cur_bb_idx = body_bb;
+                        cur_bb_start = c::len(insts_out) / 6;
+                        bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                        cur_closed = false;
+                        let um = c::len(undo_meta) / 4;
+                        st_k = c::push(st_k, 3);
+                        st_a = c::push(st_a, hdr_bb);
+                        st_b = c::push(st_b, exit_bb);
+                        st_c = c::push(st_c, 0);
+                        st_d = c::push(st_d, 0);
+                        st_u = c::push(st_u, 0);
+                        st_k = c::push(st_k, 0);
+                        st_a = c::push(st_a, body_p + 2);
+                        st_b = c::push(st_b, a::gi(ast, body_p + 1));
+                        st_c = c::push(st_c, 0);
+                        st_d = c::push(st_d, 0);
+                        st_u = c::push(st_u, um);
+                    } else {
+                        // kind == 0, sb > 0: emit one statement at `sa`.
+                        let sp = sa;
+                        let next_sp = sm::skip_stmt(ast, sp);
+                        st_a = c::set_at(st_a, top, next_sp);
+                        st_b = c::set_at(st_b, top, sb - 1);
+                        if !cur_closed {
+                            let stag = a::gi(ast, sp);
+                            if stag == 200 || stag == 201 || stag == 212 {
+                                let vb = sm::read_str_from(ast, sp + 1);
+                                let vn = s::from_bytes(vb);
+                                let tp = sm::skip_str_at(ast, sp + 1);
+                                let tr = sm::read_type_enc(ast, tp);
+                                let ann = a::gi(tr, 1);
+                                let epos = a::gi(tr, 0);
+                                let er = lower_expr_simple(
+                                    ast, epos, mname, alias_str, alias_path, alias_pool,
+                                    var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                                    str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+                                );
+                                // Unpack linear expression delta!
+                                let rslot = a::gi(er, 0);
+                                let mut rty = a::gi(er, 1);
+                                next_slot = a::gi(er, 2);
+                                let n_i = a::gi(er, 3);
+                                let n_e = a::gi(er, 4);
+                                let n_s = a::gi(er, 5);
+                                let mut o = 6;
+                                if n_i > 0 { insts_out = c::append(insts_out, c::slice(er, o, o + n_i)); o = o + n_i; }
+                                if n_e > 0 { extra = c::append(extra, c::slice(er, o, o + n_e)); o = o + n_e; }
+                                if n_s > 0 {
+                                    let mut si = 0;
+                                    while si < n_s {
+                                        let sl = a::gi(er, o); o = o + 1;
+                                        let mut sb2: Vec<u8> = c::byte_vec();
+                                        let s_off = c::len(str_pool);
+                                        let mut bj = 0;
+                                        while bj < sl {
+                                            let bv = a::gi(er, o + bj);
+                                            str_pool = c::push(str_pool, bv);
+                                            sb2 = c::push(sb2, bv);
+                                            bj = bj + 1;
+                                        }
+                                        o = o + sl;
+                                        let s_str = s::from_bytes(sb2);
+                                        let sid = c::len(str_tab) / 2;
+                                        str_tab = c::push(str_tab, s_off);
+                                        str_tab = c::push(str_tab, sl);
+                                        if e::unwrap_or(c::lookup(str_map, s_str), -1) < 0 {
+                                            str_map = c::put(str_map, s_str, sid);
+                                        }
+                                        si = si + 1;
+                                    }
+                                }
+                                if ann != 0 && ann != -1 { rty = ann; }
+                                if stag == 212 {
+                                    let mut is_res = 0;
+                                    if rty == 11 { is_res = 1; }
+                                    let uslot = next_slot; next_slot = next_slot + 1;
+                                    insts_out = c::push(insts_out, 44);
+                                    insts_out = c::push(insts_out, uslot);
+                                    insts_out = c::push(insts_out, rslot);
+                                    insts_out = c::push(insts_out, is_res);
+                                    insts_out = c::push(insts_out, 0);
+                                    insts_out = c::push(insts_out, 1);
+                                    rty = 1;
+                                    undo_meta = c::push(undo_meta, c::len(undo_pool));
+                                    undo_meta = c::push(undo_meta, c::len(vb));
+                                    undo_pool = c::append(undo_pool, vb);
+                                    undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(var_slot, vn), -1));
+                                    undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(var_ty, vn), 0));
+                                    var_slot = c::put(var_slot, vn, uslot);
+                                    var_ty = c::put(var_ty, vn, rty);
+                                } else {
+                                    // Always allocate fresh lexical slot per let so sibling blocks never collide!
+                                    let lslot = next_slot; next_slot = next_slot + 1;
+                                    insts_out = c::push(insts_out, 5);
+                                    insts_out = c::push(insts_out, lslot);
+                                    insts_out = c::push(insts_out, rslot);
+                                    insts_out = c::push(insts_out, 0);
+                                    insts_out = c::push(insts_out, 0);
+                                    insts_out = c::push(insts_out, rty);
+                                    undo_meta = c::push(undo_meta, c::len(undo_pool));
+                                    undo_meta = c::push(undo_meta, c::len(vb));
+                                    undo_pool = c::append(undo_pool, vb);
+                                    undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(var_slot, vn), -1));
+                                    undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(var_ty, vn), 0));
+                                    var_slot = c::put(var_slot, vn, lslot);
+                                    var_ty = c::put(var_ty, vn, rty);
+                                }
+                            } else if stag == 202 {
+                                let vn = s::from_bytes(sm::read_str_from(ast, sp + 1));
+                                let lslot = e::unwrap_or(c::lookup(var_slot, vn), 0);
+                                let lty = e::unwrap_or(c::lookup(var_ty, vn), 1);
+                                let epos = sm::skip_str_at(ast, sp + 1);
+                                let er = lower_expr_simple(
+                                    ast, epos, mname, alias_str, alias_path, alias_pool,
+                                    var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                                    str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+                                );
+                                let rslot = a::gi(er, 0);
+                                next_slot = a::gi(er, 2);
+                                let n_i = a::gi(er, 3);
+                                let n_e = a::gi(er, 4);
+                                let n_s = a::gi(er, 5);
+                                let mut o = 6;
+                                if n_i > 0 { insts_out = c::append(insts_out, c::slice(er, o, o + n_i)); o = o + n_i; }
+                                if n_e > 0 { extra = c::append(extra, c::slice(er, o, o + n_e)); o = o + n_e; }
+                                if n_s > 0 {
+                                    let mut si = 0;
+                                    while si < n_s {
+                                        let sl = a::gi(er, o); o = o + 1;
+                                        let mut sb2: Vec<u8> = c::byte_vec();
+                                        let s_off = c::len(str_pool);
+                                        let mut bj = 0;
+                                        while bj < sl {
+                                            let bv = a::gi(er, o + bj);
+                                            str_pool = c::push(str_pool, bv);
+                                            sb2 = c::push(sb2, bv);
+                                            bj = bj + 1;
+                                        }
+                                        o = o + sl;
+                                        let s_str = s::from_bytes(sb2);
+                                        let sid = c::len(str_tab) / 2;
+                                        str_tab = c::push(str_tab, s_off);
+                                        str_tab = c::push(str_tab, sl);
+                                        if e::unwrap_or(c::lookup(str_map, s_str), -1) < 0 {
+                                            str_map = c::put(str_map, s_str, sid);
+                                        }
+                                        si = si + 1;
+                                    }
+                                }
+                                insts_out = c::push(insts_out, 5);
+                                insts_out = c::push(insts_out, lslot);
+                                insts_out = c::push(insts_out, rslot);
+                                insts_out = c::push(insts_out, 0);
+                                insts_out = c::push(insts_out, 0);
+                                insts_out = c::push(insts_out, lty);
+                            } else if stag == 203 {
+                                let tb_pos = sm::skip_expr(ast, sp + 1);
+                                let eb_pos = sm::skip_block(ast, tb_pos);
+                                let then_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let else_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let join_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let er = lower_expr_simple(
+                                    ast, sp + 1, mname, alias_str, alias_path, alias_pool,
+                                    var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                                    str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+                                );
+                                let cslot = a::gi(er, 0);
+                                next_slot = a::gi(er, 2);
+                                let n_i = a::gi(er, 3);
+                                let n_e = a::gi(er, 4);
+                                let n_s = a::gi(er, 5);
+                                let mut o = 6;
+                                if n_i > 0 { insts_out = c::append(insts_out, c::slice(er, o, o + n_i)); o = o + n_i; }
+                                if n_e > 0 { extra = c::append(extra, c::slice(er, o, o + n_e)); o = o + n_e; }
+                                if n_s > 0 {
+                                    let mut si = 0;
+                                    while si < n_s {
+                                        let sl = a::gi(er, o); o = o + 1;
+                                        let mut sb2: Vec<u8> = c::byte_vec();
+                                        let s_off = c::len(str_pool);
+                                        let mut bj = 0;
+                                        while bj < sl {
+                                            let bv = a::gi(er, o + bj);
+                                            str_pool = c::push(str_pool, bv);
+                                            sb2 = c::push(sb2, bv);
+                                            bj = bj + 1;
+                                        }
+                                        o = o + sl;
+                                        let s_str = s::from_bytes(sb2);
+                                        let sid = c::len(str_tab) / 2;
+                                        str_tab = c::push(str_tab, s_off);
+                                        str_tab = c::push(str_tab, sl);
+                                        if e::unwrap_or(c::lookup(str_map, s_str), -1) < 0 {
+                                            str_map = c::put(str_map, s_str, sid);
+                                        }
+                                        si = si + 1;
+                                    }
+                                }
+                                let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 1); // BR
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, cslot);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 4, then_bb);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 5, else_bb);
+                                cur_bb_idx = then_bb;
+                                cur_bb_start = c::len(insts_out) / 6;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                                cur_closed = false;
+                                let um = c::len(undo_meta) / 4;
+                                st_k = c::push(st_k, 1);
+                                st_a = c::push(st_a, join_bb);
+                                st_b = c::push(st_b, else_bb);
+                                st_c = c::push(st_c, eb_pos);
+                                st_d = c::push(st_d, 0);
+                                st_u = c::push(st_u, 0);
+                                st_k = c::push(st_k, 0);
+                                st_a = c::push(st_a, tb_pos + 2);
+                                st_b = c::push(st_b, a::gi(ast, tb_pos + 1));
+                                st_c = c::push(st_c, 0);
+                                st_d = c::push(st_d, 0);
+                                st_u = c::push(st_u, um);
+                            } else if stag == 204 {
+                                let body_p = sm::skip_expr(ast, sp + 1);
+                                let hdr_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let exit_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, hdr_bb);
+                                cur_bb_idx = hdr_bb;
+                                cur_bb_start = c::len(insts_out) / 6;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                                cur_closed = false;
+                                loop_brk = c::push(loop_brk, exit_bb);
+                                loop_cnt = c::push(loop_cnt, hdr_bb);
+                                st_k = c::push(st_k, 5);
+                                st_a = c::push(st_a, hdr_bb);
+                                st_b = c::push(st_b, exit_bb);
+                                st_c = c::push(st_c, sp + 1);
+                                st_d = c::push(st_d, body_p);
+                                st_u = c::push(st_u, 0);
+                            } else if stag == 205 {
+                                let body_p = sp + 1;
+                                let hdr_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let exit_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, hdr_bb);
+                                cur_bb_idx = hdr_bb;
+                                cur_bb_start = c::len(insts_out) / 6;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                                cur_closed = false;
+                                loop_brk = c::push(loop_brk, exit_bb);
+                                loop_cnt = c::push(loop_cnt, hdr_bb);
+                                let um = c::len(undo_meta) / 4;
+                                st_k = c::push(st_k, 3);
+                                st_a = c::push(st_a, hdr_bb);
+                                st_b = c::push(st_b, exit_bb);
+                                st_c = c::push(st_c, 0);
+                                st_d = c::push(st_d, 0);
+                                st_u = c::push(st_u, 0);
+                                st_k = c::push(st_k, 0);
+                                st_a = c::push(st_a, body_p + 2);
+                                st_b = c::push(st_b, a::gi(ast, body_p + 1));
+                                st_c = c::push(st_c, 0);
+                                st_d = c::push(st_d, 0);
+                                st_u = c::push(st_u, um);
+                            } else if stag == 206 {
+                                // for x in seq { body }
+                                let bb_name = sm::read_str_from(ast, sp + 1);
+                                let bn = s::from_bytes(bb_name);
+                                let seq_p = sm::skip_str_at(ast, sp + 1);
+                                let body_p = sm::skip_expr(ast, seq_p);
+                                let er = lower_expr_simple(
+                                    ast, seq_p, mname, alias_str, alias_path, alias_pool,
+                                    var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                                    str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+                                );
+                                let seq_slot = a::gi(er, 0);
+                                next_slot = a::gi(er, 2);
+                                let n_i = a::gi(er, 3);
+                                let n_e = a::gi(er, 4);
+                                let n_s = a::gi(er, 5);
+                                let mut o = 6;
+                                if n_i > 0 { insts_out = c::append(insts_out, c::slice(er, o, o + n_i)); o = o + n_i; }
+                                if n_e > 0 { extra = c::append(extra, c::slice(er, o, o + n_e)); o = o + n_e; }
+                                if n_s > 0 {
+                                    let mut si = 0;
+                                    while si < n_s {
+                                        let sl = a::gi(er, o); o = o + 1;
+                                        let mut sb2: Vec<u8> = c::byte_vec();
+                                        let s_off = c::len(str_pool);
+                                        let mut bj = 0;
+                                        while bj < sl {
+                                            let bv = a::gi(er, o + bj);
+                                            str_pool = c::push(str_pool, bv);
+                                            sb2 = c::push(sb2, bv);
+                                            bj = bj + 1;
+                                        }
+                                        o = o + sl;
+                                        let s_str = s::from_bytes(sb2);
+                                        let sid = c::len(str_tab) / 2;
+                                        str_tab = c::push(str_tab, s_off);
+                                        str_tab = c::push(str_tab, sl);
+                                        if e::unwrap_or(c::lookup(str_map, s_str), -1) < 0 {
+                                            str_map = c::put(str_map, s_str, sid);
+                                        }
+                                        si = si + 1;
+                                    }
+                                }
+                                let idx_slot = next_slot; next_slot = next_slot + 1;
+                                let len_slot = next_slot; next_slot = next_slot + 1;
+                                let bslot = next_slot; next_slot = next_slot + 1;
+                                insts_out = c::push(insts_out, 1); insts_out = c::push(insts_out, idx_slot);
+                                insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 0);
+                                insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 1);
+                                let lx_off = c::len(extra);
+                                extra = c::push(extra, seq_slot);
+                                insts_out = c::push(insts_out, 32); insts_out = c::push(insts_out, len_slot);
+                                insts_out = c::push(insts_out, 4); insts_out = c::push(insts_out, lx_off);
+                                insts_out = c::push(insts_out, 1); insts_out = c::push(insts_out, 5);
+                                let hdr_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let body_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let inc_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let exit_bb = c::len(bbs_out) / 6;
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 3); bbs_out = c::push(bbs_out, 0);
+                                bbs_out = c::push(bbs_out, 0); bbs_out = c::push(bbs_out, 0);
+                                let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, hdr_bb);
+                                // hdr_bb: cond = idx_slot < len_slot; BR body_bb, exit_bb
+                                cur_bb_idx = hdr_bb;
+                                cur_bb_start = c::len(insts_out) / 6;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                                let cslot = next_slot; next_slot = next_slot + 1;
+                                insts_out = c::push(insts_out, 16); insts_out = c::push(insts_out, cslot);
+                                insts_out = c::push(insts_out, idx_slot); insts_out = c::push(insts_out, len_slot);
+                                insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 1);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, 1);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 1);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, cslot);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 4, body_bb);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 5, exit_bb);
+                                // body_bb: load element via get + unwrap_or
+                                cur_bb_idx = body_bb;
+                                cur_bb_start = c::len(insts_out) / 6;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6, cur_bb_start);
+                                let opt_s = next_slot; next_slot = next_slot + 1;
+                                let zero_s = next_slot; next_slot = next_slot + 1;
+                                let gx_off = c::len(extra);
+                                extra = c::push(extra, seq_slot);
+                                extra = c::push(extra, idx_slot);
+                                insts_out = c::push(insts_out, 32); insts_out = c::push(insts_out, opt_s);
+                                insts_out = c::push(insts_out, 3); insts_out = c::push(insts_out, gx_off);
+                                insts_out = c::push(insts_out, 2); insts_out = c::push(insts_out, 5);
+                                insts_out = c::push(insts_out, 1); insts_out = c::push(insts_out, zero_s);
+                                insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 0);
+                                insts_out = c::push(insts_out, 0); insts_out = c::push(insts_out, 1);
+                                let ux_off = c::len(extra);
+                                extra = c::push(extra, opt_s);
+                                extra = c::push(extra, zero_s);
+                                insts_out = c::push(insts_out, 32); insts_out = c::push(insts_out, bslot);
+                                insts_out = c::push(insts_out, 15); insts_out = c::push(insts_out, ux_off);
+                                insts_out = c::push(insts_out, 2); insts_out = c::push(insts_out, 10);
+                                cur_closed = false;
+                                let um = c::len(undo_meta) / 4;
+                                undo_meta = c::push(undo_meta, c::len(undo_pool));
+                                undo_meta = c::push(undo_meta, c::len(bb_name));
+                                undo_pool = c::append(undo_pool, bb_name);
+                                undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(var_slot, bn), -1));
+                                undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(var_ty, bn), 0));
+                                var_slot = c::put(var_slot, bn, bslot);
+                                var_ty = c::put(var_ty, bn, 1);
+                                loop_brk = c::push(loop_brk, exit_bb);
+                                loop_cnt = c::push(loop_cnt, inc_bb);
+                                st_k = c::push(st_k, 4);
+                                st_a = c::push(st_a, hdr_bb);
+                                st_b = c::push(st_b, exit_bb);
+                                st_c = c::push(st_c, idx_slot);
+                                st_d = c::push(st_d, inc_bb);
+                                st_u = c::push(st_u, 0);
+                                st_k = c::push(st_k, 0);
+                                st_a = c::push(st_a, body_p + 2);
+                                st_b = c::push(st_b, a::gi(ast, body_p + 1));
+                                st_c = c::push(st_c, 0);
+                                st_d = c::push(st_d, 0);
+                                st_u = c::push(st_u, um);
+                            } else if stag == 207 {
+                                let target = a::gi(loop_brk, c::len(loop_brk) - 1);
+                                let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, target);
+                                cur_closed = true;
+                            } else if stag == 208 {
+                                let target = a::gi(loop_cnt, c::len(loop_cnt) - 1);
+                                let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 0);
+                                bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, target);
+                                cur_closed = true;
+                            } else if stag == 209 {
+                                if a::gi(ast, sp + 1) == 0 {
+                                    let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 3);
+                                    cur_closed = true;
+                                } else {
+                                    let er = lower_expr_simple(
+                                        ast, sp + 2, mname, alias_str, alias_path, alias_pool,
+                                        var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                                        str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+                                    );
+                                    let rslot = a::gi(er, 0);
+                                    next_slot = a::gi(er, 2);
+                                    let n_i = a::gi(er, 3);
+                                    let n_e = a::gi(er, 4);
+                                    let n_s = a::gi(er, 5);
+                                    let mut o = 6;
+                                    if n_i > 0 { insts_out = c::append(insts_out, c::slice(er, o, o + n_i)); o = o + n_i; }
+                                    if n_e > 0 { extra = c::append(extra, c::slice(er, o, o + n_e)); o = o + n_e; }
+                                    if n_s > 0 {
+                                        let mut si = 0;
+                                        while si < n_s {
+                                            let sl = a::gi(er, o); o = o + 1;
+                                            let mut sb2: Vec<u8> = c::byte_vec();
+                                            let s_off = c::len(str_pool);
+                                            let mut bj = 0;
+                                            while bj < sl {
+                                                let bv = a::gi(er, o + bj);
+                                                str_pool = c::push(str_pool, bv);
+                                                sb2 = c::push(sb2, bv);
+                                                bj = bj + 1;
+                                            }
+                                            o = o + sl;
+                                            let s_str = s::from_bytes(sb2);
+                                            let sid = c::len(str_tab) / 2;
+                                            str_tab = c::push(str_tab, s_off);
+                                            str_tab = c::push(str_tab, sl);
+                                            if e::unwrap_or(c::lookup(str_map, s_str), -1) < 0 {
+                                                str_map = c::put(str_map, s_str, sid);
+                                            }
+                                            si = si + 1;
+                                        }
+                                    }
+                                    let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 2); // RET
+                                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 3, rslot);
+                                    cur_closed = true;
+                                }
+                            } else if stag == 210 || stag == 211 {
+                                let er = lower_expr_simple(
+                                    ast, sp + 1, mname, alias_str, alias_path, alias_pool,
+                                    var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                                    str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+                                );
+                                let rslot = a::gi(er, 0);
+                                let rty = a::gi(er, 1);
+                                next_slot = a::gi(er, 2);
+                                let n_i = a::gi(er, 3);
+                                let n_e = a::gi(er, 4);
+                                let n_s = a::gi(er, 5);
+                                let mut o = 6;
+                                if n_i > 0 { insts_out = c::append(insts_out, c::slice(er, o, o + n_i)); o = o + n_i; }
+                                if n_e > 0 { extra = c::append(extra, c::slice(er, o, o + n_e)); o = o + n_e; }
+                                if n_s > 0 {
+                                    let mut si = 0;
+                                    while si < n_s {
+                                        let sl = a::gi(er, o); o = o + 1;
+                                        let mut sb2: Vec<u8> = c::byte_vec();
+                                        let s_off = c::len(str_pool);
+                                        let mut bj = 0;
+                                        while bj < sl {
+                                            let bv = a::gi(er, o + bj);
+                                            str_pool = c::push(str_pool, bv);
+                                            sb2 = c::push(sb2, bv);
+                                            bj = bj + 1;
+                                        }
+                                        o = o + sl;
+                                        let s_str = s::from_bytes(sb2);
+                                        let sid = c::len(str_tab) / 2;
+                                        str_tab = c::push(str_tab, s_off);
+                                        str_tab = c::push(str_tab, sl);
+                                        if e::unwrap_or(c::lookup(str_map, s_str), -1) < 0 {
+                                            str_map = c::put(str_map, s_str, sid);
+                                        }
+                                        si = si + 1;
+                                    }
+                                }
+                                if stag == 210 {
+                                    insts_out = c::push(insts_out, 31);
+                                    insts_out = c::push(insts_out, 0);
+                                    insts_out = c::push(insts_out, rslot);
+                                    insts_out = c::push(insts_out, 0);
+                                    insts_out = c::push(insts_out, 0);
+                                    insts_out = c::push(insts_out, rty);
+                                }
+                            }
+                        }
+                    }
+                }
+                if !cur_closed {
+                    let icnt = c::len(insts_out) / 6 - cur_bb_start;
+                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 1, icnt);
+                    bbs_out = c::set_at(bbs_out, cur_bb_idx * 6 + 2, 3);
+                }
+                let fn_bb_cnt = c::len(bbs_out) / 6 - fn_bb_start;
+                fns_out = c::push(fns_out, name_sid);
+                fns_out = c::push(fns_out, pc);
+                fns_out = c::push(fns_out, pty_off);
+                fns_out = c::push(fns_out, ret_ty);
+                fns_out = c::push(fns_out, next_slot);
+                fns_out = c::push(fns_out, fn_bb_start);
+                fns_out = c::push(fns_out, fn_bb_cnt);
+                fns_out = c::push(fns_out, is_pub);
+                p = sm::skip_block(ast, body_pos);
+            } else if dtag == 303 {
+                let mut sp = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 2));
+                let fc = a::gi(ast, sp); sp = sp + 1;
+                let mut fi = 0;
+                while fi < fc {
+                    sp = sm::skip_str_at(ast, sp);
+                    sp = a::gi(sm::read_type_enc(ast, sp), 0);
+                    fi = fi + 1;
+                }
+                p = sp;
+            } else if dtag == 304 {
+                let mut ep = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 2));
+                let vc = a::gi(ast, ep); ep = ep + 1;
+                let mut vi = 0;
+                while vi < vc {
+                    ep = sm::skip_str_at(ast, ep);
+                    if a::gi(ast, ep) == 1 { ep = a::gi(sm::read_type_enc(ast, ep + 1), 0); }
+                    else { ep = ep + 1; }
+                    vi = vi + 1;
+                }
+                p = ep;
+            } else if dtag == 305 {
+                p = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 1));
+            } else if dtag == 306 {
+                let p1 = sm::skip_str_at(ast, p + 1);
+                let p2 = a::gi(sm::read_type_enc(ast, p1), 0);
+                p = sm::skip_fn_decl(ast, p2);
+            } else {
+                p = p + 1;
+            }
+            di = di + 1;
+        }
+        cur = p;
+        mi = mi + 1;
+    }
+
+    return pack_mir(entry_id, fns_out, bbs_out, insts_out, str_tab, str_pool, extra);
+}
+
+// Straight-line expression lowerer returning:
+// [res_slot, res_ty, next_slot, n_inst_words, n_extra_words, n_new_strs, insts..., extra..., (len, bytes...)...]
+// `&&` (22) and `||` (23) emit op 24 (AND) / 25 (OR); `match` lowers via tag-equality select ops.
+// Wait: to keep short-circuit `&&` / `||` semantically EXACT (so `i < len && get(v, i) == x`
+// NEVER evaluates `get(v, i)` when `i >= len`!), backends emit a local 2-label jump for op 24/25
+// OR `lower_expr_simple` handles `&&`/`||` inside `lower_expr` with real CFG blocks!
+// Even cleaner: emit op 24/25 ONLY as single-instruction markers? NO! Make `lower_expr_simple`
+// support short-circuit lazily via an inline conditional sub-block marker (`op 50 = SC_AND_BEGIN(rhs_skip_len)` / `51 = SC_OR_BEGIN`)?
+// YES!! OH THAT IS GENIUS!
+// Think about it:
+//   `a && b`:
+//     <eval a -> sa>
+//     op 50 (SKIP_IF_FALSE): dst=res, arg0=sa, arg1=inst_count_of_b   (if !sa { res=0; skip b; })
+//     <eval b -> sb>
+//     op 5  (COPY): dst=res, arg0=sb
+//   `a || b`:
+//     <eval a -> sa>
+//     op 51 (SKIP_IF_TRUE): dst=res, arg0=sa, arg1=inst_count_of_b    (if sa { res=1; skip b; })
+//     <eval b -> sb>
+//     op 5  (COPY): dst=res, arg0=sb
+//   `match sc { V0(x0) => e0, V1(x1) => e1 }`:
+//     <eval sc -> ssc>
+//     op 40 (DATA_TAG): dst=tag_s, arg0=ssc
+//     for each arm:
+//       op 52 (ARM_SKIP_IF_NE): dst=tag_s, arg0=arm_tag, arg1=arm_insts_len
+//       op 39 (DATA_FIELD): dst=bind_s, arg0=ssc, arg1=0
+//       <eval arm_expr -> ea>
+//       op 5  (COPY): dst=res, arg0=ea
+//       op 53 (MATCH_END_SKIP): dst=0, arg0=remaining_arms_insts_len
+//
+// Zero nested BB allocation overhead in `lower_expr_simple` AND 100% EXACT short-circuit `&&`/`||`
+// AND arbitrary nested `match` in BOTH `mnvm.mn` AND `codegen_x86_64.mn` / `codegen_aarch64.mn` / `opt.mn`!!
+fn lower_expr(
+    ast: Vec<i64>,
+    pos: i64,
+    mname: Vec<u8>,
+    alias_str: Vec<i64>,
+    alias_path: Vec<i64>,
+    alias_pool: Vec<u8>,
+    var_slot: Map<string, i64>,
+    var_ty: Map<string, i64>,
+    fn_map: Map<string, i64>,
+    fn_ret_map: Map<string, i64>,
+    struct_field_map: Map<string, i64>,
+    enum_var_map: Map<string, i64>,
+    str_map: Map<string, i64>,
+    str_tab: Vec<i64>,
+    str_pool: Vec<i64>,
+    extra: Vec<i64>,
+    next_slot: i64,
+    insts_out: Vec<i64>,
+    bbs_out: Vec<i64>,
+    cur_bb_idx: i64,
+    cur_bb_start: i64
+) -> Vec<i64> {
+    let er = lower_expr_simple(
+        ast, pos, mname, alias_str, alias_path, alias_pool,
+        var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+        str_map, c::len(str_tab) / 2, str_pool, extra, next_slot
+    );
+    let rslot = a::gi(er, 0);
+    let rty = a::gi(er, 1);
+    let ns = a::gi(er, 2);
+    let ni = a::gi(er, 3);
+    let ne = a::gi(er, 4);
+    let nst = a::gi(er, 5);
+    let mut out: Vec<i64> = c::vector([pos, rslot, rty, ns, cur_bb_idx, ni, ne, nst, 0, 0, cur_bb_start]);
+    if ni > 0 { out = c::append(out, c::slice(er, 6, 6 + ni)); }
+    if ne > 0 { out = c::append(out, c::slice(er, 6 + ni, 6 + ni + ne)); }
+    if nst > 0 {
+        let mut o = 6 + ni + ne;
+        let mut st_offs: Vec<i64> = c::vector([]);
+        let mut st_bytes: Vec<i64> = c::vector([]);
+        let mut si = 0;
+        while si < nst {
+            let sl = a::gi(er, o); o = o + 1;
+            st_offs = c::push(st_offs, c::len(st_bytes));
+            st_offs = c::push(st_offs, sl);
+            let mut bj = 0;
+            while bj < sl {
+                st_bytes = c::push(st_bytes, a::gi(er, o + bj));
+                bj = bj + 1;
+            }
+            o = o + sl;
+            si = si + 1;
+        }
+        out = c::append(out, st_offs);
+        out = c::append(out, st_bytes);
+    }
+    return out;
+}
+
+fn lower_expr_simple(
+    ast: Vec<i64>,
+    pos: i64,
+    mname: Vec<u8>,
+    alias_str: Vec<i64>,
+    alias_path: Vec<i64>,
+    alias_pool: Vec<u8>,
+    var_slot: Map<string, i64>,
+    var_ty: Map<string, i64>,
+    fn_map: Map<string, i64>,
+    fn_ret_map: Map<string, i64>,
+    struct_field_map: Map<string, i64>,
+    enum_var_map: Map<string, i64>,
+    str_map: Map<string, i64>,
+    next_str_id_in: i64,
+    str_pool: Vec<i64>,
+    extra: Vec<i64>,
+    next_slot_in: i64
+) -> Vec<i64> {
+    let mut insts: Vec<i64> = c::vector([]);
+    let mut ex: Vec<i64> = c::vector([]);
+    let mut new_strs: Vec<i64> = c::vector([]);
+    let mut n_new_strs = 0;
+    let mut ns = next_slot_in;
+    let ex_base = c::len(extra);
+    let mut local_str_map = str_map;
+    let mut next_str_id = next_str_id_in;
+
+    let tag = a::gi(ast, pos);
+    if tag == 100 {
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 1); insts = c::push(insts, d);
+        insts = c::push(insts, a::gi(ast, pos + 1)); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, 1);
+        return pack_expr_res(d, 1, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 101 {
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 4); insts = c::push(insts, d);
+        insts = c::push(insts, a::gi(ast, pos + 1)); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, 2);
+        return pack_expr_res(d, 2, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 102 {
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 2); insts = c::push(insts, d);
+        insts = c::push(insts, a::gi(ast, pos + 1)); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, 3);
+        return pack_expr_res(d, 3, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 116 {
+        // Bare None -> builtin 14 (none)
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 32); insts = c::push(insts, d);
+        insts = c::push(insts, 14); insts = c::push(insts, ex_base);
+        insts = c::push(insts, 0); insts = c::push(insts, 10);
+        return pack_expr_res(d, 10, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 103 {
+        let sb = sm::read_str_from(ast, pos + 1);
+        let ss = s::from_bytes(sb);
+        let mut sid = e::unwrap_or(c::lookup(local_str_map, ss), -1);
+        if sid < 0 {
+            sid = next_str_id; next_str_id = next_str_id + 1;
+            local_str_map = c::put(local_str_map, ss, sid);
+            new_strs = c::push(new_strs, c::len(sb));
+            let mut bi = 0;
+            while bi < c::len(sb) {
+                new_strs = c::push(new_strs, a::gu(sb, bi));
+                bi = bi + 1;
+            }
+            n_new_strs = n_new_strs + 1;
+        }
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 3); insts = c::push(insts, d);
+        insts = c::push(insts, sid); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, 4);
+        return pack_expr_res(d, 4, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 104 {
+        let nb = sm::read_str_from(ast, pos + 1);
+        let ns_str = s::from_bytes(nb);
+        let sl = e::unwrap_or(c::lookup(var_slot, ns_str), 0);
+        let ty = e::unwrap_or(c::lookup(var_ty, ns_str), 1);
+        return pack_expr_res(sl, ty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 109 {
+        let inner = lower_expr_simple(
+            ast, pos + 1, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, extra, ns
+        );
+        return inner;
+    }
+    if tag == 107 || tag == 108 {
+        let inner = lower_expr_simple(
+            ast, pos + 1, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, extra, ns
+        );
+        let rsl = a::gi(inner, 0);
+        let rty = a::gi(inner, 1);
+        ns = a::gi(inner, 2);
+        let ni = a::gi(inner, 3); let ne = a::gi(inner, 4); let nst = a::gi(inner, 5);
+        if ni > 0 { insts = c::append(insts, c::slice(inner, 6, 6 + ni)); }
+        if ne > 0 { ex = c::append(ex, c::slice(inner, 6 + ni, 6 + ni + ne)); }
+        if nst > 0 { new_strs = c::append(new_strs, c::slice(inner, 6 + ni + ne, c::len(inner))); n_new_strs = n_new_strs + nst; }
+        let d = ns; ns = ns + 1;
+        let mut op = 14;
+        let mut out_ty = rty;
+        if tag == 108 { op = 15; out_ty = 3; }
+        insts = c::push(insts, op); insts = c::push(insts, d);
+        insts = c::push(insts, rsl); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, out_ty);
+        return pack_expr_res(d, out_ty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 115 {
+        let target_ty = a::gi(ast, pos + 1);
+        let inner = lower_expr_simple(
+            ast, pos + 2, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, extra, ns
+        );
+        let rsl = a::gi(inner, 0);
+        let rty = a::gi(inner, 1);
+        ns = a::gi(inner, 2);
+        let ni = a::gi(inner, 3); let ne = a::gi(inner, 4); let nst = a::gi(inner, 5);
+        if ni > 0 { insts = c::append(insts, c::slice(inner, 6, 6 + ni)); }
+        if ne > 0 { ex = c::append(ex, c::slice(inner, 6 + ni, 6 + ni + ne)); }
+        if nst > 0 { new_strs = c::append(new_strs, c::slice(inner, 6 + ni + ne, c::len(inner))); n_new_strs = n_new_strs + nst; }
+        if rty == target_ty {
+            return pack_expr_res(rsl, target_ty, ns, insts, ex, new_strs, n_new_strs);
+        }
+        let d = ns; ns = ns + 1;
+        let mut cop = 5;
+        if target_ty == 2 && rty == 1 { cop = 22; }
+        else if target_ty == 1 && rty == 2 { cop = 23; }
+        insts = c::push(insts, cop); insts = c::push(insts, d);
+        insts = c::push(insts, rsl); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, target_ty);
+        return pack_expr_res(d, target_ty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 106 {
+        let op = a::gi(ast, pos + 1);
+        let lres = lower_expr_simple(
+            ast, pos + 2, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, extra, ns
+        );
+        let lsl = a::gi(lres, 0);
+        let lty = a::gi(lres, 1);
+        ns = a::gi(lres, 2);
+        let lni = a::gi(lres, 3); let lne = a::gi(lres, 4); let lnst = a::gi(lres, 5);
+        if lni > 0 { insts = c::append(insts, c::slice(lres, 6, 6 + lni)); }
+        if lne > 0 { ex = c::append(ex, c::slice(lres, 6 + lni, 6 + lni + lne)); }
+        if lnst > 0 {
+            let mut o = 6 + lni + lne;
+            let mut si = 0;
+            while si < lnst {
+                let sl = a::gi(lres, o);
+                let sb2 = slice_i64_to_u8(lres, o + 1, sl);
+                let s_str = s::from_bytes(sb2);
+                if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                    local_str_map = c::put(local_str_map, s_str, next_str_id);
+                    next_str_id = next_str_id + 1;
+                    new_strs = c::append(new_strs, c::slice(lres, o, o + 1 + sl));
+                    n_new_strs = n_new_strs + 1;
+                }
+                o = o + 1 + sl;
+                si = si + 1;
+            }
+        }
+        let rpos = sm::skip_expr(ast, pos + 2);
+        let mut ex_for_r = extra;
+        if c::len(ex) > 0 { ex_for_r = c::append(ex_for_r, ex); }
+        let rres = lower_expr_simple(
+            ast, rpos, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, ex_for_r, ns
+        );
+        let rsl = a::gi(rres, 0);
+        let rty = a::gi(rres, 1);
+        ns = a::gi(rres, 2);
+        let rni = a::gi(rres, 3); let rne = a::gi(rres, 4); let rnst = a::gi(rres, 5);
+        let d = ns; ns = ns + 1;
+        if op == 22 || op == 23 {
+            // Short-circuit && (op 50) / || (op 51) via exact skip-count instruction.
+            let skip_cnt = rni / 6 + 1;
+            let mut sc_op = 50;
+            if op == 23 { sc_op = 51; }
+            insts = c::push(insts, sc_op); insts = c::push(insts, d);
+            insts = c::push(insts, lsl); insts = c::push(insts, skip_cnt);
+            insts = c::push(insts, 0); insts = c::push(insts, 3);
+            if rni > 0 { insts = c::append(insts, c::slice(rres, 6, 6 + rni)); }
+            if rne > 0 { ex = c::append(ex, c::slice(rres, 6 + rni, 6 + rni + rne)); }
+            if rnst > 0 { new_strs = c::append(new_strs, c::slice(rres, 6 + rni + rne, c::len(rres))); n_new_strs = n_new_strs + rnst; }
+            insts = c::push(insts, 5); insts = c::push(insts, d);
+            insts = c::push(insts, rsl); insts = c::push(insts, 0);
+            insts = c::push(insts, 0); insts = c::push(insts, 3);
+            return pack_expr_res(d, 3, ns, insts, ex, new_strs, n_new_strs);
+        }
+        if rni > 0 { insts = c::append(insts, c::slice(rres, 6, 6 + rni)); }
+        if rne > 0 { ex = c::append(ex, c::slice(rres, 6 + rni, 6 + rni + rne)); }
+        if rnst > 0 { new_strs = c::append(new_strs, c::slice(rres, 6 + rni + rne, c::len(rres))); n_new_strs = n_new_strs + rnst; }
+        let mut mir_op = op;
+        let mut out_ty = lty;
+        let mut op_ty = lty;
+        if op == 14 {
+            mir_op = 34; // TENSOR_MATMUL
+            let lr = (lty - 100000) / 1000;
+            let rc = a::imod(rty - 100000, 1000);
+            out_ty = 100000 + lr * 1000 + rc;
+            op_ty = out_ty;
+        } else if op >= 10 && op <= 13 && lty >= 100000 {
+            if op == 10 { mir_op = 35; }
+            else if op == 11 { mir_op = 36; }
+            else { mir_op = 37; }
+            out_ty = lty;
+            op_ty = lty;
+        } else if op >= 16 && op <= 21 {
+            out_ty = 3;
+            op_ty = lty; // preserves ty==4 for string byte-content == / !=!
+            if op_ty == -1 && rty != -1 { op_ty = rty; }
+        }
+        insts = c::push(insts, mir_op); insts = c::push(insts, d);
+        insts = c::push(insts, lsl); insts = c::push(insts, rsl);
+        insts = c::push(insts, 0); insts = c::push(insts, op_ty);
+        return pack_expr_res(d, out_ty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 110 {
+        // Array literal [a, b, ...] -> op 41 VEC_LIT
+        let cnt = a::gi(ast, pos + 1);
+        let mut p = pos + 2;
+        let mut slots: Vec<i64> = c::vector([]);
+        let mut i = 0;
+        while i < cnt {
+            let mut ex_now = extra;
+            if c::len(ex) > 0 { ex_now = c::append(ex_now, ex); }
+            let ar = lower_expr_simple(
+                ast, p, mname, alias_str, alias_path, alias_pool,
+                var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                local_str_map, next_str_id, str_pool, ex_now, ns
+            );
+            slots = c::push(slots, a::gi(ar, 0));
+            ns = a::gi(ar, 2);
+            let ni = a::gi(ar, 3); let ne = a::gi(ar, 4); let nst = a::gi(ar, 5);
+            if ni > 0 { insts = c::append(insts, c::slice(ar, 6, 6 + ni)); }
+            if ne > 0 { ex = c::append(ex, c::slice(ar, 6 + ni, 6 + ni + ne)); }
+            if nst > 0 {
+                let mut o = 6 + ni + ne;
+                let mut si = 0;
+                while si < nst {
+                    let sl = a::gi(ar, o);
+                    let sb2 = slice_i64_to_u8(ar, o + 1, sl);
+                    let s_str = s::from_bytes(sb2);
+                    if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                        local_str_map = c::put(local_str_map, s_str, next_str_id);
+                        next_str_id = next_str_id + 1;
+                        new_strs = c::append(new_strs, c::slice(ar, o, o + 1 + sl));
+                        n_new_strs = n_new_strs + 1;
+                    }
+                    o = o + 1 + sl;
+                    si = si + 1;
+                }
+            }
+            p = sm::skip_expr(ast, p);
+            i = i + 1;
+        }
+        let off = ex_base + c::len(ex);
+        ex = c::append(ex, slots);
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 41); insts = c::push(insts, d);
+        insts = c::push(insts, off); insts = c::push(insts, cnt);
+        insts = c::push(insts, 0); insts = c::push(insts, 5);
+        return pack_expr_res(d, 5, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 111 {
+        // Tensor literal [[...], [...]] -> op 33 TENSOR_LIT
+        let rows = a::gi(ast, pos + 1);
+        let cols = a::gi(ast, pos + 2);
+        let mut p = pos + 3;
+        let mut slots: Vec<i64> = c::vector([]);
+        let mut i = 0;
+        while i < rows * cols {
+            let mut ex_now = extra;
+            if c::len(ex) > 0 { ex_now = c::append(ex_now, ex); }
+            let ar = lower_expr_simple(
+                ast, p, mname, alias_str, alias_path, alias_pool,
+                var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                local_str_map, next_str_id, str_pool, ex_now, ns
+            );
+            slots = c::push(slots, a::gi(ar, 0));
+            ns = a::gi(ar, 2);
+            let ni = a::gi(ar, 3); let ne = a::gi(ar, 4); let nst = a::gi(ar, 5);
+            if ni > 0 { insts = c::append(insts, c::slice(ar, 6, 6 + ni)); }
+            if ne > 0 { ex = c::append(ex, c::slice(ar, 6 + ni, 6 + ni + ne)); }
+            if nst > 0 {
+                let mut o = 6 + ni + ne;
+                let mut si = 0;
+                while si < nst {
+                    let sl = a::gi(ar, o);
+                    let sb2 = slice_i64_to_u8(ar, o + 1, sl);
+                    let s_str = s::from_bytes(sb2);
+                    if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                        local_str_map = c::put(local_str_map, s_str, next_str_id);
+                        next_str_id = next_str_id + 1;
+                        new_strs = c::append(new_strs, c::slice(ar, o, o + 1 + sl));
+                        n_new_strs = n_new_strs + 1;
+                    }
+                    o = o + 1 + sl;
+                    si = si + 1;
+                }
+            }
+            p = sm::skip_expr(ast, p);
+            i = i + 1;
+        }
+        let off = ex_base + c::len(ex);
+        ex = c::append(ex, slots);
+        let d = ns; ns = ns + 1;
+        let tty = 100000 + rows * 1000 + cols;
+        insts = c::push(insts, 33); insts = c::push(insts, d);
+        insts = c::push(insts, rows); insts = c::push(insts, cols);
+        insts = c::push(insts, off); insts = c::push(insts, tty);
+        return pack_expr_res(d, tty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 112 {
+        // Field access obj.field -> op 39 DATA_FIELD
+        let obj_r = lower_expr_simple(
+            ast, pos + 1, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, extra, ns
+        );
+        let osl = a::gi(obj_r, 0);
+        ns = a::gi(obj_r, 2);
+        let ni = a::gi(obj_r, 3); let ne = a::gi(obj_r, 4); let nst = a::gi(obj_r, 5);
+        if ni > 0 { insts = c::append(insts, c::slice(obj_r, 6, 6 + ni)); }
+        if ne > 0 { ex = c::append(ex, c::slice(obj_r, 6 + ni, 6 + ni + ne)); }
+        if nst > 0 { new_strs = c::append(new_strs, c::slice(obj_r, 6 + ni + ne, c::len(obj_r))); n_new_strs = n_new_strs + nst; }
+        let fb = sm::read_str_from(ast, sm::skip_expr(ast, pos + 1));
+        let fidx = e::unwrap_or(c::lookup(struct_field_map, s::from_bytes(fb)), 0);
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 39); insts = c::push(insts, d);
+        insts = c::push(insts, osl); insts = c::push(insts, fidx);
+        insts = c::push(insts, 0); insts = c::push(insts, 1);
+        return pack_expr_res(d, -1, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 113 {
+        // Struct literal Name { f: expr, ... } -> op 38 DATA_NEW
+        let mut p = sm::skip_str_at(ast, pos + 1);
+        let fc = a::gi(ast, p); p = p + 1;
+        let mut slots: Vec<i64> = c::vector([]);
+        let mut i = 0;
+        while i < fc {
+            p = sm::skip_str_at(ast, p);
+            let mut ex_now = extra;
+            if c::len(ex) > 0 { ex_now = c::append(ex_now, ex); }
+            let fr = lower_expr_simple(
+                ast, p, mname, alias_str, alias_path, alias_pool,
+                var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                local_str_map, next_str_id, str_pool, ex_now, ns
+            );
+            slots = c::push(slots, a::gi(fr, 0));
+            ns = a::gi(fr, 2);
+            let ni = a::gi(fr, 3); let ne = a::gi(fr, 4); let nst = a::gi(fr, 5);
+            if ni > 0 { insts = c::append(insts, c::slice(fr, 6, 6 + ni)); }
+            if ne > 0 { ex = c::append(ex, c::slice(fr, 6 + ni, 6 + ni + ne)); }
+            if nst > 0 {
+                let mut o = 6 + ni + ne;
+                let mut si = 0;
+                while si < nst {
+                    let sl = a::gi(fr, o);
+                    let sb2 = slice_i64_to_u8(fr, o + 1, sl);
+                    let s_str = s::from_bytes(sb2);
+                    if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                        local_str_map = c::put(local_str_map, s_str, next_str_id);
+                        next_str_id = next_str_id + 1;
+                        new_strs = c::append(new_strs, c::slice(fr, o, o + 1 + sl));
+                        n_new_strs = n_new_strs + 1;
+                    }
+                    o = o + 1 + sl;
+                    si = si + 1;
+                }
+            }
+            p = sm::skip_expr(ast, p);
+            i = i + 1;
+        }
+        let off = ex_base + c::len(ex);
+        ex = c::append(ex, slots);
+        let d = ns; ns = ns + 1;
+        insts = c::push(insts, 38); insts = c::push(insts, d);
+        insts = c::push(insts, 0); insts = c::push(insts, off);
+        insts = c::push(insts, fc); insts = c::push(insts, -1);
+        return pack_expr_res(d, -1, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 114 {
+        // Match expression lowered via op 40 (DATA_TAG) + op 52 (ARM_SKIP_IF_NE) + op 53 (SKIP).
+        let sc_r = lower_expr_simple(
+            ast, pos + 1, mname, alias_str, alias_path, alias_pool,
+            var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+            local_str_map, next_str_id, str_pool, extra, ns
+        );
+        let sc_sl = a::gi(sc_r, 0);
+        ns = a::gi(sc_r, 2);
+        let ni = a::gi(sc_r, 3); let ne = a::gi(sc_r, 4); let nst = a::gi(sc_r, 5);
+        if ni > 0 { insts = c::append(insts, c::slice(sc_r, 6, 6 + ni)); }
+        if ne > 0 { ex = c::append(ex, c::slice(sc_r, 6 + ni, 6 + ni + ne)); }
+        if nst > 0 {
+            let mut o = 6 + ni + ne;
+            let mut si = 0;
+            while si < nst {
+                let sl = a::gi(sc_r, o);
+                let sb2 = slice_i64_to_u8(sc_r, o + 1, sl);
+                let s_str = s::from_bytes(sb2);
+                if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                    local_str_map = c::put(local_str_map, s_str, next_str_id);
+                    next_str_id = next_str_id + 1;
+                    new_strs = c::append(new_strs, c::slice(sc_r, o, o + 1 + sl));
+                    n_new_strs = n_new_strs + 1;
+                }
+                o = o + 1 + sl;
+                si = si + 1;
+            }
+        }
+        let tag_sl = ns; ns = ns + 1;
+        let res_sl = ns; ns = ns + 1;
+        insts = c::push(insts, 40); insts = c::push(insts, tag_sl);
+        insts = c::push(insts, sc_sl); insts = c::push(insts, 0);
+        insts = c::push(insts, 0); insts = c::push(insts, 1);
+        let mut p = sm::skip_expr(ast, pos + 1);
+        let ac = a::gi(ast, p); p = p + 1;
+        let mut arm_blobs: Vec<i64> = c::vector([]);
+        let mut arm_lens: Vec<i64> = c::vector([]);
+        let mut out_ty = 1;
+        let mut ai = 0;
+        while ai < ac {
+            let vb = sm::read_str_from(ast, p); p = sm::skip_str_at(ast, p);
+            let vtag = e::unwrap_or(c::lookup(enum_var_map, s::from_bytes(vb)), ai);
+            let bb = sm::read_str_from(ast, p); p = sm::skip_str_at(ast, p);
+            let mut av_slot = var_slot;
+            let mut av_ty = var_ty;
+            let mut a_insts: Vec<i64> = c::vector([]);
+            if c::len(bb) > 0 {
+                let bsl = ns; ns = ns + 1;
+                av_slot = c::put(av_slot, s::from_bytes(bb), bsl);
+                av_ty = c::put(av_ty, s::from_bytes(bb), 1);
+                a_insts = c::push(a_insts, 39); a_insts = c::push(a_insts, bsl);
+                a_insts = c::push(a_insts, sc_sl); a_insts = c::push(a_insts, 0);
+                a_insts = c::push(a_insts, 0); a_insts = c::push(a_insts, 1);
+            }
+            let mut ex_now = extra;
+            if c::len(ex) > 0 { ex_now = c::append(ex_now, ex); }
+            let br = lower_expr_simple(
+                ast, p, mname, alias_str, alias_path, alias_pool,
+                av_slot, av_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                local_str_map, next_str_id, str_pool, ex_now, ns
+            );
+            let bsl2 = a::gi(br, 0);
+            if ai == 0 { out_ty = a::gi(br, 1); }
+            ns = a::gi(br, 2);
+            let bni = a::gi(br, 3); let bne = a::gi(br, 4); let bnst = a::gi(br, 5);
+            if bni > 0 { a_insts = c::append(a_insts, c::slice(br, 6, 6 + bni)); }
+            if bne > 0 { ex = c::append(ex, c::slice(br, 6 + bni, 6 + bni + bne)); }
+            if bnst > 0 {
+                let mut o = 6 + bni + bne;
+                let mut si = 0;
+                while si < bnst {
+                    let sl = a::gi(br, o);
+                    let sb2 = slice_i64_to_u8(br, o + 1, sl);
+                    let s_str = s::from_bytes(sb2);
+                    if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                        local_str_map = c::put(local_str_map, s_str, next_str_id);
+                        next_str_id = next_str_id + 1;
+                        new_strs = c::append(new_strs, c::slice(br, o, o + 1 + sl));
+                        n_new_strs = n_new_strs + 1;
+                    }
+                    o = o + 1 + sl;
+                    si = si + 1;
+                }
+            }
+            a_insts = c::push(a_insts, 5); a_insts = c::push(a_insts, res_sl);
+            a_insts = c::push(a_insts, bsl2); a_insts = c::push(a_insts, 0);
+            a_insts = c::push(a_insts, 0); a_insts = c::push(a_insts, out_ty);
+            // Prefix with ARM_SKIP_IF_NE(tag_sl, vtag, body_cnt+1) and suffix with SKIP(rest) patched below.
+            let body_ic = c::len(a_insts) / 6;
+            arm_lens = c::push(arm_lens, vtag);
+            arm_lens = c::push(arm_lens, body_ic);
+            arm_blobs = c::append(arm_blobs, a_insts);
+            p = sm::skip_expr(ast, p);
+            ai = ai + 1;
+        }
+        // Total instruction count emitted from each arm's end to match end.
+        let mut cursor = 0;
+        let mut rem_insts = 0;
+        ai = 0;
+        while ai < ac {
+            rem_insts = rem_insts + 1 + a::gi(arm_lens, ai * 2 + 1) + 1;
+            ai = ai + 1;
+        }
+        ai = 0;
+        while ai < ac {
+            let vtag = a::gi(arm_lens, ai * 2);
+            let bic = a::gi(arm_lens, ai * 2 + 1);
+            let skip_arm = bic + 1;
+            rem_insts = rem_insts - (bic + 2);
+            insts = c::push(insts, 52); insts = c::push(insts, tag_sl);
+            insts = c::push(insts, vtag); insts = c::push(insts, skip_arm);
+            insts = c::push(insts, 0); insts = c::push(insts, 1);
+            insts = c::append(insts, c::slice(arm_blobs, cursor, cursor + bic * 6));
+            insts = c::push(insts, 53); insts = c::push(insts, 0);
+            insts = c::push(insts, rem_insts); insts = c::push(insts, 0);
+            insts = c::push(insts, 0); insts = c::push(insts, 0);
+            cursor = cursor + bic * 6;
+            ai = ai + 1;
+        }
+        return pack_expr_res(res_sl, out_ty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    if tag == 105 {
+        let raw_b = sm::read_str_from(ast, pos + 1);
+        let raw_s = s::from_bytes(raw_b);
+        let mut p = sm::skip_str_at(ast, pos + 1);
+        let argc = a::gi(ast, p); p = p + 1;
+        let mut arg_slots: Vec<i64> = c::vector([]);
+        let mut arg_tys: Vec<i64> = c::vector([]);
+        let mut i = 0;
+        while i < argc {
+            let mut ex_now = extra;
+            if c::len(ex) > 0 { ex_now = c::append(ex_now, ex); }
+            let ar = lower_expr_simple(
+                ast, p, mname, alias_str, alias_path, alias_pool,
+                var_slot, var_ty, fn_map, fn_ret_map, struct_field_map, enum_var_map,
+                local_str_map, next_str_id, str_pool, ex_now, ns
+            );
+            arg_slots = c::push(arg_slots, a::gi(ar, 0));
+            arg_tys = c::push(arg_tys, a::gi(ar, 1));
+            ns = a::gi(ar, 2);
+            let ni = a::gi(ar, 3); let ne = a::gi(ar, 4); let nst = a::gi(ar, 5);
+            if ni > 0 { insts = c::append(insts, c::slice(ar, 6, 6 + ni)); }
+            if ne > 0 { ex = c::append(ex, c::slice(ar, 6 + ni, 6 + ni + ne)); }
+            if nst > 0 {
+                let mut o = 6 + ni + ne;
+                let mut si = 0;
+                while si < nst {
+                    let sl = a::gi(ar, o);
+                    let sb2 = slice_i64_to_u8(ar, o + 1, sl);
+                    let s_str = s::from_bytes(sb2);
+                    if e::unwrap_or(c::lookup(local_str_map, s_str), -1) < 0 {
+                        local_str_map = c::put(local_str_map, s_str, next_str_id);
+                        next_str_id = next_str_id + 1;
+                        new_strs = c::append(new_strs, c::slice(ar, o, o + 1 + sl));
+                        n_new_strs = n_new_strs + 1;
+                    }
+                    o = o + 1 + sl;
+                    si = si + 1;
+                }
+            }
+            p = sm::skip_expr(ast, p);
+            i = i + 1;
+        }
+        let off = ex_base + c::len(ex);
+        ex = c::append(ex, arg_slots);
+        let res_b = sm::resolve_call_name(raw_s, alias_str, alias_path, alias_pool);
+        let res_s = s::from_bytes(res_b);
+        let bid = sm::builtin_id(res_s);
+        let d = ns; ns = ns + 1;
+        if bid >= 0 {
+            let mut recv_ty = 0;
+            if argc > 0 { recv_ty = a::gi(arg_tys, 0); }
+            if bid == 29 {
+                insts = c::push(insts, 42); insts = c::push(insts, d);
+                insts = c::push(insts, a::gi(arg_slots, 0)); insts = c::push(insts, 0);
+                insts = c::push(insts, 0); insts = c::push(insts, 0);
+                return pack_expr_res(d, 0, ns, insts, ex, new_strs, n_new_strs);
+            }
+            if bid == 55 {
+                insts = c::push(insts, 43); insts = c::push(insts, d);
+                insts = c::push(insts, a::gi(arg_slots, 0)); insts = c::push(insts, 0);
+                insts = c::push(insts, 0); insts = c::push(insts, 0);
+                return pack_expr_res(d, 0, ns, insts, ex, new_strs, n_new_strs);
+            }
+            let mut rty = 1;
+            if bid == 1 || bid == 5 { rty = 5; }
+            else if bid == 51 || bid == 52 || bid == 54 || bid == 56 { rty = 6; }
+            else if bid == 2 || bid == 58 || bid == 59 || bid == 60 { rty = recv_ty; }
+            else if bid == 3 || bid == 9 || bid == 13 || bid == 14 || bid == 28 || bid == 49 { rty = 10; }
+            else if bid == 7 { rty = 7; }
+            else if bid == 50 { rty = 8; }
+            else if bid == 8 { rty = recv_ty; }
+            else if bid == 10 || bid == 11 { rty = 9; }
+            else if bid == 16 || bid == 17 || bid == 27 { rty = 11; }
+            else if bid == 12 || bid == 18 || bid == 26 || bid == 35 || bid == 36 || bid == 37
+                || bid == 40 || bid == 57 || bid == 61 || bid == 62 || bid == 63 { rty = 3; }
+            else if bid == 23 || bid == 32 || bid == 33 || bid == 34 || bid == 45 { rty = 2; }
+            else if bid == 39 || bid == 53 { rty = 4; }
+            else if bid == 22 && recv_ty >= 100000 {
+                let r0 = (recv_ty - 100000) / 1000;
+                let c0 = a::imod(recv_ty - 100000, 1000);
+                rty = 100000 + c0 * 1000 + r0;
+            }
+            insts = c::push(insts, 32); insts = c::push(insts, d);
+            insts = c::push(insts, bid); insts = c::push(insts, off);
+            insts = c::push(insts, argc); insts = c::push(insts, recv_ty);
+            return pack_expr_res(d, rty, ns, insts, ex, new_strs, n_new_strs);
+        }
+        // User function call (qualified or local).
+        let local_key = s::from_bytes(qualify(mname, raw_b));
+        let mut target_id = e::unwrap_or(c::lookup(fn_map, res_s), -1);
+        let mut ret_ty = e::unwrap_or(c::lookup(fn_ret_map, res_s), 1);
+        if target_id < 0 {
+            target_id = e::unwrap_or(c::lookup(fn_map, local_key), -1);
+            ret_ty = e::unwrap_or(c::lookup(fn_ret_map, local_key), 1);
+        }
+        if target_id < 0 {
+            // Enum variant constructor (e.g. Side::L(10)).
+            let vtag = e::unwrap_or(c::lookup(enum_var_map, raw_s), 0);
+            insts = c::push(insts, 38); insts = c::push(insts, d);
+            insts = c::push(insts, vtag); insts = c::push(insts, off);
+            insts = c::push(insts, argc); insts = c::push(insts, -1);
+            return pack_expr_res(d, -1, ns, insts, ex, new_strs, n_new_strs);
+        }
+        insts = c::push(insts, 30); insts = c::push(insts, d);
+        insts = c::push(insts, target_id); insts = c::push(insts, off);
+        insts = c::push(insts, argc); insts = c::push(insts, ret_ty);
+        return pack_expr_res(d, ret_ty, ns, insts, ex, new_strs, n_new_strs);
+    }
+    let d = ns; ns = ns + 1;
+    insts = c::push(insts, 1); insts = c::push(insts, d);
+    insts = c::push(insts, 0); insts = c::push(insts, 0);
+    insts = c::push(insts, 0); insts = c::push(insts, 1);
+    return pack_expr_res(d, 1, ns, insts, ex, new_strs, n_new_strs);
+}
+
+fn slice_i64_to_u8(v: Vec<i64>, off: i64, ln: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut i = 0;
+    while i < ln {
+        out = c::push(out, a::gi(v, off + i));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn pack_expr_res(
+    slot: i64,
+    ty: i64,
+    next_slot: i64,
+    insts: Vec<i64>,
+    ex: Vec<i64>,
+    new_strs: Vec<i64>,
+    n_new_strs: i64
+) -> Vec<i64> {
+    let mut out: Vec<i64> = c::vector([slot, ty, next_slot, c::len(insts), c::len(ex), n_new_strs]);
+    if c::len(insts) > 0 { out = c::append(out, insts); }
+    if c::len(ex) > 0 { out = c::append(out, ex); }
+    if c::len(new_strs) > 0 { out = c::append(out, new_strs); }
+    return out;
+}

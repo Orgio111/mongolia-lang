@@ -4,7 +4,229 @@ use crate::engine::{
     values::{self, Fuel, Value},
     MAX_STEPS,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
+
+fn grow_vec<T>(vec: &mut Vec<T>, extra: usize, limit: usize, span: &Span) -> Result<(), Error> {
+    let needed = vec
+        .len()
+        .checked_add(extra)
+        .filter(|&n| n <= limit)
+        .ok_or_else(|| error(span, "E_LIMIT", "collection exceeds limit"))?;
+    if vec.capacity() < needed {
+        let target = vec
+            .capacity()
+            .saturating_mul(2)
+            .max(needed)
+            .max(16)
+            .min(limit);
+        let additional = target.saturating_sub(vec.len());
+        vec.try_reserve_exact(additional)
+            .map_err(|_| error(span, "E_ALLOCATION", "collection allocation failed"))?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_cow_builtin<'a>(
+    op: crate::frontend::Builtin,
+    start: usize,
+    next_assign: Option<usize>,
+    stack: &mut Vec<Value<'a>>,
+    locals: &mut [Value<'a>],
+    moved: &[bool],
+    fuel: &mut Fuel,
+    span: &Span,
+) -> Option<Result<Value<'a>, Error>> {
+    use crate::frontend::Builtin::{Append, Push, SetAt};
+    if !matches!(op, Push | SetAt | Append) {
+        return None;
+    }
+    let slot = next_assign?;
+    if slot >= locals.len() || moved.get(slot).copied().unwrap_or(false) {
+        return None;
+    }
+    let limit = crate::engine::host::active_collection_limit();
+    let args = stack.get(start..)?;
+    match (op, args, &locals[slot]) {
+        (Push, [Value::Seq(arg0), Value::Int(n)], Value::Seq(loc))
+            if Rc::ptr_eq(arg0, loc) && Rc::strong_count(loc) == 2 =>
+        {
+            let val = *n;
+            if let Err(e) = fuel.tick(1, span) {
+                return Some(Err(e));
+            }
+            let mut saved = std::mem::replace(&mut locals[slot], Value::Unit);
+            stack.truncate(start);
+            let res = if let Value::Seq(ref mut rc) = saved {
+                let vec = Rc::make_mut(rc);
+                match grow_vec(vec, 1, limit, span) {
+                    Ok(()) => {
+                        vec.push(val);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                Ok(())
+            };
+            match res {
+                Ok(()) => Some(Ok(saved)),
+                Err(e) => {
+                    locals[slot] = saved;
+                    Some(Err(e))
+                }
+            }
+        }
+        (Push, [Value::Bytes(arg0), Value::Int(n)], Value::Bytes(loc))
+            if Rc::ptr_eq(arg0, loc) && Rc::strong_count(loc) == 2 =>
+        {
+            let byte = match u8::try_from(*n) {
+                Ok(b) => b,
+                Err(_) => return Some(Err(error(span, "E_TYPE", "byte outside 0..=255"))),
+            };
+            if let Err(e) = fuel.tick(1, span) {
+                return Some(Err(e));
+            }
+            let mut saved = std::mem::replace(&mut locals[slot], Value::Unit);
+            stack.truncate(start);
+            let res = if let Value::Bytes(ref mut rc) = saved {
+                let vec = Rc::make_mut(rc);
+                match grow_vec(vec, 1, limit, span) {
+                    Ok(()) => {
+                        vec.push(byte);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                Ok(())
+            };
+            match res {
+                Ok(()) => Some(Ok(saved)),
+                Err(e) => {
+                    locals[slot] = saved;
+                    Some(Err(e))
+                }
+            }
+        }
+        (SetAt, [Value::Seq(arg0), Value::Int(i), Value::Int(n)], Value::Seq(loc))
+            if Rc::ptr_eq(arg0, loc) && Rc::strong_count(loc) == 2 =>
+        {
+            let idx = match usize::try_from(*i).ok().filter(|&k| k < loc.len()) {
+                Some(k) => k,
+                None => return Some(Err(error(span, "E_INDEX", "vector index out of bounds"))),
+            };
+            let val = *n;
+            if let Err(e) = fuel.tick(1, span) {
+                return Some(Err(e));
+            }
+            let mut saved = std::mem::replace(&mut locals[slot], Value::Unit);
+            stack.truncate(start);
+            if let Value::Seq(ref mut rc) = saved {
+                Rc::make_mut(rc)[idx] = val;
+            }
+            Some(Ok(saved))
+        }
+        (SetAt, [Value::Bytes(arg0), Value::Int(i), Value::Int(n)], Value::Bytes(loc))
+            if Rc::ptr_eq(arg0, loc) && Rc::strong_count(loc) == 2 =>
+        {
+            let idx = match usize::try_from(*i).ok().filter(|&k| k < loc.len()) {
+                Some(k) => k,
+                None => {
+                    return Some(Err(error(
+                        span,
+                        "E_INDEX",
+                        "byte vector index out of bounds",
+                    )))
+                }
+            };
+            let byte = match u8::try_from(*n) {
+                Ok(b) => b,
+                Err(_) => return Some(Err(error(span, "E_TYPE", "byte outside 0..=255"))),
+            };
+            if let Err(e) = fuel.tick(1, span) {
+                return Some(Err(e));
+            }
+            let mut saved = std::mem::replace(&mut locals[slot], Value::Unit);
+            stack.truncate(start);
+            if let Value::Bytes(ref mut rc) = saved {
+                Rc::make_mut(rc)[idx] = byte;
+            }
+            Some(Ok(saved))
+        }
+        (Append, [Value::Seq(a), Value::Seq(b)], Value::Seq(loc))
+            if Rc::ptr_eq(a, loc) && Rc::strong_count(loc) == 2 =>
+        {
+            let b_len = b.len();
+            if loc.len().checked_add(b_len).is_none_or(|t| t > limit) {
+                return Some(Err(error(span, "E_LIMIT", "collection exceeds limit")));
+            }
+            if let Err(e) = fuel.tick(b_len.max(1), span) {
+                return Some(Err(e));
+            }
+            let Some(Value::Seq(other)) = stack.pop() else {
+                return None;
+            };
+            let mut saved = std::mem::replace(&mut locals[slot], Value::Unit);
+            stack.truncate(start);
+            let res = if let Value::Seq(ref mut rc) = saved {
+                let vec = Rc::make_mut(rc);
+                match grow_vec(vec, b_len, limit, span) {
+                    Ok(()) => {
+                        vec.extend_from_slice(&other);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                Ok(())
+            };
+            match res {
+                Ok(()) => Some(Ok(saved)),
+                Err(e) => {
+                    locals[slot] = saved;
+                    Some(Err(e))
+                }
+            }
+        }
+        (Append, [Value::Bytes(a), Value::Bytes(b)], Value::Bytes(loc))
+            if Rc::ptr_eq(a, loc) && Rc::strong_count(loc) == 2 =>
+        {
+            let b_len = b.len();
+            if loc.len().checked_add(b_len).is_none_or(|t| t > limit) {
+                return Some(Err(error(span, "E_LIMIT", "collection exceeds limit")));
+            }
+            if let Err(e) = fuel.tick(b_len.max(1), span) {
+                return Some(Err(e));
+            }
+            let Some(Value::Bytes(other)) = stack.pop() else {
+                return None;
+            };
+            let mut saved = std::mem::replace(&mut locals[slot], Value::Unit);
+            stack.truncate(start);
+            let res = if let Value::Bytes(ref mut rc) = saved {
+                let vec = Rc::make_mut(rc);
+                match grow_vec(vec, b_len, limit, span) {
+                    Ok(()) => {
+                        vec.extend_from_slice(&other);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                Ok(())
+            };
+            match res {
+                Ok(()) => Some(Ok(saved)),
+                Err(e) => {
+                    locals[slot] = saved;
+                    Some(Err(e))
+                }
+            }
+        }
+        _ => None,
+    }
+}
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub instructions: usize,
@@ -105,6 +327,17 @@ impl Executable {
     pub fn run_with_args(&self, args: &[String]) -> Result<String, Error> {
         crate::engine::host::with_args(args, || self.run())
     }
+    pub(crate) fn run_bootstrap_inner(
+        &self,
+        budget: crate::engine::host::BootstrapBudget,
+    ) -> Result<String, Error> {
+        let limits = Limits {
+            instructions: budget.max_steps.saturating_mul(4),
+            tensor_bytes: 256 * 1024 * 1024,
+            live_values: 2_000_000,
+        };
+        self.execute(limits).map(|(s, _)| s).map_err(|t| t.error)
+    }
     pub fn execute(&self, limits: Limits) -> Result<(String, Statistics), Trap> {
         self.execute_traced(limits, |_, _, _, _| {})
     }
@@ -176,10 +409,11 @@ impl Executable {
         #[cfg(all(unix, target_endian = "little"))] mut chain: Option<&mut cuda::Chain>,
     ) -> Result<(String, Statistics), Trap> {
         let m = &self.0;
+        let max_depth = crate::engine::host::active_max_depth();
         let mut frames = vec![Frame::new(m.entry, 0, 0, Vec::new())];
         let mut output = String::new();
         let mut stats = Statistics::default();
-        let mut fuel = Fuel(MAX_STEPS - 1);
+        let mut fuel = Fuel(crate::engine::host::active_max_steps().saturating_sub(1));
         let result = (|| -> Result<(), Error> {
             loop {
                 stats.peak_frames = stats.peak_frames.max(frames.len());
@@ -239,7 +473,7 @@ impl Executable {
                     }
                 }
                 if let Op::Enter(d) | Op::EnterConst(d, _) = i.op {
-                    if f.depth + 1 + d > MAX_DEPTH {
+                    if f.depth + 1 + d > max_depth {
                         return Err(error(span, "E_LIMIT", "evaluation depth exceeded"));
                     }
                     fuel.tick(1, span)?;
@@ -317,7 +551,7 @@ impl Executable {
                         };
                         if let Some(&x) = data.get(index) {
                             let depth = f.depth + 1;
-                            if depth >= MAX_DEPTH {
+                            if depth >= max_depth {
                                 return Err(error(span, "E_LIMIT", "call depth exceeded"));
                             }
                             fuel.tick(1, span)?;
@@ -443,9 +677,29 @@ impl Executable {
                             .len()
                             .checked_sub(n)
                             .ok_or_else(|| invalid("invalid builtin arity"))?;
-                        let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
                         let op = crate::frontend::Builtin::from_id(id)
                             .ok_or_else(|| invalid("unknown builtin"))?;
+                        if let Some(res) = try_cow_builtin(
+                            op,
+                            start,
+                            m.functions
+                                .get(f.id)
+                                .and_then(|func| func.blocks.get(f.block))
+                                .and_then(|blk| blk.get(f.pc))
+                                .and_then(|ins| match ins.op {
+                                    AssignAt(slot) => Some(slot),
+                                    _ => None,
+                                }),
+                            &mut f.stack,
+                            &mut f.locals,
+                            &f.moved,
+                            &mut fuel,
+                            span,
+                        ) {
+                            f.stack.push(res?);
+                            continue;
+                        }
+                        let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
                         use crate::frontend::Builtin::{AdFill, Dyn, Reshape, Set, Transpose};
                         if let (Transpose, [Value::Tensor { data, .. }]) = (op, args) {
                             charge_tensor(&mut stats, data.len(), limits, span)?;
@@ -505,7 +759,7 @@ impl Executable {
                             id
                         };
                         let depth = f.depth + 2 + d;
-                        if depth >= MAX_DEPTH {
+                        if depth >= max_depth {
                             return Err(error(span, "E_LIMIT", "call depth exceeded"));
                         }
                         fuel.tick(1, span)?;

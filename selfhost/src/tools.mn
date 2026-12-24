@@ -1,0 +1,308 @@
+module tools;
+import std::collections as c;
+import std::string as s;
+import arena as a;
+import lexer as lx;
+import mir_ssa as mr;
+import sema as sm;
+
+// Self-Hosted Ecosystem Tools (U17):
+//   - Bilingual EN/MN diagnostics with line:col + source line + caret
+//   - Source formatter (mn fmt [--check])
+//   - Markdown API documentation generator (mn doc)
+//   - Deterministic package bundler MNPKG\x01 (mn package)
+//   - LSP JSON diagnostic output (mn lsp --check)
+//   - MNVM profiler table formatter (mn prof)
+
+fn line_col_of(src: Vec<u8>, pos: i64) -> Vec<i64> {
+    let n = c::len(src);
+    let mut lim = pos;
+    if lim > n { lim = n; }
+    if lim < 0 { lim = 0; }
+    let mut line = 1;
+    let mut col = 1;
+    let mut line_start = 0;
+    let mut i = 0;
+    while i < lim {
+        if a::gu(src, i) == 10 {
+            line = line + 1;
+            col = 1;
+            line_start = i + 1;
+        } else {
+            col = col + 1;
+        }
+        i = i + 1;
+    }
+    let mut line_end = lim;
+    while line_end < n && a::gu(src, line_end) != 10 {
+        line_end = line_end + 1;
+    }
+    return c::vector([line, col, line_start, line_end]);
+}
+
+pub fn diag_hint(code: string, lang_mn: bool) -> string {
+    if lang_mn {
+        if code == "E_UTF8" { return "UTF-8 кодчилол буруу байна"; }
+        if code == "E_SCRIPT" { return "Нэг танигч дотор кирилл болон латин үсэг хольж болохгүй"; }
+        if code == "E_CONFUSABLE" { return "Ижил харагдах үсэгтэй давхардсан танигч байна"; }
+        if code == "E_PARSE" { return "Бичлэг болон хаалт, цэгтэй таслалыг шалгана уу"; }
+        if code == "E_NAME" { return "Тодорхойлогдоогүй хувьсагч эсвэл функц байна"; }
+        if code == "E_TYPE" { return "Төрөл таарахгүй байна"; }
+        if code == "E_DUPLICATE" { return "Нэг блок дотор давхардсан нэр байна"; }
+        if code == "E_IMMUTABLE" { return "Өөрчлөгдөхгүй хувьсагчид утга оноож болохгүй (let mut ашиглана уу)"; }
+        if code == "E_MOVE" { return "Шилжүүлсэн (move) утгыг дахин ашиглаж болохгүй"; }
+        if code == "E_SHAPE" { return "Тензорын хэмжээ таарахгүй байна"; }
+        if code == "E_EXHAUSTIVE" { return "match бүх салааг бүрэн хамраагүй байна"; }
+        if code == "E_MODULE_CYCLE" { return "Модулиуд тойрог хараат байдалтай байна"; }
+        if code == "E_MAIN" { return "Програмд main() функц шаардлагатай"; }
+        return "Эх кодыг шалгана уу";
+    }
+    if code == "E_UTF8" { return "invalid UTF-8 byte sequence"; }
+    if code == "E_SCRIPT" { return "mixed script identifier is forbidden"; }
+    if code == "E_CONFUSABLE" { return "confusable homoglyph identifier collision"; }
+    if code == "E_PARSE" { return "check syntax, delimiters, and semicolons"; }
+    if code == "E_NAME" { return "undefined identifier or function"; }
+    if code == "E_TYPE" { return "type mismatch"; }
+    if code == "E_DUPLICATE" { return "duplicate declaration in scope"; }
+    if code == "E_IMMUTABLE" { return "cannot assign to immutable binding"; }
+    if code == "E_MOVE" { return "use of moved value"; }
+    if code == "E_SHAPE" { return "tensor shape mismatch"; }
+    if code == "E_EXHAUSTIVE" { return "non-exhaustive match expression"; }
+    if code == "E_MODULE_CYCLE" { return "cyclic module import detected"; }
+    if code == "E_MAIN" { return "missing main() entry function"; }
+    return "check source expression";
+}
+
+pub fn format_diag(src: Vec<u8>, path: Vec<u8>, code: string, start: i64, lang_mn: bool) -> Vec<u8> {
+    let lc = line_col_of(src, start);
+    let line = a::gi(lc, 0);
+    let col = a::gi(lc, 1);
+    let ls = a::gi(lc, 2);
+    let le = a::gi(lc, 3);
+    let mut out = a::str_to_bytes("Error[");
+    out = a::bytes_push_str(out, code);
+    out = a::bytes_push_str(out, "] ");
+    out = c::append(out, path);
+    out = c::push(out, 58);
+    out = c::append(out, a::int_to_bytes(line));
+    out = c::push(out, 58);
+    out = c::append(out, a::int_to_bytes(col));
+    out = a::bytes_push_str(out, ": ");
+    out = a::bytes_push_str(out, diag_hint(code, lang_mn));
+    out = c::push(out, 10);
+    if le > ls && code != "E_UTF8" {
+        out = c::append(out, c::slice(src, ls, le));
+        out = c::push(out, 10);
+        let mut ci = 1;
+        while ci < col && ci < 120 {
+            out = c::push(out, 32);
+            ci = ci + 1;
+        }
+        out = c::push(out, 94);
+        out = c::push(out, 10);
+    }
+    return out;
+}
+
+pub fn lsp_check_json(src: Vec<u8>, code: string, start: i64, lang_mn: bool) -> Vec<u8> {
+    if code == "E_OK" {
+        return a::str_to_bytes("[]");
+    }
+    let lc = line_col_of(src, start);
+    let mut out = a::str_to_bytes("[{\"code\":\"");
+    out = a::bytes_push_str(out, code);
+    out = a::bytes_push_str(out, "\",\"line\":");
+    out = c::append(out, a::int_to_bytes(a::gi(lc, 0)));
+    out = a::bytes_push_str(out, ",\"col\":");
+    out = c::append(out, a::int_to_bytes(a::gi(lc, 1)));
+    out = a::bytes_push_str(out, ",\"message\":\"");
+    out = a::bytes_push_str(out, diag_hint(code, lang_mn));
+    out = a::bytes_push_str(out, "\"}]");
+    return out;
+}
+
+// Deterministic line-level formatter: CRLF->LF, trim trailing spaces/tabs, single trailing LF.
+pub fn fmt_source(src: Vec<u8>) -> Vec<u8> {
+    let n = c::len(src);
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut line: Vec<u8> = c::byte_vec();
+    let mut i = 0;
+    while i < n {
+        let b = a::gu(src, i);
+        if b == 13 {
+            // Skip CR
+        } else if b == 10 {
+            let mut end = c::len(line);
+            while end > 0 && (a::gu(line, end - 1) == 32 || a::gu(line, end - 1) == 9) {
+                end = end - 1;
+            }
+            if end > 0 {
+                out = c::append(out, c::slice(line, 0, end));
+            }
+            out = c::push(out, 10);
+            line = c::byte_vec();
+        } else {
+            line = c::push(line, b);
+        }
+        i = i + 1;
+    }
+    let mut end = c::len(line);
+    while end > 0 && (a::gu(line, end - 1) == 32 || a::gu(line, end - 1) == 9) {
+        end = end - 1;
+    }
+    if end > 0 {
+        out = c::append(out, c::slice(line, 0, end));
+        out = c::push(out, 10);
+    }
+    return out;
+}
+
+// Extract public API items from a parsed program AST into deterministic Markdown.
+pub fn gen_doc(ast: Vec<i64>, path: Vec<u8>) -> Vec<u8> {
+    let mut out = a::str_to_bytes("# API Reference: ");
+    out = c::append(out, path);
+    out = a::bytes_push_str(out, "\n\n");
+    let mcount = a::gi(ast, 1);
+    let mut cur = 2;
+    let mut mi = 0;
+    while mi < mcount {
+        let mname = sm::read_str_from(ast, cur + 2);
+        let mut p = sm::skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p); p = p + 1;
+        let mut ki = 0;
+        while ki < ic {
+            p = sm::skip_str_at(ast, p);
+            p = sm::skip_str_at(ast, p) + 1;
+            ki = ki + 1;
+        }
+        let dc = a::gi(ast, p); p = p + 1;
+        out = a::bytes_push_str(out, "## Module `");
+        if c::len(mname) == 0 { out = a::bytes_push_str(out, "main"); }
+        else { out = c::append(out, mname); }
+        out = a::bytes_push_str(out, "`\n\n");
+        let mut di = 0;
+        while di < dc {
+            let dtag = a::gi(ast, p);
+            if dtag == 302 {
+                let is_pub = a::gi(ast, p + 1);
+                let fn_b = sm::read_str_from(ast, p + 2);
+                if is_pub != 0 {
+                    out = a::bytes_push_str(out, "- `pub fn ");
+                    out = c::append(out, fn_b);
+                    out = a::bytes_push_str(out, "(...)`\n");
+                }
+                p = sm::skip_fn_decl(ast, p);
+            } else if dtag == 303 {
+                let is_pub = a::gi(ast, p + 1);
+                let sn = sm::read_str_from(ast, p + 2);
+                if is_pub != 0 {
+                    out = a::bytes_push_str(out, "- `pub struct ");
+                    out = c::append(out, sn);
+                    out = a::bytes_push_str(out, "`\n");
+                }
+                let mut sp = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 2));
+                let fc = a::gi(ast, sp); sp = sp + 1;
+                let mut fi = 0;
+                while fi < fc {
+                    sp = sm::skip_str_at(ast, sp);
+                    sp = a::gi(sm::read_type_enc(ast, sp), 0);
+                    fi = fi + 1;
+                }
+                p = sp;
+            } else if dtag == 304 {
+                let is_pub = a::gi(ast, p + 1);
+                let en = sm::read_str_from(ast, p + 2);
+                if is_pub != 0 {
+                    out = a::bytes_push_str(out, "- `pub enum ");
+                    out = c::append(out, en);
+                    out = a::bytes_push_str(out, "`\n");
+                }
+                let mut ep = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 2));
+                let vc = a::gi(ast, ep); ep = ep + 1;
+                let mut vi = 0;
+                while vi < vc {
+                    ep = sm::skip_str_at(ast, ep);
+                    if a::gi(ast, ep) == 1 { ep = a::gi(sm::read_type_enc(ast, ep + 1), 0); }
+                    else { ep = ep + 1; }
+                    vi = vi + 1;
+                }
+                p = ep;
+            } else if dtag == 305 {
+                let tn = sm::read_str_from(ast, p + 1);
+                out = a::bytes_push_str(out, "- `trait ");
+                out = c::append(out, tn);
+                out = a::bytes_push_str(out, "`\n");
+                p = sm::skip_str_at(ast, sm::skip_str_at(ast, p + 1));
+            } else if dtag == 306 {
+                let p1 = sm::skip_str_at(ast, p + 1);
+                let p2 = a::gi(sm::read_type_enc(ast, p1), 0);
+                p = sm::skip_fn_decl(ast, p2);
+            } else {
+                p = p + 1;
+            }
+            di = di + 1;
+        }
+        out = c::push(out, 10);
+        cur = p;
+        mi = mi + 1;
+    }
+    return out;
+}
+
+// Deterministic MNPKG\x01 bundle builder.
+pub fn build_mnpkg(manifest: Vec<u8>, entry_name: Vec<u8>, entry_src: Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = c::bytes(c::vector([77, 78, 80, 75, 71, 1]));
+    let dig = a::digest_hex(a::digest_bytes(entry_src));
+    out = a::push_u32_le(out, c::len(manifest));
+    out = c::append(out, manifest);
+    out = a::push_u32_le(out, c::len(entry_name));
+    out = c::append(out, entry_name);
+    out = a::push_u32_le(out, c::len(entry_src));
+    out = c::append(out, entry_src);
+    out = a::push_u32_le(out, c::len(dig));
+    out = c::append(out, dig);
+    return out;
+}
+
+pub fn format_prof_report(mir: Vec<i64>, vm_res: Vec<i64>) -> Vec<u8> {
+    let mut out = a::str_to_bytes("MNVM Profile Report\n");
+    out = a::bytes_push_str(out, "steps=");
+    out = c::append(out, a::int_to_bytes(a::gi(vm_res, 2)));
+    out = a::bytes_push_str(out, " calls=");
+    out = c::append(out, a::int_to_bytes(a::gi(vm_res, 3)));
+    out = c::push(out, 10);
+    let out_len = a::gi(vm_res, 4);
+    let p_off = 5 + out_len;
+    let n_prof = a::gi(vm_res, p_off);
+    let fbase = mr::fn_base(mir);
+    let mut i = 0;
+    while i < n_prof {
+        let fid = a::gi(vm_res, p_off + 1 + i * 3);
+        let calls = a::gi(vm_res, p_off + 1 + i * 3 + 1);
+        let insts = a::gi(vm_res, p_off + 1 + i * 3 + 2);
+        if calls > 0 || insts > 0 {
+            let sid = a::gi(mir, fbase + fid * 8);
+            out = a::bytes_push_str(out, "  ");
+            out = c::append(out, mr::get_str_bytes(mir, sid));
+            out = a::bytes_push_str(out, ": calls=");
+            out = c::append(out, a::int_to_bytes(calls));
+            out = a::bytes_push_str(out, " insts=");
+            out = c::append(out, a::int_to_bytes(insts));
+            out = c::push(out, 10);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn parse_err_code_name(neg_code: i64) -> string {
+    let code = 0 - neg_code;
+    if code == 2 { return "E_IO"; }
+    if code == 3 { return "E_LIMIT"; }
+    if code == 4 { return "E_LIMIT"; }
+    return "E_PARSE";
+}
+
+pub fn lex_err_code_name(code: i64) -> string {
+    return lx::err_name(code);
+}

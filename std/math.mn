@@ -3,3 +3,53 @@ trait Square { fn square(x:Self)->Self; }
 impl Square for i64 { fn square(x:i64)->i64 { return x*x; } }
 impl Square for f64 { fn square(x:f64)->f64 { return x*x; } }
 pub fn square<T:Square>(x:T)->T { return Square::square(x); }
+pub fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+pub fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { return a; }
+    return b;
+}
+pub fn max_f64(a: f64, b: f64) -> f64 {
+    if b < a { return a; }
+    return b;
+}
+pub fn pow_i64(base: i64, exp: i64) -> i64 {
+    if exp < 1 { return 1; }
+    let half = exp / 2;
+    let root = pow_i64(base, half);
+    let sq = root * root;
+    if exp - half * 2 == 1 { return sq * base; }
+    return sq;
+}
+fn gcd_rec(x: i64, y: i64) -> i64 {
+    if y == 0 { return x; }
+    return gcd_rec(y, x - (x / y) * y);
+}
+pub fn gcd_i64(a: i64, b: i64) -> i64 {
+    if a < 0 {
+        if b < 0 { return gcd_rec(0 - a, 0 - b); }
+        return gcd_rec(0 - a, b);
+    }
+    if b < 0 { return gcd_rec(a, 0 - b); }
+    return gcd_rec(a, b);
+}
+pub fn sin_approx(x: f64) -> f64 {
+    let x2 = x * x;
+    let t1 = x;
+    let t2 = (t1 * x2) / 6.0;
+    let t3 = (t2 * x2) / 20.0;
+    let t4 = (t3 * x2) / 42.0;
+    let t5 = (t4 * x2) / 72.0;
+    return t1 - t2 + t3 - t4 + t5;
+}
+pub fn cos_approx(x: f64) -> f64 {
+    let x2 = x * x;
+    let t0 = 1.0;
+    let t1 = x2 / 2.0;
+    let t2 = (t1 * x2) / 12.0;
+    let t3 = (t2 * x2) / 30.0;
+    let t4 = (t3 * x2) / 56.0;
+    return t0 - t1 + t2 - t3 + t4;
+}

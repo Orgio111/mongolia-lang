@@ -1,0 +1,455 @@
+module lexer;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+import arena as a;
+import unicode as u;
+
+// Self-hosted bilingual UTF-8 lexer (U04).
+// Output Vec<i64> layout:
+//   [0]=err_code (0=OK 1=E_UTF8 2=E_SCRIPT 3=E_CONFUSABLE 4=E_NUMBER 5=E_STRING 6=E_LEX 7=E_LIMIT)
+//   [1]=err_start  [2]=err_end  [3]=tok_count  [4]=pool_len
+//   [5 .. 5+5*tok_count): stride-5 token records [kind, start, end, pool_off_or_byte, pool_len]
+//   [5+5*tok_count .. ): payload bytes stored as i64 (0..255)
+//
+// Token kinds:
+//   0=Word 1=Int 2=Float 3=Str 4=Symbol(byte in field 3)
+//   5=Arrow(->) 6=FatArrow(=>) 7=DoubleColon(::)
+//   8=Le(<=) 9=Ge(>=) 10=Eq(==) 11=Ne(!=) 12=And(&&) 13=Or(||) 14=Eof
+
+fn is_single_symbol(b: i64) -> bool {
+    return b == 40 || b == 41 || b == 123 || b == 125 || b == 91 || b == 93
+        || b == 58 || b == 59 || b == 61 || b == 43 || b == 45 || b == 42
+        || b == 47 || b == 64 || b == 60 || b == 62 || b == 33 || b == 38
+        || b == 124 || b == 63 || b == 46 || b == 44;
+}
+
+pub fn tok_err(lx: Vec<i64>) -> i64 { return a::gi(lx, 0); }
+pub fn tok_err_start(lx: Vec<i64>) -> i64 { return a::gi(lx, 1); }
+pub fn tok_err_end(lx: Vec<i64>) -> i64 { return a::gi(lx, 2); }
+pub fn tok_count(lx: Vec<i64>) -> i64 { return a::gi(lx, 3); }
+pub fn tok_pool_base(lx: Vec<i64>) -> i64 { return 5 + a::gi(lx, 3) * 5; }
+pub fn tok_kind(lx: Vec<i64>, idx: i64) -> i64 { return a::gi(lx, 5 + idx * 5); }
+pub fn tok_start(lx: Vec<i64>, idx: i64) -> i64 { return a::gi(lx, 5 + idx * 5 + 1); }
+pub fn tok_end(lx: Vec<i64>, idx: i64) -> i64 { return a::gi(lx, 5 + idx * 5 + 2); }
+pub fn tok_off(lx: Vec<i64>, idx: i64) -> i64 { return a::gi(lx, 5 + idx * 5 + 3); }
+pub fn tok_len(lx: Vec<i64>, idx: i64) -> i64 { return a::gi(lx, 5 + idx * 5 + 4); }
+
+pub fn tok_bytes(lx: Vec<i64>, idx: i64) -> Vec<u8> {
+    let base = tok_pool_base(lx) + tok_off(lx, idx);
+    let ln = tok_len(lx, idx);
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut i = 0;
+    while i < ln {
+        out = c::push(out, a::gi(lx, base + i));
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn tok_eq_str(lx: Vec<i64>, idx: i64, lit: string) -> bool {
+    let ln = tok_len(lx, idx);
+    let sln = s::bytes(lit);
+    if ln != sln {
+        return false;
+    }
+    let base = tok_pool_base(lx) + tok_off(lx, idx);
+    let mut i = 0;
+    while i < ln {
+        if a::gi(lx, base + i) != e::unwrap_or(s::byte_at(lit, i), -1) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn err_name(code: i64) -> string {
+    if code == 1 { return "E_UTF8"; }
+    if code == 2 { return "E_SCRIPT"; }
+    if code == 3 { return "E_CONFUSABLE"; }
+    if code == 4 { return "E_NUMBER"; }
+    if code == 5 { return "E_STRING"; }
+    if code == 6 { return "E_LEX"; }
+    if code == 7 { return "E_LIMIT"; }
+    return "E_OK";
+}
+
+fn pack_err(code: i64, start: i64, end: i64) -> Vec<i64> {
+    return c::vector([code, start, end, 0, 0]);
+}
+
+pub fn lex_source(src: Vec<u8>) -> Vec<i64> {
+    let n = c::len(src);
+    if n > 1048576 {
+        return pack_err(7, 0, 0);
+    }
+    let mut toks: Vec<i64> = c::vector([]);
+    let mut pool: Vec<i64> = c::vector([]);
+    let mut tcount = 0;
+    let mut skel_map: Map<string, i64> = c::str_map();
+    let mut i = 0;
+    while i < n {
+        let start = i;
+        let b0 = a::gu(src, i);
+        // Fast ASCII whitespace path.
+        if b0 == 32 || b0 == 9 || b0 == 10 || b0 == 13 {
+            i = i + 1;
+        } else if b0 == 47 && i + 1 < n && a::gu(src, i + 1) == 47 {
+            i = i + 2;
+            while i < n && a::gu(src, i) != 10 {
+                i = i + 1;
+            }
+        } else if b0 == 47 && i + 1 < n && a::gu(src, i + 1) == 42 {
+            i = i + 2;
+            let mut depth = 1;
+            while i < n && depth > 0 {
+                if a::gu(src, i) == 47 && i + 1 < n && a::gu(src, i + 1) == 42 {
+                    depth = depth + 1;
+                    i = i + 2;
+                } else if a::gu(src, i) == 42 && i + 1 < n && a::gu(src, i + 1) == 47 {
+                    depth = depth - 1;
+                    i = i + 2;
+                } else {
+                    let dec = u::decode_utf8(src, i);
+                    if a::gi(dec, 2) != 0 {
+                        return pack_err(1, i, i + 1);
+                    }
+                    i = a::gi(dec, 1);
+                }
+            }
+            if depth != 0 {
+                return pack_err(6, start, i);
+            }
+        } else if (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95 {
+            // Fast ASCII identifier path (still records skeleton for homoglyph checks vs Cyrillic).
+            let mut j = i + 1;
+            let mut pure_ascii = true;
+            while j < n {
+                let bj = a::gu(src, j);
+                if (bj >= 65 && bj <= 90) || (bj >= 97 && bj <= 122) || (bj >= 48 && bj <= 57) || bj == 95 {
+                    j = j + 1;
+                } else if bj >= 128 {
+                    pure_ascii = false;
+                    let dec = u::decode_utf8(src, j);
+                    if a::gi(dec, 2) != 0 {
+                        return pack_err(1, j, j + 1);
+                    }
+                    let cp = a::gi(dec, 0);
+                    if u::is_xid_continue(cp) {
+                        j = a::gi(dec, 1);
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if pure_ascii {
+                let wlen = j - start;
+                let poff = c::len(pool);
+                let mut k = start;
+                while k < j {
+                    pool = c::push(pool, a::gu(src, k));
+                    k = k + 1;
+                }
+                let word_b = c::slice(src, start, j);
+                let word_s = s::from_bytes(word_b);
+                if !u::is_reserved_word(word_s) {
+                    let prev_id = e::unwrap_or(c::lookup(skel_map, word_s), -1);
+                    if prev_id >= 0 {
+                        let po = prev_id / 100000;
+                        let pl = a::imod(prev_id, 100000);
+                        if pl != wlen {
+                            return pack_err(3, start, j);
+                        }
+                        let mut m = 0;
+                        while m < wlen {
+                            if a::gi(pool, po + m) != a::gi(pool, poff + m) {
+                                return pack_err(3, start, j);
+                            }
+                            m = m + 1;
+                        }
+                    } else if wlen < 100000 {
+                        skel_map = c::put(skel_map, word_s, poff * 100000 + wlen);
+                    }
+                }
+                toks = c::push(toks, 0);
+                toks = c::push(toks, start);
+                toks = c::push(toks, j);
+                toks = c::push(toks, poff);
+                toks = c::push(toks, wlen);
+                tcount = tcount + 1;
+                i = j;
+            } else {
+                // Full Unicode identifier path.
+                let mut cps: Vec<i64> = c::vector([]);
+                let mut cur = start;
+                while cur < n {
+                    let dec = u::decode_utf8(src, cur);
+                    if a::gi(dec, 2) != 0 {
+                        return pack_err(1, cur, cur + 1);
+                    }
+                    let cp = a::gi(dec, 0);
+                    if cur == start {
+                        if !u::is_xid_start(cp) { break; }
+                    } else if !u::is_xid_continue(cp) {
+                        break;
+                    }
+                    cps = c::push(cps, cp);
+                    cur = a::gi(dec, 1);
+                }
+                let nfc_cps = u::normalize_nfc_cps(cps);
+                let nfc_bytes = u::cps_to_utf8(nfc_cps);
+                let canon_bytes = u::canonical_word(nfc_bytes);
+                let canon_s = s::from_bytes(canon_bytes);
+                if !u::is_reserved_word(canon_s) {
+                    if u::has_mixed_scripts(nfc_cps) {
+                        return pack_err(2, start, cur);
+                    }
+                    let skel_b = u::confusable_skeleton(nfc_cps);
+                    let skel_s = s::from_bytes(skel_b);
+                    let poff = c::len(pool);
+                    let clen = c::len(canon_bytes);
+                    let mut m = 0;
+                    while m < clen {
+                        pool = c::push(pool, a::gu(canon_bytes, m));
+                        m = m + 1;
+                    }
+                    let prev_id = e::unwrap_or(c::lookup(skel_map, skel_s), -1);
+                    if prev_id >= 0 {
+                        let po = prev_id / 100000;
+                        let pl = a::imod(prev_id, 100000);
+                        if pl != clen {
+                            return pack_err(3, start, cur);
+                        }
+                        let mut q = 0;
+                        while q < clen {
+                            if a::gi(pool, po + q) != a::gi(pool, poff + q) {
+                                return pack_err(3, start, cur);
+                            }
+                            q = q + 1;
+                        }
+                    } else if clen < 100000 {
+                        skel_map = c::put(skel_map, skel_s, poff * 100000 + clen);
+                    }
+                    toks = c::push(toks, 0);
+                    toks = c::push(toks, start);
+                    toks = c::push(toks, cur);
+                    toks = c::push(toks, poff);
+                    toks = c::push(toks, clen);
+                } else {
+                    let poff = c::len(pool);
+                    let clen = c::len(canon_bytes);
+                    let mut m = 0;
+                    while m < clen {
+                        pool = c::push(pool, a::gu(canon_bytes, m));
+                        m = m + 1;
+                    }
+                    toks = c::push(toks, 0);
+                    toks = c::push(toks, start);
+                    toks = c::push(toks, cur);
+                    toks = c::push(toks, poff);
+                    toks = c::push(toks, clen);
+                }
+                tcount = tcount + 1;
+                i = cur;
+            }
+        } else if b0 >= 48 && b0 <= 57 {
+            let mut j = i + 1;
+            while j < n && a::gu(src, j) >= 48 && a::gu(src, j) <= 57 {
+                j = j + 1;
+            }
+            let mut kind = 1;
+            if j < n && a::gu(src, j) == 46 {
+                kind = 2;
+                let dstart = j + 1;
+                j = dstart;
+                while j < n && a::gu(src, j) >= 48 && a::gu(src, j) <= 57 {
+                    j = j + 1;
+                }
+                if j == dstart {
+                    return pack_err(4, start, j);
+                }
+            }
+            let poff = c::len(pool);
+            let mut k = start;
+            while k < j {
+                pool = c::push(pool, a::gu(src, k));
+                k = k + 1;
+            }
+            toks = c::push(toks, kind);
+            toks = c::push(toks, start);
+            toks = c::push(toks, j);
+            toks = c::push(toks, poff);
+            toks = c::push(toks, j - start);
+            tcount = tcount + 1;
+            i = j;
+        } else if b0 == 34 {
+            i = i + 1;
+            let poff = c::len(pool);
+            let mut closed = false;
+            while i < n && !closed {
+                let ch = a::gu(src, i);
+                if ch == 34 {
+                    i = i + 1;
+                    closed = true;
+                } else if ch == 92 {
+                    i = i + 1;
+                    if i >= n {
+                        return pack_err(5, start, i);
+                    }
+                    let esc = a::gu(src, i);
+                    i = i + 1;
+                    if esc == 110 { pool = c::push(pool, 10); }
+                    else if esc == 114 { pool = c::push(pool, 13); }
+                    else if esc == 116 { pool = c::push(pool, 9); }
+                    else if esc == 34 { pool = c::push(pool, 34); }
+                    else if esc == 92 { pool = c::push(pool, 92); }
+                    else { return pack_err(5, start, i); }
+                } else if ch == 10 || ch == 13 {
+                    return pack_err(5, start, i + 1);
+                } else if ch < 128 {
+                    pool = c::push(pool, ch);
+                    i = i + 1;
+                } else {
+                    let dec = u::decode_utf8(src, i);
+                    if a::gi(dec, 2) != 0 {
+                        return pack_err(1, i, i + 1);
+                    }
+                    let next_i = a::gi(dec, 1);
+                    let mut k = i;
+                    while k < next_i {
+                        pool = c::push(pool, a::gu(src, k));
+                        k = k + 1;
+                    }
+                    i = next_i;
+                }
+            }
+            if !closed {
+                return pack_err(5, start, i);
+            }
+            toks = c::push(toks, 3);
+            toks = c::push(toks, start);
+            toks = c::push(toks, i);
+            toks = c::push(toks, poff);
+            toks = c::push(toks, c::len(pool) - poff);
+            tcount = tcount + 1;
+        } else if b0 == 45 && i + 1 < n && a::gu(src, i + 1) == 62 {
+            toks = c::push(toks, 5); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 61 && i + 1 < n && a::gu(src, i + 1) == 62 {
+            toks = c::push(toks, 6); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 58 && i + 1 < n && a::gu(src, i + 1) == 58 {
+            toks = c::push(toks, 7); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 60 && i + 1 < n && a::gu(src, i + 1) == 61 {
+            toks = c::push(toks, 8); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 62 && i + 1 < n && a::gu(src, i + 1) == 61 {
+            toks = c::push(toks, 9); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 61 && i + 1 < n && a::gu(src, i + 1) == 61 {
+            toks = c::push(toks, 10); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 33 && i + 1 < n && a::gu(src, i + 1) == 61 {
+            toks = c::push(toks, 11); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 38 && i + 1 < n && a::gu(src, i + 1) == 38 {
+            toks = c::push(toks, 12); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if b0 == 124 && i + 1 < n && a::gu(src, i + 1) == 124 {
+            toks = c::push(toks, 13); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
+        } else if is_single_symbol(b0) {
+            toks = c::push(toks, 4); toks = c::push(toks, start); toks = c::push(toks, i + 1); toks = c::push(toks, b0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 1;
+        } else if b0 >= 128 {
+            let dec = u::decode_utf8(src, i);
+            if a::gi(dec, 2) != 0 {
+                return pack_err(1, i, i + 1);
+            }
+            let cp = a::gi(dec, 0);
+            if u::is_unicode_ws(cp) {
+                i = a::gi(dec, 1);
+            } else if u::is_xid_start(cp) {
+                let mut cps: Vec<i64> = c::vector([]);
+                let mut cur = i;
+                while cur < n {
+                    let dec2 = u::decode_utf8(src, cur);
+                    if a::gi(dec2, 2) != 0 {
+                        return pack_err(1, cur, cur + 1);
+                    }
+                    let cp2 = a::gi(dec2, 0);
+                    if cur == i {
+                        if !u::is_xid_start(cp2) { break; }
+                    } else if !u::is_xid_continue(cp2) {
+                        break;
+                    }
+                    cps = c::push(cps, cp2);
+                    cur = a::gi(dec2, 1);
+                }
+                let nfc_cps = u::normalize_nfc_cps(cps);
+                let nfc_bytes = u::cps_to_utf8(nfc_cps);
+                let canon_bytes = u::canonical_word(nfc_bytes);
+                let canon_s = s::from_bytes(canon_bytes);
+                let poff = c::len(pool);
+                let clen = c::len(canon_bytes);
+                let mut m = 0;
+                while m < clen {
+                    pool = c::push(pool, a::gu(canon_bytes, m));
+                    m = m + 1;
+                }
+                if !u::is_reserved_word(canon_s) {
+                    if u::has_mixed_scripts(nfc_cps) {
+                        return pack_err(2, start, cur);
+                    }
+                    let skel_b = u::confusable_skeleton(nfc_cps);
+                    let skel_s = s::from_bytes(skel_b);
+                    let prev_id = e::unwrap_or(c::lookup(skel_map, skel_s), -1);
+                    if prev_id >= 0 {
+                        let po = prev_id / 100000;
+                        let pl = a::imod(prev_id, 100000);
+                        if pl != clen {
+                            return pack_err(3, start, cur);
+                        }
+                        let mut q = 0;
+                        while q < clen {
+                            if a::gi(pool, po + q) != a::gi(pool, poff + q) {
+                                return pack_err(3, start, cur);
+                            }
+                            q = q + 1;
+                        }
+                    } else if clen < 100000 {
+                        skel_map = c::put(skel_map, skel_s, poff * 100000 + clen);
+                    }
+                }
+                toks = c::push(toks, 0);
+                toks = c::push(toks, start);
+                toks = c::push(toks, cur);
+                toks = c::push(toks, poff);
+                toks = c::push(toks, clen);
+                tcount = tcount + 1;
+                i = cur;
+            } else {
+                return pack_err(6, start, a::gi(dec, 1));
+            }
+        } else {
+            return pack_err(6, start, i + 1);
+        }
+        if tcount > 100000 {
+            return pack_err(7, start, i);
+        }
+    }
+    toks = c::push(toks, 14);
+    toks = c::push(toks, n);
+    toks = c::push(toks, n);
+    toks = c::push(toks, 0);
+    toks = c::push(toks, 0);
+    tcount = tcount + 1;
+    let mut out: Vec<i64> = c::vector([0, 0, 0, tcount, c::len(pool)]);
+    out = c::append(out, toks);
+    out = c::append(out, pool);
+    return out;
+}

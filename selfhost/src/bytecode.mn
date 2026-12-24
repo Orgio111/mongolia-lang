@@ -1,0 +1,655 @@
+module bytecode;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+import arena as a;
+import unicode as u;
+import mir_ssa as mr;
+
+// MNBC v1..18 binary codec, verifier, and disassembler (U08).
+// Wire-compatible with crates/mn-core/src/engine/machine/codec.rs.
+
+fn mir_ty_to_mnbc(ty: i64) -> i64 {
+    if ty == 0 { return 0; }
+    if ty == 1 { return 1; }
+    if ty == 2 { return 2; }
+    if ty == 3 { return 3; }
+    if ty == 4 { return 4; }
+    if ty >= 100000 { return 5; }
+    if ty == 5 { return 7; }
+    if ty == 6 { return 27; }
+    if ty == 7 { return 8; }
+    if ty == 8 { return 26; }
+    if ty == 9 { return 9; }
+    if ty == 10 { return 10; }
+    if ty == 11 { return 11; }
+    return 1;
+}
+
+fn push_mnbc_type(out: Vec<u8>, ty: i64) -> Vec<u8> {
+    let mut o = out;
+    let tag = mir_ty_to_mnbc(ty);
+    o = c::push(o, tag);
+    if tag == 5 {
+        let r = (ty - 100000) / 1000;
+        let col = a::imod(ty - 100000, 1000);
+        o = a::push_u32_le(o, r);
+        o = a::push_u32_le(o, col);
+    }
+    return o;
+}
+
+fn bump_ty_version(ver: i64, ty: i64) -> i64 {
+    let mut v = ver;
+    let tag = mir_ty_to_mnbc(ty);
+    if (tag == 7 || tag == 8 || tag == 9 || tag == 10 || tag == 11) && v < 2 { v = 2; }
+    if tag == 26 && v < 14 { v = 14; }
+    if tag == 27 && v < 15 { v = 15; }
+    return v;
+}
+
+fn bump_builtin_version(ver: i64, bid: i64) -> i64 {
+    let mut v = ver;
+    if v < 2 { v = 2; }
+    if (bid == 32 || bid == 33 || bid == 34) && v < 8 { v = 8; }
+    if (bid >= 35 && bid <= 40) && v < 9 { v = 9; }
+    if (bid >= 41 && bid <= 48) && v < 11 { v = 11; }
+    if bid == 49 && v < 12 { v = 12; }
+    if bid == 50 && v < 14 { v = 14; }
+    if (bid == 51 || bid == 52 || bid == 53) && v < 15 { v = 15; }
+    if (bid == 54 || bid == 55) && v < 16 { v = 16; }
+    if (bid == 56 || bid == 57) && v < 17 { v = 17; }
+    if (bid >= 58 && bid <= 66) && v < 18 { v = 18; }
+    return v;
+}
+
+fn emit_op(out: Vec<u8>, tag: i64) -> Vec<u8> {
+    let mut o = a::push_u32_le(out, 0);
+    o = a::push_u32_le(o, 0);
+    o = c::push(o, tag);
+    return o;
+}
+
+fn emit_op1(out: Vec<u8>, tag: i64, x: i64) -> Vec<u8> {
+    let mut o = emit_op(out, tag);
+    o = a::push_u32_le(o, x);
+    return o;
+}
+
+fn emit_op2(out: Vec<u8>, tag: i64, x: i64, y: i64) -> Vec<u8> {
+    let mut o = emit_op1(out, tag, x);
+    o = a::push_u32_le(o, y);
+    return o;
+}
+
+fn emit_default_for_ty(out: Vec<u8>, ty: i64, zero_k: i64, fzero_k: i64, false_k: i64, empty_k: i64) -> Vec<u8> {
+    if ty == 2 { return emit_op1(out, 2, fzero_k); }
+    if ty == 3 { return emit_op1(out, 2, false_k); }
+    if ty == 4 { return emit_op1(out, 2, empty_k); }
+    if ty == 5 { return emit_op2(out, 26, 0, 0); } // ArrayLiteral() -> wait: Vector(ArrayLiteral())
+    if ty == 6 { return emit_op2(out, 26, 51, 0); } // ByteVec
+    if ty == 7 { return emit_op2(out, 26, 7, 0); }  // MapNew
+    if ty == 8 { return emit_op2(out, 26, 50, 0); } // StrMap
+    if ty == 9 { return emit_op2(out, 26, 10, 0); } // SetNew
+    if ty == 10 { return emit_op2(out, 26, 14, 0); } // NoneInt
+    if ty == 11 {
+        let o = emit_op1(out, 2, zero_k);
+        return emit_op2(o, 26, 16, 1); // Ok(0)
+    }
+    if ty >= 100000 {
+        let r = (ty - 100000) / 1000;
+        let col = a::imod(ty - 100000, 1000);
+        let mut o = out;
+        let mut i = 0;
+        while i < r * col {
+            o = emit_op1(o, 2, fzero_k);
+            i = i + 1;
+        }
+        return emit_op2(o, 15, r, col);
+    }
+    return emit_op1(out, 2, zero_k);
+}
+
+// Emit a real MNBC v1..18 binary image from typed MIR.
+pub fn emit_mnbc(mir: Vec<i64>) -> Vec<u8> {
+    let fcount = mr::fn_count(mir);
+    let entry = mr::entry_fn(mir);
+    let fbase = mr::fn_base(mir);
+    let bbase = mr::bb_base(mir);
+    let ibase = mr::inst_base(mir);
+    let exbase = mr::extra_base(mir);
+
+    // Build constant pool: 0=i64(0), 1=f64(0.0), 2=bool(false), 3=bool(true), 4=str(""),
+    // followed by MIR string constants, then discovered i64/f64 constants.
+    let mut const_kinds: Vec<i64> = c::vector([1, 2, 3, 3, 4]);
+    let mut const_vals: Vec<i64> = c::vector([0, 0, 0, 1, 0]);
+    let mut const_str_bytes: Vec<u8> = c::byte_vec();
+    let mut const_str_offs: Vec<i64> = c::vector([0, 0]); // entry 4 = ""
+    let mut i64_map: Map<i64, i64> = c::map();
+    let mut f64_map: Map<i64, i64> = c::map();
+    let mut str_cid: Map<i64, i64> = c::map();
+    i64_map = c::put(i64_map, 0, 0);
+    f64_map = c::put(f64_map, 0, 1);
+
+    let scount = mr::str_count(mir);
+    let mut si = 0;
+    while si < scount {
+        let sb = mr::get_str_bytes(mir, si);
+        let cid = c::len(const_kinds);
+        let soff = c::len(const_str_bytes);
+        const_str_bytes = c::append(const_str_bytes, sb);
+        const_kinds = c::push(const_kinds, 4);
+        const_vals = c::push(const_vals, c::len(const_str_offs) / 2);
+        const_str_offs = c::push(const_str_offs, soff);
+        const_str_offs = c::push(const_str_offs, c::len(sb));
+        str_cid = c::put(str_cid, si, cid);
+        si = si + 1;
+    }
+
+    let mut version = 10; // AssignAt / BindAt / comparisons used widely
+    let mut fns_bin: Vec<u8> = c::byte_vec();
+    let mut fi = 0;
+    while fi < fcount {
+        let fb = fbase + fi * 8;
+        let pc = a::gi(mir, fb + 1);
+        let pty_off = a::gi(mir, fb + 2);
+        let ret_ty = a::gi(mir, fb + 3);
+        let lcnt = a::gi(mir, fb + 4);
+        let bb_start = a::gi(mir, fb + 5);
+        let bb_cnt = a::gi(mir, fb + 6);
+        version = bump_ty_version(version, ret_ty);
+
+        // Determine static slot types for non-param locals from defining instructions.
+        let mut slot_ty: Map<i64, i64> = c::map();
+        let mut pi = 0;
+        while pi < pc {
+            let pty = a::gi(mir, exbase + pty_off + pi);
+            version = bump_ty_version(version, pty);
+            slot_ty = c::put(slot_ty, pi, pty);
+            pi = pi + 1;
+        }
+        let mut bi = 0;
+        while bi < bb_cnt {
+            let bo = bbase + (bb_start + bi) * 6;
+            let ist = a::gi(mir, bo);
+            let icn = a::gi(mir, bo + 1);
+            let mut k = 0;
+            while k < icn {
+                let io = ibase + (ist + k) * 6;
+                let op = a::gi(mir, io);
+                let dst = a::gi(mir, io + 1);
+                let a0 = a::gi(mir, io + 2);
+                let ty = a::gi(mir, io + 5);
+                if op == 1 {
+                    if e::unwrap_or(c::lookup(i64_map, a0), -1) < 0 {
+                        let cid = c::len(const_kinds);
+                        i64_map = c::put(i64_map, a0, cid);
+                        const_kinds = c::push(const_kinds, 1);
+                        const_vals = c::push(const_vals, a0);
+                    }
+                    slot_ty = c::put(slot_ty, dst, 1);
+                } else if op == 4 {
+                    if e::unwrap_or(c::lookup(f64_map, a0), -1) < 0 {
+                        let cid = c::len(const_kinds);
+                        f64_map = c::put(f64_map, a0, cid);
+                        const_kinds = c::push(const_kinds, 2);
+                        const_vals = c::push(const_vals, a0);
+                    }
+                    slot_ty = c::put(slot_ty, dst, 2);
+                } else if op == 2 {
+                    slot_ty = c::put(slot_ty, dst, 3);
+                } else if op == 3 {
+                    slot_ty = c::put(slot_ty, dst, 4);
+                } else if op == 5 || op == 10 || op == 11 || op == 12 || op == 13 || op == 14 {
+                    slot_ty = c::put(slot_ty, dst, ty);
+                    version = bump_ty_version(version, ty);
+                } else if op >= 15 && op <= 21 {
+                    slot_ty = c::put(slot_ty, dst, 3);
+                    if op == 17 || op == 18 || op == 19 || op == 21 {
+                        if version < 13 { version = 13; }
+                    }
+                } else if op == 22 { slot_ty = c::put(slot_ty, dst, 2); }
+                else if op == 23 { slot_ty = c::put(slot_ty, dst, 1); }
+                else if op == 32 {
+                    version = bump_builtin_version(version, a0);
+                    let mut rty = 1;
+                    if a0 == 1 || a0 == 5 { rty = 5; }
+                    else if a0 == 51 || a0 == 52 || a0 == 54 || a0 == 56 { rty = 6; }
+                    else if a0 == 2 || a0 == 58 || a0 == 59 || a0 == 60 { rty = ty; }
+                    else if a0 == 3 || a0 == 9 || a0 == 13 || a0 == 14 || a0 == 28 || a0 == 49 { rty = 10; }
+                    else if a0 == 7 { rty = 7; }
+                    else if a0 == 50 { rty = 8; }
+                    else if a0 == 8 { rty = ty; }
+                    else if a0 == 10 || a0 == 11 { rty = 9; }
+                    else if a0 == 16 || a0 == 17 || a0 == 27 { rty = 11; }
+                    else if a0 == 12 || a0 == 18 || a0 == 26 || a0 == 35 || a0 == 36 || a0 == 37
+                        || a0 == 40 || a0 == 57 || a0 == 61 || a0 == 62 || a0 == 63 { rty = 3; }
+                    else if a0 == 23 || a0 == 32 || a0 == 33 || a0 == 34 || a0 == 45 { rty = 2; }
+                    else if a0 == 39 || a0 == 53 { rty = 4; }
+                    slot_ty = c::put(slot_ty, dst, rty);
+                    version = bump_ty_version(version, rty);
+                } else if op == 30 {
+                    let t_fb = fbase + a0 * 8;
+                    slot_ty = c::put(slot_ty, dst, a::gi(mir, t_fb + 3));
+                } else if op == 41 {
+                    slot_ty = c::put(slot_ty, dst, 5);
+                } else if op == 33 || op == 34 || op == 35 || op == 36 || op == 37 {
+                    slot_ty = c::put(slot_ty, dst, ty);
+                }
+                k = k + 1;
+            }
+            bi = bi + 1;
+        }
+
+        // Write function signature.
+        fns_bin = a::push_u32_le(fns_bin, pc);
+        pi = 0;
+        while pi < pc {
+            fns_bin = push_mnbc_type(fns_bin, a::gi(mir, exbase + pty_off + pi));
+            pi = pi + 1;
+        }
+        fns_bin = push_mnbc_type(fns_bin, ret_ty);
+        fns_bin = a::push_u32_le(fns_bin, bb_cnt);
+
+        // Emit each basic block.
+        bi = 0;
+        while bi < bb_cnt {
+            let bo = bbase + (bb_start + bi) * 6;
+            let ist = a::gi(mir, bo);
+            let icn = a::gi(mir, bo + 1);
+            let top = a::gi(mir, bo + 2);
+            let ta = a::gi(mir, bo + 3);
+            let tb = a::gi(mir, bo + 4);
+            let tc = a::gi(mir, bo + 5);
+
+            let mut blk: Vec<u8> = c::byte_vec();
+            let mut blk_insts = 0;
+            // In entry block bb0, initialize all non-param local slots cleanly so verify_definite_locals passes.
+            if bi == 0 {
+                let mut sl = pc;
+                while sl < lcnt {
+                    let sty = e::unwrap_or(c::lookup(slot_ty, sl), 1);
+                    if sty == 5 {
+                        blk = emit_op2(blk, 26, 0, 0);
+                        blk = emit_op2(blk, 26, 1, 1);
+                        blk = emit_op1(blk, 34, sl);
+                        blk_insts = blk_insts + 3;
+                    } else if sty == 11 {
+                        blk = emit_op1(blk, 2, 0);
+                        blk = emit_op2(blk, 26, 16, 1);
+                        blk = emit_op1(blk, 34, sl);
+                        blk_insts = blk_insts + 3;
+                    } else if sty >= 100000 {
+                        let r = (sty - 100000) / 1000;
+                        let col = a::imod(sty - 100000, 1000);
+                        let mut ci = 0;
+                        while ci < r * col {
+                            blk = emit_op1(blk, 2, 1);
+                            blk_insts = blk_insts + 1;
+                            ci = ci + 1;
+                        }
+                        blk = emit_op2(blk, 15, r, col);
+                        blk = emit_op1(blk, 34, sl);
+                        blk_insts = blk_insts + 2;
+                    } else {
+                        blk = emit_default_for_ty(blk, sty, 0, 1, 2, 4);
+                        blk = emit_op1(blk, 34, sl);
+                        blk_insts = blk_insts + 2;
+                    }
+                    sl = sl + 1;
+                }
+            }
+
+            let mut k = 0;
+            while k < icn {
+                let io = ibase + (ist + k) * 6;
+                let op = a::gi(mir, io);
+                let dst = a::gi(mir, io + 1);
+                let a0 = a::gi(mir, io + 2);
+                let a1 = a::gi(mir, io + 3);
+                let a2 = a::gi(mir, io + 4);
+                let ty = a::gi(mir, io + 5);
+                if op == 1 {
+                    let cid = e::unwrap_or(c::lookup(i64_map, a0), 0);
+                    blk = emit_op1(blk, 2, cid); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 2;
+                } else if op == 2 {
+                    let mut cid = 2; if a0 != 0 { cid = 3; }
+                    blk = emit_op1(blk, 2, cid); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 2;
+                } else if op == 3 {
+                    let cid = e::unwrap_or(c::lookup(str_cid, a0), 4);
+                    blk = emit_op1(blk, 2, cid); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 2;
+                } else if op == 4 {
+                    let cid = e::unwrap_or(c::lookup(f64_map, a0), 1);
+                    blk = emit_op1(blk, 2, cid); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 2;
+                } else if op == 5 || op == 6 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 2;
+                } else if op == 10 || op == 11 || op == 12 || op == 13 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op1(blk, 3, a1);
+                    blk = emit_op(blk, op); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 4;
+                } else if op == 14 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op(blk, 7); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 3;
+                } else if op == 15 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op(blk, 19); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 3;
+                } else if op >= 16 && op <= 21 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op1(blk, 3, a1);
+                    let mut m_op = 17;
+                    if op == 16 { m_op = 18; }
+                    else if op == 17 { m_op = 49; }
+                    else if op == 18 { m_op = 50; }
+                    else if op == 19 { m_op = 51; }
+                    else if op == 21 { m_op = 52; }
+                    blk = emit_op(blk, m_op); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 4;
+                } else if op == 22 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op(blk, 9); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 3;
+                } else if op == 23 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op(blk, 8); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 3;
+                } else if op == 30 {
+                    let mut ai = 0;
+                    while ai < a2 {
+                        blk = emit_op1(blk, 3, a::gi(mir, exbase + a1 + ai));
+                        blk_insts = blk_insts + 1;
+                        ai = ai + 1;
+                    }
+                    blk = emit_op2(blk, 16, a0, 0);
+                    blk = emit_op1(blk, 48, dst);
+                    blk_insts = blk_insts + 2;
+                } else if op == 31 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op(blk, 6); blk_insts = blk_insts + 2;
+                } else if op == 32 {
+                    let mut ai = 0;
+                    while ai < a2 {
+                        blk = emit_op1(blk, 3, a::gi(mir, exbase + a1 + ai));
+                        blk_insts = blk_insts + 1;
+                        ai = ai + 1;
+                    }
+                    blk = emit_op2(blk, 26, a0, a2);
+                    blk = emit_op1(blk, 48, dst);
+                    blk_insts = blk_insts + 2;
+                } else if op == 33 {
+                    let mut ai = 0;
+                    while ai < a0 * a1 {
+                        blk = emit_op1(blk, 3, a::gi(mir, exbase + a2 + ai));
+                        blk_insts = blk_insts + 1;
+                        ai = ai + 1;
+                    }
+                    blk = emit_op2(blk, 15, a0, a1);
+                    blk = emit_op1(blk, 48, dst);
+                    blk_insts = blk_insts + 2;
+                } else if op == 34 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op1(blk, 3, a1);
+                    blk = emit_op(blk, 14); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 4;
+                } else if op == 35 || op == 36 || op == 37 {
+                    blk = emit_op1(blk, 3, a0); blk = emit_op1(blk, 3, a1);
+                    let mut m_op = 10;
+                    if op == 36 { m_op = 11; } else if op == 37 { m_op = 12; }
+                    blk = emit_op(blk, m_op); blk = emit_op1(blk, 48, dst); blk_insts = blk_insts + 4;
+                } else if op == 41 {
+                    let mut ai = 0;
+                    while ai < a1 {
+                        blk = emit_op1(blk, 3, a::gi(mir, exbase + a0 + ai));
+                        blk_insts = blk_insts + 1;
+                        ai = ai + 1;
+                    }
+                    blk = emit_op2(blk, 26, 0, a1);
+                    blk = emit_op2(blk, 26, 1, 1);
+                    blk = emit_op1(blk, 48, dst);
+                    blk_insts = blk_insts + 3;
+                } else if op == 42 {
+                    blk = emit_op1(blk, 3, a0);
+                    blk = emit_op2(blk, 26, 29, 1);
+                    blk = emit_op(blk, 5);
+                    blk_insts = blk_insts + 3;
+                } else if op == 43 {
+                    blk = emit_op1(blk, 3, a0);
+                    blk = emit_op2(blk, 26, 55, 1);
+                    blk = emit_op(blk, 5);
+                    blk_insts = blk_insts + 3;
+                }
+                k = k + 1;
+            }
+            // Terminator.
+            if top == 0 {
+                blk = emit_op1(blk, 21, ta - bb_start);
+                blk_insts = blk_insts + 1;
+            } else if top == 1 {
+                blk = emit_op1(blk, 3, ta);
+                blk = emit_op2(blk, 22, tb - bb_start, tc - bb_start);
+                blk_insts = blk_insts + 2;
+            } else if top == 2 {
+                blk = emit_op1(blk, 3, ta);
+                blk = emit_op(blk, 23);
+                blk_insts = blk_insts + 2;
+            } else {
+                blk = emit_op(blk, 24);
+                blk_insts = blk_insts + 1;
+            }
+            fns_bin = a::push_u32_le(fns_bin, blk_insts);
+            fns_bin = c::append(fns_bin, blk);
+            bi = bi + 1;
+        }
+        fi = fi + 1;
+    }
+
+    let mut out: Vec<u8> = c::bytes(c::vector([77, 78, 66, 67, version, 0]));
+    out = a::push_u32_le(out, entry);
+    let ccnt = c::len(const_kinds);
+    out = a::push_u32_le(out, ccnt);
+    let mut ci = 0;
+    while ci < ccnt {
+        let ck = a::gi(const_kinds, ci);
+        let cv = a::gi(const_vals, ci);
+        out = c::push(out, ck);
+        if ck == 1 || ck == 2 {
+            out = a::push_u64_le(out, cv);
+        } else if ck == 3 {
+            out = c::push(out, cv);
+        } else {
+            let so = a::gi(const_str_offs, cv * 2);
+            let sl = a::gi(const_str_offs, cv * 2 + 1);
+            out = a::push_u32_le(out, sl);
+            out = c::append(out, c::slice(const_str_bytes, so, so + sl));
+        }
+        ci = ci + 1;
+    }
+    out = a::push_u32_le(out, fcount);
+    out = c::append(out, fns_bin);
+    return out;
+}
+
+// Verify an MNBC binary image. Returns 0 if valid, or positive error code:
+//   1=bad magic/version, 2=truncated/trailing, 3=bad constant/utf8, 4=bad type,
+//   5=bad opcode/operand, 6=bad entry/target/arity, 7=version mismatch.
+pub fn verify_mnbc(bytes: Vec<u8>) -> i64 {
+    let n = c::len(bytes);
+    if n < 18 { return 1; }
+    if a::gu(bytes, 0) != 77 || a::gu(bytes, 1) != 78 || a::gu(bytes, 2) != 66 || a::gu(bytes, 3) != 67 {
+        return 1;
+    }
+    let ver = a::gu(bytes, 4);
+    if ver < 1 || ver > 18 || a::gu(bytes, 5) != 0 { return 1; }
+    let entry = a::read_u32_le(bytes, 6);
+    let ccnt = a::read_u32_le(bytes, 10);
+    let mut pos = 14;
+    let mut ci = 0;
+    while ci < ccnt {
+        if pos >= n { return 2; }
+        let ck = a::gu(bytes, pos); pos = pos + 1;
+        if ck == 1 || ck == 2 {
+            if pos + 8 > n { return 2; }
+            pos = pos + 8;
+        } else if ck == 3 {
+            if pos + 1 > n { return 2; }
+            let bv = a::gu(bytes, pos);
+            if bv != 0 && bv != 1 { return 3; }
+            pos = pos + 1;
+        } else if ck == 4 {
+            if pos + 4 > n { return 2; }
+            let sl = a::read_u32_le(bytes, pos); pos = pos + 4;
+            if pos + sl > n { return 2; }
+            let mut up = pos;
+            while up < pos + sl {
+                let dec = u::decode_utf8(bytes, up);
+                if a::gi(dec, 2) != 0 { return 3; }
+                up = a::gi(dec, 1);
+            }
+            pos = pos + sl;
+        } else {
+            return 3;
+        }
+        ci = ci + 1;
+    }
+    if pos + 4 > n { return 2; }
+    let fcnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+    if entry >= fcnt { return 6; }
+    let mut fi = 0;
+    let mut req_ver = 1;
+    while fi < fcnt {
+        if pos + 4 > n { return 2; }
+        let pcnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+        let mut pi = 0;
+        while pi <= pcnt {
+            if pos >= n { return 2; }
+            let tt = a::gu(bytes, pos); pos = pos + 1;
+            if tt == 5 || tt == 24 || tt == 25 {
+                if pos + 8 > n { return 2; }
+                pos = pos + 8;
+                if tt >= 24 && req_ver < 11 { req_ver = 11; }
+            } else if tt == 6 || tt == 12 {
+                if pos + 4 > n { return 2; }
+                pos = pos + 4;
+                if req_ver < 2 { req_ver = 2; }
+            } else if tt == 26 {
+                if req_ver < 14 { req_ver = 14; }
+            } else if tt == 27 {
+                if req_ver < 15 { req_ver = 15; }
+            } else if tt > 27 {
+                return 4;
+            }
+            pi = pi + 1;
+        }
+        if pos + 4 > n { return 2; }
+        let bcnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+        if bcnt == 0 { return 6; }
+        let mut bi = 0;
+        while bi < bcnt {
+            if pos + 4 > n { return 2; }
+            let icnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+            if icnt == 0 { return 6; }
+            let mut ii = 0;
+            while ii < icnt {
+                if pos + 9 > n { return 2; }
+                pos = pos + 8; // skip span start/end
+                let op = a::gu(bytes, pos); pos = pos + 1;
+                if op == 1 || op == 2 || op == 3 || op == 21 || op == 30 || op == 34 || op == 35 || op == 37 || op == 48 {
+                    if pos + 4 > n { return 2; }
+                    let arg = a::read_u32_le(bytes, pos); pos = pos + 4;
+                    if op == 2 && arg >= ccnt { return 5; }
+                    if op == 21 && arg >= bcnt { return 6; }
+                    if op == 48 && req_ver < 10 { req_ver = 10; }
+                } else if op == 15 || op == 16 || op == 22 || op == 25 || op == 26 {
+                    if pos + 8 > n { return 2; }
+                    let a0 = a::read_u32_le(bytes, pos);
+                    let a1 = a::read_u32_le(bytes, pos + 4);
+                    pos = pos + 8;
+                    if op == 16 && a0 >= fcnt { return 6; }
+                    if op == 22 && (a0 >= bcnt || a1 >= bcnt) { return 6; }
+                    if op == 26 {
+                        if a0 > 66 { return 5; }
+                        req_ver = bump_builtin_version(req_ver, a0);
+                    }
+                } else if op == 27 || op == 28 || op == 31 || op == 32 {
+                    let mut nwords = 3;
+                    if op == 27 && ver < 5 { nwords = 2; }
+                    if pos + nwords * 4 > n { return 2; }
+                    pos = pos + nwords * 4;
+                } else if op == 49 || op == 50 || op == 51 || op == 52 || op == 53 {
+                    if req_ver < 13 { req_ver = 13; }
+                } else if op > 53 {
+                    return 5;
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        fi = fi + 1;
+    }
+    if pos != n { return 2; }
+    if req_ver > ver { return 7; }
+    return 0;
+}
+
+pub fn disasm_mnbc(bytes: Vec<u8>) -> Vec<u8> {
+    let vres = verify_mnbc(bytes);
+    if vres != 0 {
+        return a::str_to_bytes("INVALID MNBC\n");
+    }
+    let ver = a::gu(bytes, 4);
+    let entry = a::read_u32_le(bytes, 6);
+    let ccnt = a::read_u32_le(bytes, 10);
+    let mut out = a::str_to_bytes("MNBC v");
+    out = c::append(out, a::int_to_bytes(ver));
+    out = a::bytes_push_str(out, " entry=fn");
+    out = c::append(out, a::int_to_bytes(entry));
+    out = a::bytes_push_str(out, " consts=");
+    out = c::append(out, a::int_to_bytes(ccnt));
+    out = c::push(out, 10);
+    let mut pos = 14;
+    let mut ci = 0;
+    while ci < ccnt {
+        let ck = a::gu(bytes, pos); pos = pos + 1;
+        if ck == 1 || ck == 2 { pos = pos + 8; }
+        else if ck == 3 { pos = pos + 1; }
+        else { let sl = a::read_u32_le(bytes, pos); pos = pos + 4 + sl; }
+        ci = ci + 1;
+    }
+    let fcnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+    let mut fi = 0;
+    while fi < fcnt {
+        out = a::bytes_push_str(out, "fn");
+        out = c::append(out, a::int_to_bytes(fi));
+        out = a::bytes_push_str(out, ":\n");
+        let pcnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+        let mut pi = 0;
+        while pi <= pcnt {
+            let tt = a::gu(bytes, pos); pos = pos + 1;
+            if tt == 5 || tt == 24 || tt == 25 { pos = pos + 8; }
+            else if tt == 6 || tt == 12 { pos = pos + 4; }
+            pi = pi + 1;
+        }
+        let bcnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+        let mut bi = 0;
+        while bi < bcnt {
+            out = a::bytes_push_str(out, "  bb");
+            out = c::append(out, a::int_to_bytes(bi));
+            out = a::bytes_push_str(out, ":\n");
+            let icnt = a::read_u32_le(bytes, pos); pos = pos + 4;
+            let mut ii = 0;
+            while ii < icnt {
+                pos = pos + 8;
+                let op = a::gu(bytes, pos); pos = pos + 1;
+                out = a::bytes_push_str(out, "    op ");
+                out = c::append(out, a::int_to_bytes(op));
+                if op == 1 || op == 2 || op == 3 || op == 21 || op == 30 || op == 34 || op == 35 || op == 37 || op == 48 {
+                    let arg = a::read_u32_le(bytes, pos); pos = pos + 4;
+                    out = c::push(out, 32);
+                    out = c::append(out, a::int_to_bytes(arg));
+                } else if op == 15 || op == 16 || op == 22 || op == 25 || op == 26 {
+                    let a0 = a::read_u32_le(bytes, pos);
+                    let a1 = a::read_u32_le(bytes, pos + 4);
+                    pos = pos + 8;
+                    out = c::push(out, 32); out = c::append(out, a::int_to_bytes(a0));
+                    out = c::push(out, 32); out = c::append(out, a::int_to_bytes(a1));
+                } else if op == 27 || op == 28 || op == 31 || op == 32 {
+                    let mut nwords = 3;
+                    if op == 27 && ver < 5 { nwords = 2; }
+                    pos = pos + nwords * 4;
+                }
+                out = c::push(out, 10);
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        fi = fi + 1;
+    }
+    return out;
+}

@@ -1,0 +1,24 @@
+module std::random;
+
+pub fn next_seed(state: i64) -> i64 {
+    // Deterministic LCG step staying well within positive signed 63-bit bounds.
+    let m = 2147483647;
+    let mut s = state;
+    if s < 0 { s = 0 - s; }
+    let q = s / 44488;
+    let r = s - q * 44488;
+    let mut next = 48271 * r - 3399 * q;
+    if next <= 0 { next = next + m; }
+    return next;
+}
+pub fn range_i64(state: i64, lo: i64, hi: i64) -> i64 {
+    if hi <= lo { return lo; }
+    let span = hi - lo;
+    let q = state / span;
+    let rem = state - q * span;
+    if rem < 0 { return lo + rem + span; }
+    return lo + rem;
+}
+pub fn os_entropy() -> i64 {
+    return std::random::entropy_i64();
+}
