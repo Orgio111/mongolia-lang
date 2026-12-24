@@ -84,12 +84,14 @@ pub fn builtin_id(full: string) -> i64 {
     if full == "std::collections::set_at" { return 58; }
     if full == "std::collections::append" { return 59; }
     if full == "std::collections::slice" { return 60; }
-    if full == "std::fs::exists" { return 61; }
-    if full == "std::fs::remove" { return 62; }
-    if full == "std::fs::mkdir" { return 63; }
-    if full == "std::time::monotonic_ns" { return 64; }
-    if full == "std::time::unix_ms" { return 65; }
-    if full == "std::random::entropy_i64" { return 66; }
+    if full == "std::fs::exists" || full == "std::fs::file_exists" { return 61; }
+    if full == "std::fs::remove" || full == "std::fs::remove_file" { return 62; }
+    if full == "std::fs::mkdir" || full == "std::fs::ensure_dir" { return 63; }
+    if full == "std::io::read_file" || full == "std::fs::read_bytes" { return 56; }
+    if full == "std::io::write_file" || full == "std::fs::write_bytes" { return 57; }
+    if full == "std::time::monotonic_ns" || full == "std::time::now_ns" { return 64; }
+    if full == "std::time::unix_ms" || full == "std::time::now_ms" { return 65; }
+    if full == "std::random::entropy_i64" || full == "std::random::os_entropy" { return 66; }
     return -1;
 }
 
