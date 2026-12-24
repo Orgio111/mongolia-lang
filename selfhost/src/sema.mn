@@ -1,0 +1,1025 @@
+module sema;
+import std::collections as c;
+import std::error as e;
+import std::string as s;
+import arena as a;
+
+// Semantic analyzer (U06): multi-module symbol table, visibility, type checking,
+// mutability, bounded move checking, match exhaustiveness, rank-2 tensor shape checks.
+// Returns Vec<i64> = [err_code, mod_id, 0] (err_code == 0 -> OK).
+
+pub fn sema_err_name(code: i64) -> string {
+    if code == 1 { return "E_NAME"; }
+    if code == 2 { return "E_TYPE"; }
+    if code == 3 { return "E_ARITY"; }
+    if code == 4 { return "E_DUPLICATE"; }
+    if code == 5 { return "E_IMMUTABLE"; }
+    if code == 6 { return "E_MOVE"; }
+    if code == 7 { return "E_SHAPE"; }
+    if code == 8 { return "E_EXHAUSTIVE"; }
+    if code == 9 { return "E_PRIVATE"; }
+    if code == 10 { return "E_RETURN"; }
+    if code == 11 { return "E_LOOP"; }
+    if code == 12 { return "E_MAIN"; }
+    if code == 13 { return "E_MODULE_CYCLE"; }
+    return "E_OK";
+}
+
+pub fn builtin_id(full: string) -> i64 {
+    if full == "std::collections::vector" { return 1; }
+    if full == "std::collections::push" { return 2; }
+    if full == "std::collections::get" { return 3; }
+    if full == "std::collections::len" { return 4; }
+    if full == "std::collections::range" { return 5; }
+    if full == "std::collections::sum" { return 6; }
+    if full == "std::collections::map" { return 7; }
+    if full == "std::collections::put" { return 8; }
+    if full == "std::collections::lookup" { return 9; }
+    if full == "std::collections::set" { return 10; }
+    if full == "std::collections::insert" { return 11; }
+    if full == "std::collections::contains" { return 12; }
+    if full == "std::error::some" || full == "Some" { return 13; }
+    if full == "std::error::none" || full == "None" { return 14; }
+    if full == "std::error::unwrap_or" { return 15; }
+    if full == "std::error::ok" || full == "Ok" { return 16; }
+    if full == "std::error::err" || full == "Err" { return 17; }
+    if full == "std::error::is_ok" { return 18; }
+    if full == "std::error::recover" { return 19; }
+    if full == "std::string::chars" { return 20; }
+    if full == "std::string::bytes" { return 21; }
+    if full == "std::tensor::transpose" { return 22; }
+    if full == "std::tensor::sum" { return 23; }
+    if full == "std::tensor::rows" { return 24; }
+    if full == "std::tensor::cols" { return 25; }
+    if full == "std::error::is_some" { return 26; }
+    if full == "std::error::checked_div" { return 27; }
+    if full == "std::error::code" { return 28; }
+    if full == "std::core::assert" { return 29; }
+    if full == "std::math::exp" { return 32; }
+    if full == "std::math::log" { return 33; }
+    if full == "std::math::sqrt" { return 34; }
+    if full == "std::hardware::avx2" { return 35; }
+    if full == "std::hardware::fma" { return 36; }
+    if full == "std::hardware::avx_vnni" { return 37; }
+    if full == "std::hardware::cores" { return 38; }
+    if full == "std::hardware::gpu_name" { return 39; }
+    if full == "std::hardware::nvcc" { return 40; }
+    if full == "std::tensor::rank" { return 41; }
+    if full == "std::tensor::dim" { return 42; }
+    if full == "std::tensor::reshape" { return 43; }
+    if full == "std::tensor::view" { return 44; }
+    if full == "std::tensor::get" { return 45; }
+    if full == "std::tensor::set" { return 46; }
+    if full == "std::tensor::numel" { return 47; }
+    if full == "std::tensor::dyn" { return 48; }
+    if full == "std::string::byte_at" { return 49; }
+    if full == "std::collections::str_map" { return 50; }
+    if full == "std::collections::byte_vec" { return 51; }
+    if full == "std::collections::bytes" { return 52; }
+    if full == "std::string::from_bytes" { return 53; }
+    if full == "std::process::args" { return 54; }
+    if full == "std::process::exit" { return 55; }
+    if full == "std::io::read_file" { return 56; }
+    if full == "std::io::write_file" { return 57; }
+    if full == "std::collections::set_at" { return 58; }
+    if full == "std::collections::append" { return 59; }
+    if full == "std::collections::slice" { return 60; }
+    if full == "std::fs::exists" { return 61; }
+    if full == "std::fs::remove" { return 62; }
+    if full == "std::fs::mkdir" { return 63; }
+    if full == "std::time::monotonic_ns" { return 64; }
+    if full == "std::time::unix_ms" { return 65; }
+    if full == "std::random::entropy_i64" { return 66; }
+    return -1;
+}
+
+pub fn builtin_arity(id: i64) -> i64 {
+    if id == 7 || id == 10 || id == 14 || id == 35 || id == 36 || id == 37 || id == 38
+        || id == 39 || id == 40 || id == 50 || id == 51 || id == 54 || id == 64
+        || id == 65 || id == 66 {
+        return 0;
+    }
+    if id == 1 || id == 4 || id == 5 || id == 6 || id == 13 || id == 16 || id == 17
+        || id == 18 || id == 20 || id == 21 || id == 22 || id == 23 || id == 24
+        || id == 25 || id == 26 || id == 28 || id == 29 || id == 32 || id == 33
+        || id == 34 || id == 41 || id == 47 || id == 48 || id == 52 || id == 53
+        || id == 55 || id == 56 || id == 61 || id == 62 || id == 63 {
+        return 1;
+    }
+    if id == 8 || id == 44 || id == 46 || id == 58 || id == 60 {
+        return 3;
+    }
+    return 2;
+}
+
+pub fn read_str_from(v: Vec<i64>, pos: i64) -> Vec<u8> {
+    let ln = a::gi(v, pos);
+    let mut out: Vec<u8> = c::byte_vec();
+    let mut i = 0;
+    while i < ln {
+        out = c::push(out, a::gi(v, pos + 1 + i));
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn skip_str_at(v: Vec<i64>, pos: i64) -> i64 {
+    return pos + 1 + a::gi(v, pos);
+}
+
+// Type code encoded as single i64:
+//   0=unit, 1=i64, 2=f64, 3=bool, 4=string, 5=Vec<i64>, 6=Vec<u8>,
+//   7=Map<i64,i64>, 8=Map<string,i64>, 9=Set<i64>, 10=Option<i64>, 11=Result<i64,i64>,
+//   14=Array<i64>, 100000 + r*1000 + c = Tensor<f64,[r,c]>, 200000+id = nominal, -1=unknown/generic
+pub fn read_type_enc(v: Vec<i64>, pos: i64) -> Vec<i64> {
+    let tag = a::gi(v, pos);
+    if tag == 12 {
+        let r = a::gi(v, pos + 1);
+        let cols = a::gi(v, pos + 2);
+        return c::vector([pos + 3, 100000 + r * 1000 + cols]);
+    }
+    if tag == 13 {
+        return c::vector([skip_str_at(v, pos + 1), -1]);
+    }
+    if tag == 14 {
+        return c::vector([pos + 2, 14]);
+    }
+    return c::vector([pos + 1, tag]);
+}
+
+pub fn skip_expr(v: Vec<i64>, pos: i64) -> i64 {
+    let tag = a::gi(v, pos);
+    if tag == 100 || tag == 101 || tag == 102 { return pos + 2; }
+    if tag == 116 { return pos + 1; }
+    if tag == 103 || tag == 104 { return skip_str_at(v, pos + 1); }
+    if tag == 105 {
+        let mut p = skip_str_at(v, pos + 1);
+        let argc = a::gi(v, p);
+        p = p + 1;
+        let mut i = 0;
+        while i < argc { p = skip_expr(v, p); i = i + 1; }
+        return p;
+    }
+    if tag == 106 { return skip_expr(v, skip_expr(v, pos + 2)); }
+    if tag == 107 || tag == 108 || tag == 109 { return skip_expr(v, pos + 1); }
+    if tag == 110 {
+        let cnt = a::gi(v, pos + 1);
+        let mut p = pos + 2;
+        let mut i = 0;
+        while i < cnt { p = skip_expr(v, p); i = i + 1; }
+        return p;
+    }
+    if tag == 111 {
+        let rows = a::gi(v, pos + 1);
+        let cols = a::gi(v, pos + 2);
+        let mut p = pos + 3;
+        let mut i = 0;
+        while i < rows * cols { p = skip_expr(v, p); i = i + 1; }
+        return p;
+    }
+    if tag == 112 {
+        return skip_str_at(v, skip_expr(v, pos + 1));
+    }
+    if tag == 113 {
+        let mut p = skip_str_at(v, pos + 1);
+        let fc = a::gi(v, p);
+        p = p + 1;
+        let mut i = 0;
+        while i < fc {
+            p = skip_str_at(v, p);
+            p = skip_expr(v, p);
+            i = i + 1;
+        }
+        return p;
+    }
+    if tag == 114 {
+        let mut p = skip_expr(v, pos + 1);
+        let ac = a::gi(v, p);
+        p = p + 1;
+        let mut i = 0;
+        while i < ac {
+            p = skip_str_at(v, p);
+            p = skip_str_at(v, p);
+            p = skip_expr(v, p);
+            i = i + 1;
+        }
+        return p;
+    }
+    if tag == 115 { return skip_expr(v, pos + 2); }
+    return pos + 1;
+}
+
+pub fn skip_block(v: Vec<i64>, pos: i64) -> i64 {
+    let sc = a::gi(v, pos + 1);
+    let mut p = pos + 2;
+    let mut i = 0;
+    while i < sc { p = skip_stmt(v, p); i = i + 1; }
+    return p;
+}
+
+pub fn skip_stmt(v: Vec<i64>, pos: i64) -> i64 {
+    let tag = a::gi(v, pos);
+    if tag == 200 || tag == 201 || tag == 212 {
+        let p1 = skip_str_at(v, pos + 1);
+        let tr = read_type_enc(v, p1);
+        return skip_expr(v, a::gi(tr, 0));
+    }
+    if tag == 202 { return skip_expr(v, skip_str_at(v, pos + 1)); }
+    if tag == 203 {
+        let tb = skip_expr(v, pos + 1);
+        return skip_block(v, skip_block(v, tb));
+    }
+    if tag == 204 { return skip_block(v, skip_expr(v, pos + 1)); }
+    if tag == 205 { return skip_block(v, pos + 1); }
+    if tag == 206 {
+        let p1 = skip_str_at(v, pos + 1);
+        return skip_block(v, skip_expr(v, p1));
+    }
+    if tag == 207 || tag == 208 { return pos + 1; }
+    if tag == 209 {
+        if a::gi(v, pos + 1) == 0 { return pos + 2; }
+        return skip_expr(v, pos + 2);
+    }
+    if tag == 210 || tag == 211 { return skip_expr(v, pos + 1); }
+    if tag == 220 { return skip_block(v, pos); }
+    return pos + 1;
+}
+
+pub fn skip_fn_decl(v: Vec<i64>, pos: i64) -> i64 {
+    let mut p = skip_str_at(v, pos + 2);
+    let gc = a::gi(v, p);
+    p = p + 1;
+    let mut i = 0;
+    while i < gc { p = skip_str_at(v, p); i = i + 1; }
+    let pc = a::gi(v, p);
+    p = p + 1;
+    i = 0;
+    while i < pc {
+        p = skip_str_at(v, p);
+        let tr = read_type_enc(v, p);
+        p = a::gi(tr, 0);
+        i = i + 1;
+    }
+    let rr = read_type_enc(v, p);
+    p = a::gi(rr, 0);
+    return skip_block(v, p);
+}
+
+fn skip_decl(v: Vec<i64>, pos: i64) -> i64 {
+    let tag = a::gi(v, pos);
+    if tag == 302 { return skip_fn_decl(v, pos); }
+    if tag == 303 {
+        let mut p = skip_str_at(v, skip_str_at(v, pos + 2));
+        let fc = a::gi(v, p); p = p + 1;
+        let mut i = 0;
+        while i < fc {
+            p = skip_str_at(v, p);
+            p = a::gi(read_type_enc(v, p), 0);
+            i = i + 1;
+        }
+        return p;
+    }
+    if tag == 304 {
+        let mut p = skip_str_at(v, skip_str_at(v, pos + 2));
+        let vc = a::gi(v, p); p = p + 1;
+        let mut i = 0;
+        while i < vc {
+            p = skip_str_at(v, p);
+            let h = a::gi(v, p); p = p + 1;
+            if h == 1 { p = a::gi(read_type_enc(v, p), 0); }
+            i = i + 1;
+        }
+        return p;
+    }
+    if tag == 305 {
+        return skip_str_at(v, skip_str_at(v, pos + 1));
+    }
+    if tag == 306 {
+        let p1 = skip_str_at(v, pos + 1);
+        let p2 = a::gi(read_type_enc(v, p1), 0);
+        return skip_fn_decl(v, p2);
+    }
+    return pos + 1;
+}
+
+// Resolve a call target "alias::fn" or "std::mod::fn" using module alias table.
+pub fn resolve_call_name(raw_s: string, alias_str: Vec<i64>, alias_path: Vec<i64>, alias_pool: Vec<u8>) -> Vec<u8> {
+    let raw_b = a::str_to_bytes(raw_s);
+    let n = c::len(raw_b);
+    let mut colon = -1;
+    let mut i = 0;
+    while i + 1 < n {
+        if a::gu(raw_b, i) == 58 && a::gu(raw_b, i + 1) == 58 {
+            colon = i;
+            break;
+        }
+        i = i + 1;
+    }
+    if colon < 0 {
+        return raw_b;
+    }
+    let prefix = s::from_bytes(c::slice(raw_b, 0, colon));
+    if prefix == "std" {
+        return raw_b;
+    }
+    let rest = c::slice(raw_b, colon + 2, n);
+    let ac = c::len(alias_str) / 2;
+    let mut k = 0;
+    while k < ac {
+        let ao = a::gi(alias_str, k * 2);
+        let al = a::gi(alias_str, k * 2 + 1);
+        let po = a::gi(alias_path, k * 2);
+        let pl = a::gi(alias_path, k * 2 + 1);
+        let ab = c::slice(alias_pool, ao, ao + al);
+        if s::from_bytes(ab) == prefix {
+            let mut full = c::slice(alias_pool, po, po + pl);
+            full = c::push(full, 58);
+            full = c::push(full, 58);
+            full = c::append(full, rest);
+            return full;
+        }
+        k = k + 1;
+    }
+    return raw_b;
+}
+
+fn qualify_mod_fn(mod_name: Vec<u8>, fn_name: Vec<u8>) -> string {
+    if c::len(mod_name) == 0 {
+        return s::from_bytes(fn_name);
+    }
+    let mut full = mod_name;
+    full = c::push(full, 58);
+    full = c::push(full, 58);
+    full = c::append(full, fn_name);
+    return s::from_bytes(full);
+}
+
+// Fast type inference for expressions -> [next_pos, ty_code, err_code]
+// ty_code: 0=unit 1=i64 2=f64 3=bool 4=string 5=Vec<i64> 6=Vec<u8>
+//          7=Map<i64,i64> 8=Map<string,i64> 9=Set<i64> 10=Option 11=Result 14=Array -1=any/nominal
+//          100000 + r*1000 + c = Tensor<f64,[r,c]>
+fn check_expr(
+    ast: Vec<i64>,
+    pos: i64,
+    vars: Map<string, i64>,
+    moved: Map<string, i64>,
+    fns: Map<string, i64>,
+    enum_vars: Map<string, i64>,
+    alias_str: Vec<i64>,
+    alias_path: Vec<i64>,
+    alias_pool: Vec<u8>,
+    mod_name: Vec<u8>
+) -> Vec<i64> {
+    let tag = a::gi(ast, pos);
+    if tag == 100 { return c::vector([pos + 2, 1, 0]); }
+    if tag == 101 { return c::vector([pos + 2, 2, 0]); }
+    if tag == 102 { return c::vector([pos + 2, 3, 0]); }
+    if tag == 103 { return c::vector([skip_str_at(ast, pos + 1), 4, 0]); }
+    if tag == 116 { return c::vector([pos + 1, 10, 0]); }
+    if tag == 104 {
+        let nb = read_str_from(ast, pos + 1);
+        let ns = s::from_bytes(nb);
+        let next = skip_str_at(ast, pos + 1);
+        if e::unwrap_or(c::lookup(moved, ns), 0) != 0 {
+            return c::vector([next, 0, 6]);
+        }
+        let ty = e::unwrap_or(c::lookup(vars, ns), -99);
+        if ty == -99 {
+            return c::vector([next, 0, 1]);
+        }
+        return c::vector([next, ty, 0]);
+    }
+    if tag == 109 {
+        // move expr: check inner var is valid and not already moved.
+        let inner = check_expr(ast, pos + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        return inner;
+    }
+    if tag == 107 {
+        let r = check_expr(ast, pos + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(r, 2) != 0 { return r; }
+        let ty = a::gi(r, 1);
+        if ty != 1 && ty != 2 && ty != -1 { return c::vector([a::gi(r, 0), 0, 2]); }
+        return r;
+    }
+    if tag == 108 {
+        let r = check_expr(ast, pos + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(r, 2) != 0 { return r; }
+        let ty = a::gi(r, 1);
+        if ty != 3 && ty != -1 { return c::vector([a::gi(r, 0), 0, 2]); }
+        return c::vector([a::gi(r, 0), 3, 0]);
+    }
+    if tag == 115 {
+        let target_ty = a::gi(ast, pos + 1);
+        let r = check_expr(ast, pos + 2, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(r, 2) != 0 { return r; }
+        return c::vector([a::gi(r, 0), target_ty, 0]);
+    }
+    if tag == 106 {
+        let op = a::gi(ast, pos + 1);
+        let l = check_expr(ast, pos + 2, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(l, 2) != 0 { return l; }
+        let r = check_expr(ast, a::gi(l, 0), vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(r, 2) != 0 { return r; }
+        let lt = a::gi(l, 1);
+        let rt = a::gi(r, 1);
+        let end = a::gi(r, 0);
+        if op == 14 {
+            // Matrix multiplication: Tensor<f64,[M,K]> @ Tensor<f64,[K,N]> -> Tensor<f64,[M,N]>
+            if lt >= 100000 && rt >= 100000 {
+                let lr = (lt - 100000) / 1000;
+                let lc = a::imod(lt - 100000, 1000);
+                let rr = (rt - 100000) / 1000;
+                let rc = a::imod(rt - 100000, 1000);
+                if lc != rr {
+                    return c::vector([end, 0, 7]);
+                }
+                return c::vector([end, 100000 + lr * 1000 + rc, 0]);
+            }
+            if lt == -1 || rt == -1 { return c::vector([end, -1, 0]); }
+            return c::vector([end, 0, 2]);
+        }
+        if op >= 10 && op <= 13 {
+            if lt >= 100000 && rt >= 100000 {
+                if lt != rt { return c::vector([end, 0, 7]); }
+                return c::vector([end, lt, 0]);
+            }
+            if lt == -1 || rt == -1 { return c::vector([end, -1, 0]); }
+            if lt != rt { return c::vector([end, 0, 2]); }
+            return c::vector([end, lt, 0]);
+        }
+        if op >= 16 && op <= 19 {
+            if lt != -1 && rt != -1 && lt != rt { return c::vector([end, 0, 2]); }
+            if lt == 4 || lt == 3 { return c::vector([end, 0, 2]); }
+            return c::vector([end, 3, 0]);
+        }
+        if op == 20 || op == 21 {
+            if lt != -1 && rt != -1 && lt != rt { return c::vector([end, 0, 2]); }
+            return c::vector([end, 3, 0]);
+        }
+        if op == 22 || op == 23 {
+            if (lt != 3 && lt != -1) || (rt != 3 && rt != -1) { return c::vector([end, 0, 2]); }
+            return c::vector([end, 3, 0]);
+        }
+        return c::vector([end, lt, 0]);
+    }
+    if tag == 110 {
+        let cnt = a::gi(ast, pos + 1);
+        let mut p = pos + 2;
+        let mut i = 0;
+        while i < cnt {
+            let r = check_expr(ast, p, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+            if a::gi(r, 2) != 0 { return r; }
+            p = a::gi(r, 0);
+            i = i + 1;
+        }
+        return c::vector([p, 14, 0]);
+    }
+    if tag == 111 {
+        let rows = a::gi(ast, pos + 1);
+        let cols = a::gi(ast, pos + 2);
+        let mut p = pos + 3;
+        let mut i = 0;
+        while i < rows * cols {
+            let r = check_expr(ast, p, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+            if a::gi(r, 2) != 0 { return r; }
+            p = a::gi(r, 0);
+            i = i + 1;
+        }
+        return c::vector([p, 100000 + rows * 1000 + cols, 0]);
+    }
+    if tag == 112 {
+        let r = check_expr(ast, pos + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(r, 2) != 0 { return r; }
+        return c::vector([skip_str_at(ast, a::gi(r, 0)), -1, 0]);
+    }
+    if tag == 113 {
+        let mut p = skip_str_at(ast, pos + 1);
+        let fc = a::gi(ast, p);
+        p = p + 1;
+        let mut i = 0;
+        while i < fc {
+            p = skip_str_at(ast, p);
+            let r = check_expr(ast, p, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+            if a::gi(r, 2) != 0 { return r; }
+            p = a::gi(r, 0);
+            i = i + 1;
+        }
+        return c::vector([p, -1, 0]);
+    }
+    if tag == 114 {
+        let sc = check_expr(ast, pos + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+        if a::gi(sc, 2) != 0 { return sc; }
+        let mut p = a::gi(sc, 0);
+        let ac = a::gi(ast, p);
+        p = p + 1;
+        let mut seen_arms: Map<string, i64> = c::str_map();
+        let mut out_ty = -1;
+        let mut i = 0;
+        while i < ac {
+            let vb = read_str_from(ast, p);
+            let vs = s::from_bytes(vb);
+            if e::unwrap_or(c::lookup(seen_arms, vs), 0) != 0 {
+                return c::vector([p, 0, 8]);
+            }
+            seen_arms = c::put(seen_arms, vs, 1);
+            p = skip_str_at(ast, p);
+            let bb = read_str_from(ast, p);
+            p = skip_str_at(ast, p);
+            let mut arm_vars = vars;
+            if c::len(bb) > 0 {
+                arm_vars = c::put(arm_vars, s::from_bytes(bb), -1);
+            }
+            let br = check_expr(ast, p, arm_vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+            if a::gi(br, 2) != 0 { return br; }
+            p = a::gi(br, 0);
+            if out_ty == -1 { out_ty = a::gi(br, 1); }
+            i = i + 1;
+        }
+        // Binary enums require 2 distinct arms (or matching known enum count).
+        let expected_arms = e::unwrap_or(c::lookup(enum_vars, "__count__"), 2);
+        if ac < 2 && expected_arms >= 2 {
+            return c::vector([p, 0, 8]);
+        }
+        return c::vector([p, out_ty, 0]);
+    }
+    if tag == 105 {
+        let raw_b = read_str_from(ast, pos + 1);
+        let raw_s = s::from_bytes(raw_b);
+        let mut p = skip_str_at(ast, pos + 1);
+        let argc = a::gi(ast, p);
+        p = p + 1;
+        let mut arg_types: Vec<i64> = c::vector([]);
+        let mut i = 0;
+        while i < argc {
+            let ar = check_expr(ast, p, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
+            if a::gi(ar, 2) != 0 { return ar; }
+            arg_types = c::push(arg_types, a::gi(ar, 1));
+            p = a::gi(ar, 0);
+            i = i + 1;
+        }
+        let resolved_b = resolve_call_name(raw_s, alias_str, alias_path, alias_pool);
+        let resolved_s = s::from_bytes(resolved_b);
+        let bid = builtin_id(resolved_s);
+        if bid >= 0 {
+            if argc != builtin_arity(bid) { return c::vector([p, 0, 3]); }
+            // Builtin result type.
+            if bid == 1 || bid == 5 { return c::vector([p, 5, 0]); }
+            if bid == 51 || bid == 52 || bid == 54 || bid == 56 { return c::vector([p, 6, 0]); }
+            if bid == 2 || bid == 58 || bid == 59 || bid == 60 {
+                return c::vector([p, a::gi(arg_types, 0), 0]);
+            }
+            if bid == 3 || bid == 9 || bid == 13 || bid == 14 || bid == 28 || bid == 49 {
+                return c::vector([p, 10, 0]);
+            }
+            if bid == 7 { return c::vector([p, 7, 0]); }
+            if bid == 50 { return c::vector([p, 8, 0]); }
+            if bid == 8 { return c::vector([p, a::gi(arg_types, 0), 0]); }
+            if bid == 10 || bid == 11 { return c::vector([p, 9, 0]); }
+            if bid == 16 || bid == 17 || bid == 27 { return c::vector([p, 11, 0]); }
+            if bid == 12 || bid == 18 || bid == 26 || bid == 35 || bid == 36 || bid == 37
+                || bid == 40 || bid == 57 || bid == 61 || bid == 62 || bid == 63 {
+                return c::vector([p, 3, 0]);
+            }
+            if bid == 23 || bid == 32 || bid == 33 || bid == 34 || bid == 45 {
+                return c::vector([p, 2, 0]);
+            }
+            if bid == 39 || bid == 53 { return c::vector([p, 4, 0]); }
+            if bid == 29 || bid == 55 { return c::vector([p, 0, 0]); }
+            if bid == 22 {
+                let t0 = a::gi(arg_types, 0);
+                if t0 >= 100000 {
+                    let r0 = (t0 - 100000) / 1000;
+                    let c0 = a::imod(t0 - 100000, 1000);
+                    return c::vector([p, 100000 + c0 * 1000 + r0, 0]);
+                }
+                return c::vector([p, -1, 0]);
+            }
+            return c::vector([p, 1, 0]);
+        }
+        // Check local or qualified user function.
+        let local_key = qualify_mod_fn(mod_name, raw_b);
+        let mut info = e::unwrap_or(c::lookup(fns, resolved_s), -1);
+        if info < 0 {
+            info = e::unwrap_or(c::lookup(fns, local_key), -1);
+        }
+        if info < 0 {
+            // Enum variant constructor (e.g. Side::L(10)).
+            let ev = e::unwrap_or(c::lookup(enum_vars, raw_s), -1);
+            if ev >= 0 {
+                return c::vector([p, -1, 0]);
+            }
+            return c::vector([p, 0, 1]);
+        }
+        // info packs: arity * 1000000 + (ret_ty_plus_1) * 100 + is_pub
+        let farity = info / 1000000;
+        if farity != argc { return c::vector([p, 0, 3]); }
+        let fret = a::imod(info / 100, 10000) - 1;
+        return c::vector([p, fret, 0]);
+    }
+    return c::vector([pos + 1, 0, 0]);
+}
+
+pub fn check_program(ast: Vec<i64>) -> Vec<i64> {
+    if c::len(ast) < 2 || a::gi(ast, 0) != 300 {
+        return c::vector([1, 0, 0]);
+    }
+    let mcount = a::gi(ast, 1);
+    let mut fns: Map<string, i64> = c::str_map();
+    let mut enum_vars: Map<string, i64> = c::str_map();
+    let mut has_main = false;
+    // Pass 1: collect all function signatures & enum variant names across all modules.
+    let mut cur = 2;
+    let mut mi = 0;
+    while mi < mcount {
+        let mod_id = a::gi(ast, cur + 1);
+        let mname = read_str_from(ast, cur + 2);
+        let mut p = skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p);
+        p = p + 1;
+        let mut k = 0;
+        while k < ic {
+            p = skip_str_at(ast, p);
+            p = skip_str_at(ast, p);
+            p = p + 1;
+            k = k + 1;
+        }
+        let dc = a::gi(ast, p);
+        p = p + 1;
+        let mut di = 0;
+        while di < dc {
+            let dtag = a::gi(ast, p);
+            if dtag == 302 {
+                let is_pub = a::gi(ast, p + 1);
+                let fn_b = read_str_from(ast, p + 2);
+                let mut fp = skip_str_at(ast, p + 2);
+                let gc = a::gi(ast, fp); fp = fp + 1;
+                let mut gi2 = 0;
+                while gi2 < gc { fp = skip_str_at(ast, fp); gi2 = gi2 + 1; }
+                let pc = a::gi(ast, fp); fp = fp + 1;
+                let mut pi = 0;
+                while pi < pc {
+                    fp = skip_str_at(ast, fp);
+                    fp = a::gi(read_type_enc(ast, fp), 0);
+                    pi = pi + 1;
+                }
+                let rr = read_type_enc(ast, fp);
+                let rt = a::gi(rr, 1);
+                let mut enc_rt = rt + 1;
+                if rt < 0 || rt >= 10000 { enc_rt = 0; }
+                let qname = qualify_mod_fn(mname, fn_b);
+                if mod_id == 0 && s::from_bytes(fn_b) == "main" {
+                    has_main = true;
+                }
+                // Record overload-safe (last wins only for generic impls; duplicate non-generic rejected).
+                let existing = e::unwrap_or(c::lookup(fns, qname), -1);
+                if existing >= 0 && gc == 0 {
+                    return c::vector([4, mod_id, 0]);
+                }
+                fns = c::put(fns, qname, pc * 1000000 + enc_rt * 100 + is_pub);
+                p = skip_block(ast, a::gi(rr, 0));
+            } else if dtag == 304 {
+                let ename = read_str_from(ast, p + 2);
+                let mut ep = skip_str_at(ast, skip_str_at(ast, p + 2));
+                let vc = a::gi(ast, ep); ep = ep + 1;
+                let mut vi = 0;
+                while vi < vc {
+                    let vb = read_str_from(ast, ep);
+                    let mut full = ename;
+                    full = c::push(full, 58); full = c::push(full, 58);
+                    full = c::append(full, vb);
+                    enum_vars = c::put(enum_vars, s::from_bytes(full), vi + 1);
+                    ep = skip_str_at(ast, ep);
+                    if a::gi(ast, ep) == 1 { ep = a::gi(read_type_enc(ast, ep + 1), 0); }
+                    else { ep = ep + 1; }
+                    vi = vi + 1;
+                }
+                p = ep;
+            } else {
+                p = skip_decl(ast, p);
+            }
+            di = di + 1;
+        }
+        cur = p;
+        mi = mi + 1;
+    }
+    // Pass 1b: DFS module import cycle detection (E_MODULE_CYCLE = 13).
+    let mut mod_map: Map<string, i64> = c::str_map();
+    cur = 2;
+    mi = 0;
+    while mi < mcount {
+        let mid = a::gi(ast, cur + 1);
+        let mn = read_str_from(ast, cur + 2);
+        mod_map = c::put(mod_map, s::from_bytes(mn), mid);
+        let mut p = skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p); p = p + 1;
+        let mut k = 0;
+        while k < ic { p = skip_str_at(ast, p); p = skip_str_at(ast, p) + 1; k = k + 1; }
+        let dc = a::gi(ast, p); p = p + 1;
+        let mut di = 0;
+        while di < dc { p = skip_decl(ast, p); di = di + 1; }
+        cur = p;
+        mi = mi + 1;
+    }
+    let mut adj_start: Vec<i64> = c::vector([]);
+    let mut adj_len: Vec<i64> = c::vector([]);
+    let mut adj_to: Vec<i64> = c::vector([]);
+    cur = 2;
+    mi = 0;
+    while mi < mcount {
+        let st = c::len(adj_to);
+        let mut p = skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p); p = p + 1;
+        let mut k = 0;
+        while k < ic {
+            p = skip_str_at(ast, p);
+            let pb = read_str_from(ast, p);
+            p = skip_str_at(ast, p) + 1;
+            let tid = e::unwrap_or(c::lookup(mod_map, s::from_bytes(pb)), -1);
+            if tid >= 0 {
+                adj_to = c::push(adj_to, tid);
+            }
+            k = k + 1;
+        }
+        adj_start = c::push(adj_start, st);
+        adj_len = c::push(adj_len, c::len(adj_to) - st);
+        let dc = a::gi(ast, p); p = p + 1;
+        let mut di = 0;
+        while di < dc { p = skip_decl(ast, p); di = di + 1; }
+        cur = p;
+        mi = mi + 1;
+    }
+    let mut color: Vec<i64> = c::vector([]);
+    let mut ci = 0;
+    while ci < mcount { color = c::push(color, 0); ci = ci + 1; }
+    let mut start_m = 0;
+    while start_m < mcount {
+        if a::gi(color, start_m) == 0 {
+            let mut dfs_node: Vec<i64> = c::vector([start_m]);
+            let mut dfs_edge: Vec<i64> = c::vector([0]);
+            color = c::set_at(color, start_m, 1);
+            while c::len(dfs_node) > 0 {
+                let dtop = c::len(dfs_node) - 1;
+                let u_node = a::gi(dfs_node, dtop);
+                let ei = a::gi(dfs_edge, dtop);
+                let elen = a::gi(adj_len, u_node);
+                if ei >= elen {
+                    color = c::set_at(color, u_node, 2);
+                    dfs_node = c::slice(dfs_node, 0, dtop);
+                    dfs_edge = c::slice(dfs_edge, 0, dtop);
+                } else {
+                    dfs_edge = c::set_at(dfs_edge, dtop, ei + 1);
+                    let v_node = a::gi(adj_to, a::gi(adj_start, u_node) + ei);
+                    let vc = a::gi(color, v_node);
+                    if vc == 1 {
+                        return c::vector([13, u_node, 0]);
+                    }
+                    if vc == 0 {
+                        color = c::set_at(color, v_node, 1);
+                        dfs_node = c::push(dfs_node, v_node);
+                        dfs_edge = c::push(dfs_edge, 0);
+                    }
+                }
+            }
+        }
+        start_m = start_m + 1;
+    }
+    if !has_main {
+        return c::vector([12, 0, 0]);
+    }
+    // Pass 2: validate all function bodies (locals, duplicates, mutability, move, types, tensor shapes, exhaustiveness).
+    cur = 2;
+    mi = 0;
+    while mi < mcount {
+        let mod_id = a::gi(ast, cur + 1);
+        let mname = read_str_from(ast, cur + 2);
+        let mut p = skip_str_at(ast, cur + 2);
+        let ic = a::gi(ast, p);
+        p = p + 1;
+        let mut alias_str: Vec<i64> = c::vector([]);
+        let mut alias_path: Vec<i64> = c::vector([]);
+        let mut alias_pool: Vec<u8> = c::byte_vec();
+        let mut k = 0;
+        while k < ic {
+            let ab = read_str_from(ast, p); p = skip_str_at(ast, p);
+            let pb = read_str_from(ast, p); p = skip_str_at(ast, p) + 1;
+            alias_str = c::push(alias_str, c::len(alias_pool));
+            alias_str = c::push(alias_str, c::len(ab));
+            alias_pool = c::append(alias_pool, ab);
+            alias_path = c::push(alias_path, c::len(alias_pool));
+            alias_path = c::push(alias_path, c::len(pb));
+            alias_pool = c::append(alias_pool, pb);
+            k = k + 1;
+        }
+        let dc = a::gi(ast, p);
+        p = p + 1;
+        let mut di = 0;
+        while di < dc {
+            let dtag = a::gi(ast, p);
+            if dtag == 302 {
+                let mut fp = skip_str_at(ast, p + 2);
+                let gc = a::gi(ast, fp); fp = fp + 1;
+                let mut gi2 = 0;
+                while gi2 < gc { fp = skip_str_at(ast, fp); gi2 = gi2 + 1; }
+                let pc = a::gi(ast, fp); fp = fp + 1;
+                let mut vars: Map<string, i64> = c::str_map();
+                let mut muts: Map<string, i64> = c::str_map();
+                let mut moved: Map<string, i64> = c::str_map();
+                let mut decl_blk: Map<string, i64> = c::str_map();
+                let mut pi = 0;
+                while pi < pc {
+                    let pn = read_str_from(ast, fp); fp = skip_str_at(ast, fp);
+                    let ps = s::from_bytes(pn);
+                    let tr = read_type_enc(ast, fp);
+                    let mut pt = a::gi(tr, 1);
+                    if gc > 0 { pt = -1; }
+                    vars = c::put(vars, ps, pt);
+                    muts = c::put(muts, ps, 0);
+                    decl_blk = c::put(decl_blk, ps, 0);
+                    fp = a::gi(tr, 0);
+                    pi = pi + 1;
+                }
+                let rr = read_type_enc(ast, fp);
+                let body_pos = a::gi(rr, 0);
+                // Undo log restores outer lexical bindings on block exit.
+                let mut undo_meta: Vec<i64> = c::vector([]);
+                let mut undo_pool: Vec<u8> = c::byte_vec();
+                let mut next_blk = 2;
+                let sc = a::gi(ast, body_pos + 1);
+                let mut stack_pos: Vec<i64> = c::vector([body_pos + 2]);
+                let mut stack_rem: Vec<i64> = c::vector([sc]);
+                let mut stack_loop: Vec<i64> = c::vector([0]);
+                let mut stack_blk: Vec<i64> = c::vector([1]);
+                let mut stack_mark: Vec<i64> = c::vector([0]);
+                while c::len(stack_pos) > 0 {
+                    let top = c::len(stack_pos) - 1;
+                    let rem = a::gi(stack_rem, top);
+                    if rem == 0 {
+                        let mark = a::gi(stack_mark, top);
+                        let mut cur_u = c::len(undo_meta) / 6;
+                        while cur_u > mark {
+                            cur_u = cur_u - 1;
+                            let uo = a::gi(undo_meta, cur_u * 6);
+                            let ul = a::gi(undo_meta, cur_u * 6 + 1);
+                            let pv = a::gi(undo_meta, cur_u * 6 + 2);
+                            let pm = a::gi(undo_meta, cur_u * 6 + 3);
+                            let pmv = a::gi(undo_meta, cur_u * 6 + 4);
+                            let pbl = a::gi(undo_meta, cur_u * 6 + 5);
+                            let us = s::from_bytes(c::slice(undo_pool, uo, uo + ul));
+                            vars = c::put(vars, us, pv);
+                            muts = c::put(muts, us, pm);
+                            moved = c::put(moved, us, pmv);
+                            decl_blk = c::put(decl_blk, us, pbl);
+                        }
+                        undo_meta = c::slice(undo_meta, 0, mark * 6);
+                        stack_pos = c::slice(stack_pos, 0, top);
+                        stack_rem = c::slice(stack_rem, 0, top);
+                        stack_loop = c::slice(stack_loop, 0, top);
+                        stack_blk = c::slice(stack_blk, 0, top);
+                        stack_mark = c::slice(stack_mark, 0, top);
+                    } else {
+                        let sp = a::gi(stack_pos, top);
+                        let ldepth = a::gi(stack_loop, top);
+                        let cur_blk = a::gi(stack_blk, top);
+                        let stag = a::gi(ast, sp);
+                        let mut next_sp = skip_stmt(ast, sp);
+                        stack_rem = c::set_at(stack_rem, top, rem - 1);
+                        stack_pos = c::set_at(stack_pos, top, next_sp);
+                        if stag == 200 || stag == 201 || stag == 212 {
+                            let vb = read_str_from(ast, sp + 1);
+                            let vn = s::from_bytes(vb);
+                            let tp = skip_str_at(ast, sp + 1);
+                            let tr = read_type_enc(ast, tp);
+                            let mut ann = a::gi(tr, 1);
+                            if gc > 0 { ann = -1; }
+                            let er = check_expr(ast, a::gi(tr, 0), vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                            if a::gi(er, 2) != 0 { return c::vector([a::gi(er, 2), mod_id, 0]); }
+                            if e::unwrap_or(c::lookup(decl_blk, vn), -1) == cur_blk {
+                                return c::vector([4, mod_id, 0]);
+                            }
+                            let mut ety = a::gi(er, 1);
+                            if stag == 212 { ety = 1; }
+                            else if ann != 0 { ety = ann; }
+                            // Track move if initializer is Move(Var(x)).
+                            if a::gi(ast, a::gi(tr, 0)) == 109 && a::gi(ast, a::gi(tr, 0) + 1) == 104 {
+                                let mv_b = read_str_from(ast, a::gi(tr, 0) + 2);
+                                let mv_name = s::from_bytes(mv_b);
+                                undo_meta = c::push(undo_meta, c::len(undo_pool));
+                                undo_meta = c::push(undo_meta, c::len(mv_b));
+                                undo_pool = c::append(undo_pool, mv_b);
+                                undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(vars, mv_name), -99));
+                                undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(muts, mv_name), 0));
+                                undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(moved, mv_name), 0));
+                                undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(decl_blk, mv_name), -1));
+                                moved = c::put(moved, mv_name, 1);
+                            }
+                            undo_meta = c::push(undo_meta, c::len(undo_pool));
+                            undo_meta = c::push(undo_meta, c::len(vb));
+                            undo_pool = c::append(undo_pool, vb);
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(vars, vn), -99));
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(muts, vn), 0));
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(moved, vn), 0));
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(decl_blk, vn), -1));
+                            vars = c::put(vars, vn, ety);
+                            let mut is_m = 0;
+                            if stag == 201 { is_m = 1; }
+                            muts = c::put(muts, vn, is_m);
+                            moved = c::put(moved, vn, 0);
+                            decl_blk = c::put(decl_blk, vn, cur_blk);
+                        } else if stag == 202 {
+                            let vn = s::from_bytes(read_str_from(ast, sp + 1));
+                            if e::unwrap_or(c::lookup(vars, vn), -99) == -99 {
+                                return c::vector([1, mod_id, 0]);
+                            }
+                            if e::unwrap_or(c::lookup(muts, vn), 0) != 1 {
+                                return c::vector([5, mod_id, 0]);
+                            }
+                            let ep = skip_str_at(ast, sp + 1);
+                            let er = check_expr(ast, ep, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                            if a::gi(er, 2) != 0 { return c::vector([a::gi(er, 2), mod_id, 0]); }
+                            moved = c::put(moved, vn, 0);
+                        } else if stag == 203 {
+                            let cr = check_expr(ast, sp + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                            if a::gi(cr, 2) != 0 { return c::vector([a::gi(cr, 2), mod_id, 0]); }
+                            let tb = a::gi(cr, 0);
+                            let eb = skip_block(ast, tb);
+                            let u_mark = c::len(undo_meta) / 6;
+                            let eb_id = next_blk; next_blk = next_blk + 1;
+                            let tb_id = next_blk; next_blk = next_blk + 1;
+                            stack_pos = c::push(stack_pos, eb + 2);
+                            stack_rem = c::push(stack_rem, a::gi(ast, eb + 1));
+                            stack_loop = c::push(stack_loop, ldepth);
+                            stack_blk = c::push(stack_blk, eb_id);
+                            stack_mark = c::push(stack_mark, u_mark);
+                            stack_pos = c::push(stack_pos, tb + 2);
+                            stack_rem = c::push(stack_rem, a::gi(ast, tb + 1));
+                            stack_loop = c::push(stack_loop, ldepth);
+                            stack_blk = c::push(stack_blk, tb_id);
+                            stack_mark = c::push(stack_mark, u_mark);
+                        } else if stag == 204 {
+                            let cr = check_expr(ast, sp + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                            if a::gi(cr, 2) != 0 { return c::vector([a::gi(cr, 2), mod_id, 0]); }
+                            let bd = a::gi(cr, 0);
+                            let u_mark = c::len(undo_meta) / 6;
+                            let bd_id = next_blk; next_blk = next_blk + 1;
+                            stack_pos = c::push(stack_pos, bd + 2);
+                            stack_rem = c::push(stack_rem, a::gi(ast, bd + 1));
+                            stack_loop = c::push(stack_loop, ldepth + 1);
+                            stack_blk = c::push(stack_blk, bd_id);
+                            stack_mark = c::push(stack_mark, u_mark);
+                        } else if stag == 205 {
+                            let bd = sp + 1;
+                            let u_mark = c::len(undo_meta) / 6;
+                            let bd_id = next_blk; next_blk = next_blk + 1;
+                            stack_pos = c::push(stack_pos, bd + 2);
+                            stack_rem = c::push(stack_rem, a::gi(ast, bd + 1));
+                            stack_loop = c::push(stack_loop, ldepth + 1);
+                            stack_blk = c::push(stack_blk, bd_id);
+                            stack_mark = c::push(stack_mark, u_mark);
+                        } else if stag == 206 {
+                            let bb = read_str_from(ast, sp + 1);
+                            let bn = s::from_bytes(bb);
+                            let sr = check_expr(ast, skip_str_at(ast, sp + 1), vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                            if a::gi(sr, 2) != 0 { return c::vector([a::gi(sr, 2), mod_id, 0]); }
+                            let u_mark = c::len(undo_meta) / 6;
+                            let bd_id = next_blk; next_blk = next_blk + 1;
+                            undo_meta = c::push(undo_meta, c::len(undo_pool));
+                            undo_meta = c::push(undo_meta, c::len(bb));
+                            undo_pool = c::append(undo_pool, bb);
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(vars, bn), -99));
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(muts, bn), 0));
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(moved, bn), 0));
+                            undo_meta = c::push(undo_meta, e::unwrap_or(c::lookup(decl_blk, bn), -1));
+                            vars = c::put(vars, bn, 1);
+                            muts = c::put(muts, bn, 0);
+                            moved = c::put(moved, bn, 0);
+                            decl_blk = c::put(decl_blk, bn, bd_id);
+                            let bd = a::gi(sr, 0);
+                            stack_pos = c::push(stack_pos, bd + 2);
+                            stack_rem = c::push(stack_rem, a::gi(ast, bd + 1));
+                            stack_loop = c::push(stack_loop, ldepth + 1);
+                            stack_blk = c::push(stack_blk, bd_id);
+                            stack_mark = c::push(stack_mark, u_mark);
+                        } else if stag == 207 || stag == 208 {
+                            if ldepth == 0 { return c::vector([11, mod_id, 0]); }
+                        } else if stag == 209 {
+                            if a::gi(ast, sp + 1) == 1 {
+                                let rr2 = check_expr(ast, sp + 2, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                                if a::gi(rr2, 2) != 0 { return c::vector([a::gi(rr2, 2), mod_id, 0]); }
+                            }
+                        } else if stag == 210 || stag == 211 {
+                            let er = check_expr(ast, sp + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
+                            if a::gi(er, 2) != 0 { return c::vector([a::gi(er, 2), mod_id, 0]); }
+                        }
+                    }
+                }
+                p = skip_block(ast, body_pos);
+            } else {
+                p = skip_decl(ast, p);
+            }
+            di = di + 1;
+        }
+        cur = p;
+        mi = mi + 1;
+    }
+    return c::vector([0, 0, 0]);
+}

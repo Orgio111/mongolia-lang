@@ -15,4 +15,8 @@
 - Baseline checks started:
   - `cargo clippy --locked --workspace --all-targets -- -D warnings && cargo fmt --all -- --check`: PASS (0 warnings, 12.33s).
   - `python3 scripts/release/verify_docs.py target/debug/mn`: PASS (5/5 documented programs).
-  - `cargo test --workspace --locked`: running in background (`task-89`).
+  - `cargo test --workspace --locked`: PASS (exit 0).
+
+## 2026-12-23 — Step 2 & Step 3 Complete (U01–U06)
+- Step 2 (commit `dff5983`): Added MNBC 18 builtins 58..66 (`SetAt`, `Append`, `Slice`, `FileExists`, `RemoveFile`, `MakeDir`, `MonotonicNs`, `UnixMs`, `OsRandom`), `try_cow_builtin` O(1) COW VM path, `BootstrapBudget` + `mn bootstrap`, and U14 stdlib modules (`std/{core,math,fs,time,random,device,serialization,sync,net}.mn`). `mnbc18_stdlib.rs` 6/6 PASS.
+- Step 3: Created `SELFHOST_LANGUAGE_PROFILE.md`, `selfhost/mn.toml`, `selfhost/src/{arena,unicode,lexer,parser,sema}.mn`, and `crates/mn-core/tests/selfhost_frontend.rs`. Hardened `sema.mn` with Pass 1b DFS module cycle check (`E_MODULE_CYCLE`), same-block duplicate-`let` check (`E_DUPLICATE`), and block-scope undo restoration. `selfhost_frontend.rs` 2/2 PASS (10.53s debug).

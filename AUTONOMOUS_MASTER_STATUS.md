@@ -10,12 +10,12 @@
 | Phase | Title | Status | Evidence / Notes |
 |---|---|---|---|
 | U00 | Full Repository Audit | COMPLETE | `AUTONOMOUS_DEPENDENCY_MATRIX.md`; verified 5 crates, 25 Cargo packages, 3 C files, Python scripts, and S02 `bootstrap/mn/` limits |
-| U01 | Bootstrap Language Profile | PENDING | Formalize `SELFHOST_LANGUAGE_PROFILE.md` |
-| U02 | Memory & Data Structures | IN_PROGRESS | MNBC 18 COW `set_at`/`append`/`slice` + `BootstrapBudget` complete (`mnbc18_stdlib.rs` 6/6 pass); `selfhost/src/arena.mn` next |
-| U03 | Unicode Engine | PENDING | `selfhost/src/unicode.mn` |
-| U04 | Self-Hosted Lexer | PENDING | `selfhost/src/lexer.mn` |
-| U05 | Full Parser & AST | PENDING | `selfhost/src/parser.mn` |
-| U06 | Semantic Engine | PENDING | `selfhost/src/sema.mn` |
+| U01 | Bootstrap Language Profile | COMPLETE | `SELFHOST_LANGUAGE_PROFILE.md` |
+| U02 | Memory & Data Structures | COMPLETE | MNBC 18 COW `set_at`/`append`/`slice` + `BootstrapBudget` (`mnbc18_stdlib.rs` 6/6) + `selfhost/src/arena.mn` |
+| U03 | Unicode Engine | COMPLETE | `selfhost/src/unicode.mn` (UTF-8, XID incl. Mongolian `Ө/ө/Ү/ү`, NFC, mixed-script, confusables, bilingual keywords) |
+| U04 | Self-Hosted Lexer | COMPLETE | `selfhost/src/lexer.mn` (verified NFC, `E_SCRIPT`, `E_CONFUSABLE`, dual-script MN/EN) |
+| U05 | Full Parser & AST | COMPLETE | `selfhost/src/parser.mn` (multi-module loader, structs/enums/generics/traits/impls/match/tensors/loops) |
+| U06 | Semantic Engine | COMPLETE | `selfhost/src/sema.mn` (cycle DFS, duplicate-let + scope undo, `E_SHAPE`/`E_IMMUTABLE`/`E_MOVE`/`E_EXHAUSTIVE`/`E_DUPLICATE`/`E_MODULE_CYCLE`; `selfhost_frontend.rs` 2/2 pass) |
 | U07 | HIR / MIR / SSA | PENDING | `selfhost/src/mir_ssa.mn` |
 | U08 | Bytecode Compiler | PENDING | `selfhost/src/bytecode.mn` (MNBC v1..18) |
 | U09 | MNVM | PENDING | `selfhost/src/mnvm.mn` |
