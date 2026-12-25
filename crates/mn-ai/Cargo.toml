@@ -1,0 +1,11 @@
+[package]
+name = "mn-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mn-core = { path = "../mn-core" }
+mn-cache = { path = "../mn-cache" }
+mn-ir = { path = "../mn-ir" }
+mn-gpu = { path = "../mn-gpu" }

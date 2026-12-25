@@ -440,6 +440,90 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     }
                     Ok(())
                 }
+                "train-demo" => {
+                    let mut steps = 40usize;
+                    if let Some(i) = args.iter().position(|a| a == "--steps") {
+                        steps = args
+                            .get(i + 1)
+                            .and_then(|s| s.to_str())
+                            .and_then(|s| s.parse().ok())
+                            .unwrap_or(40)
+                            .clamp(1, 500);
+                    }
+                    let cfg = mn_ai::transformer::TransformerConfig::tiny(32);
+                    let mut model = mn_ai::transformer::TransformerModel::new(cfg, 42)
+                        .map_err(|e| (1, e))?;
+                    let tokens = [1usize, 3, 5, 7, 9, 11, 2, 4];
+                    let targets = [3usize, 5, 7, 9, 11, 2, 4, 6];
+                    let adam = mn_gpu::optim::AdamWConfig {
+                        lr: 0.03,
+                        ..Default::default()
+                    };
+                    let l0 = model
+                        .train_step(&tokens, &targets, &adam)
+                        .map_err(|e| (1, e))?;
+                    let mut l_last = l0;
+                    for _ in 1..steps {
+                        l_last = model
+                            .train_step(&tokens, &targets, &adam)
+                            .map_err(|e| (1, e))?;
+                    }
+                    writeln!(
+                        std::io::stdout(),
+                        "steps={steps} initial_loss={l0:.4} final_loss={l_last:.4}"
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                "bitnet-bench" => {
+                    let r = mn_ai::bitnet::benchmark_bitnet_vs_bf16(128, 256, 20)
+                        .map_err(|e| (1, e))?;
+                    writeln!(
+                        std::io::stdout(),
+                        "rows={} cols={} bf16_bytes={} ternary_4trit_bytes={} ternary_5trit_bytes={} compression={:.2}x bf16_ms={:.3} avx2_ternary_ms={:.3}",
+                        r.rows, r.cols, r.bf16_bytes, r.ternary_4trit_bytes, r.ternary_5trit_bytes,
+                        r.compression_vs_bf16_5trit, r.bf16_ms, r.ternary_avx2_ms
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                "ddp-verify" => {
+                    let inputs = [
+                        vec![1.0f32, 2.0, 3.0, 4.0],
+                        vec![2.0f32, 4.0, 6.0, 8.0],
+                        vec![3.0f32, 6.0, 9.0, 12.0],
+                        vec![4.0f32, 8.0, 12.0, 16.0],
+                    ];
+                    let comms = mn_ai::ddp::TcpRingCollective::spawn_ring(4)
+                        .map_err(|e| (1, e))?;
+                    let reducer = mn_ai::ddp::BucketedReducer::new(2);
+                    let synced: Vec<Vec<f32>> = std::thread::scope(|s| {
+                        let hs: Vec<_> = comms
+                            .into_iter()
+                            .zip(inputs.iter())
+                            .map(|(mut comm, shard)| {
+                                let red = &reducer;
+                                s.spawn(move || {
+                                    let mut ts = vec![shard.clone()];
+                                    red.reduce_mean(&mut comm, &mut ts).unwrap();
+                                    ts.remove(0)
+                                })
+                            })
+                            .collect();
+                        hs.into_iter().map(|h| h.join().unwrap()).collect()
+                    });
+                    let eq = synced.windows(2).all(|w| w[0] == w[1]);
+                    writeln!(
+                        std::io::stdout(),
+                        "ranks=4 tcp_ring_allreduce_equal={eq} mean={:?}",
+                        synced[0]
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    if !eq {
+                        return Err((1, "DDP gradient sync mismatch".into()));
+                    }
+                    Ok(())
+                }
                 _ => Err((2, usage.to_owned())),
             }
         }

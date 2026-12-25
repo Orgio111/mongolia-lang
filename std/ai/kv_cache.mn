@@ -1,0 +1,14 @@
+module std::ai::kv_cache;
+
+// Paged KV cache indexing helpers (default page size = 16 tokens).
+pub fn page_size() -> i64 {
+    return 16;
+}
+
+pub fn logical_page(pos: i64) -> i64 {
+    return pos / 16;
+}
+
+pub fn page_slot(pos: i64) -> i64 {
+    return pos - (pos / 16) * 16;
+}

@@ -1,0 +1,21 @@
+module std::ai::lora;
+import std::math as math;
+
+// Bilingual LoRA / rsLoRA reference helper (W_merged = W0 + scale * B @ A).
+pub fn lora_scale(alpha: f64, rank: i64) -> f64 {
+    return alpha / f64(rank);
+}
+
+pub fn rslora_scale(alpha: f64, rank: i64) -> f64 {
+    return alpha / math::sqrt(f64(rank));
+}
+
+pub fn merge_weight_2x2(
+    w0: Tensor<f64, [2, 2]>,
+    b: Tensor<f64, [2, 1]>,
+    a: Tensor<f64, [1, 2]>,
+    scale: f64
+) -> Tensor<f64, [2, 2]> {
+    let s_mat = [[scale, scale], [scale, scale]];
+    return w0 + ((b @ a) * s_mat);
+}

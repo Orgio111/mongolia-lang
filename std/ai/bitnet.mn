@@ -1,0 +1,18 @@
+module std::ai::bitnet;
+
+// BitNet 1.58-bit ternary round-clip quantization helper {-1, 0, +1}.
+pub fn round_clip_trit(w: f64, gamma: f64) -> i64 {
+    let scaled = w / gamma;
+    if scaled >= 0.5 { return 1; }
+    if scaled <= -0.5 { return -1; }
+    return 0;
+}
+
+pub fn ternary_dot_2(w0: i64, w1: i64, x0: f64, x1: f64, gamma: f64) -> f64 {
+    let mut acc = 0.0;
+    if w0 == 1 { acc = acc + x0; }
+    if w0 == -1 { acc = acc - x0; }
+    if w1 == 1 { acc = acc + x1; }
+    if w1 == -1 { acc = acc - x1; }
+    return acc * gamma;
+}

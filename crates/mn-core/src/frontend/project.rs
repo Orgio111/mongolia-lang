@@ -157,6 +157,9 @@ impl Sources {
                     "std::ai::transformer" => {
                         include_str!("../../../../std/ai/transformer.mn").into()
                     }
+                    "std::ai::lora" => include_str!("../../../../std/ai/lora.mn").into(),
+                    "std::ai::bitnet" => include_str!("../../../../std/ai/bitnet.mn").into(),
+                    "std::ai::kv_cache" => include_str!("../../../../std/ai/kv_cache.mn").into(),
                     p if p == "std" || p.starts_with("std::") => {
                         return Err(error(i.span, "E_MODULE", "unknown standard module"))
                     }

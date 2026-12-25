@@ -69,6 +69,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "mn-ai"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-cache",
+ "mn-core",
+ "mn-gpu",
+ "mn-ir",
+]
+
+[[package]]
 name = "mn-backend-openvino"
 version = "0.4.0-dev.3"
 
@@ -83,9 +93,11 @@ dependencies = [
 name = "mn-cli"
 version = "0.4.0-dev.3"
 dependencies = [
+ "mn-ai",
  "mn-cache",
  "mn-core",
  "mn-ffi",
+ "mn-gpu",
  "mn-ir",
  "mn-verify",
 ]

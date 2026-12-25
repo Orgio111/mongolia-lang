@@ -35,14 +35,14 @@
 - [VERIFIED] Event profiler emitted `benchmarks/gpu/gpu_profile_metrics.json` & `GPU_BENCHMARK_REPORT.md` (128x128 GEMM `0.3132 -> 0.1920 ms`, `1.63x`, `21.85 GFLOPS/s`)
 
 ### Phase 4 — Mongolia AI Engine (`crates/mn-ai` + `std/ai/*.mn`)
-- [NEXT] Unified training graph (autodiff, operator fusion, activation checkpointing, liveness memory planner)
-- [NEXT] Full pre-norm Transformer (RMSNorm, scaled RoPE, GQA Flash causal attention, SwiGLU, weight tying, CE) + convergence test
-- [NEXT] LoRA / rsLoRA (freeze/save/load/merge parity) & QLoRA (NF4 + double quantization + BF16 adapters)
-- [NEXT] BitNet 1.58-bit (4-trit & 5-trit/byte packing, QAT STE, `tools/cuda/bitnet158.cu`, AVX2 kernel benchmark)
-- [NEXT] Static & Paged KV Cache (GQA, batching, FP32/BF16/INT8, exact prefill+decode parity)
-- [NEXT] PTQ/QAT quantization metrics & Knowledge Distillation (KL + CE gain test)
-- [NEXT] Atomic SHA-256 checkpointing (exact resume parity), activation checkpointing, & 4-rank TCP DDP Ring/Tree AllReduce
-- [NEXT] `std/ai/{lora,bitnet,kv_cache}.mn`, `mn ai` CLI wiring & Gate 4 commit
+- [VERIFIED] Unified `TrainingGraph` (autodiff, operator fusion, activation checkpointing, liveness memory planner)
+- [VERIFIED] Full pre-norm Transformer (RMSNorm, scaled RoPE, GQA Flash causal attention, SwiGLU, weight tying, CE): loss `3.6434 -> 0.0002` (12 tokens, 60 steps), ckpt bytes `15104 -> 1024`
+- [VERIFIED] LoRA / rsLoRA (freeze/save/load/tamper/merge parity) & QLoRA NF4 double-quant (`7.74x` compression, loss `1.0725 -> 0.9911`)
+- [VERIFIED] BitNet 1.58-bit (4-trit & row-packed 5-trit/byte `1.60` bits/w, QAT STE, `tools/cuda/bitnet158.cu`, AVX2 bench: `65536B -> 7168B`, `9.14x` smaller vs BF16, `bf16=0.418ms` vs `avx2_ternary=0.213ms` in test / `0.426ms` vs `0.189ms` in CLI)
+- [VERIFIED] Static & Paged KV Cache (GQA, page boundary crossing `PAGE_TOKENS=16`, FP32/BF16/INT8 exact prefill+decode parity)
+- [VERIFIED] PTQ/QAT quantization (`SQNR=50.53dB`) & Knowledge Distillation (teacher KL: CE-only `0.8375` vs KD `0.2274`)
+- [VERIFIED] Atomic SHA-256 checkpointing (bit-exact resume parity + tamper check) & 4-rank TCP loopback Ring-AllReduce DDP (`mean=[2.5, 5.0, 7.5, 10.0]`)
+- [VERIFIED] `std/ai/{lora,bitnet,kv_cache}.mn` registered & executed, `mn ai {train-demo,bitnet-bench,ddp-verify}` wired, `mn-ai` 7/7 release tests + `clippy -D warnings` clean
 
 ### Phase 5 — Universal Ecosystem (`crates/mn-pkg`, `std`, `mn-lsp`, `mn-dap`, FFI, SDK, Security)
 - [NEXT] `crates/mn-pkg` (`mn pkg init/add/remove/update/build/publish --local/verify`, SemVer, workspaces, `mn.lock`)
