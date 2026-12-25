@@ -1,0 +1,9 @@
+[package]
+name = "mn-verify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight static contract verifier and bounds-check eliminator for Mongolia (.mn)"
+
+[dependencies]
+mn-core = { path = "../mn-core" }

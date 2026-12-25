@@ -90,37 +90,39 @@ mod native;
 mod project;
 mod scaffold;
 
-fn format_source(source: &str) -> Option<String> {
-    let tokens = frontend::lex(source).ok()?;
-    let mut out = String::with_capacity(source.len());
-    let mut prev_end: Option<usize> = None;
-    for pair in tokens.windows(2) {
-        let (a, b) = (pair[0].span.end, pair[1].span.start);
-        let gap = &source[a..b];
-        // rebuild from original slices, collapsing multi-space gaps on same line
-        let start = prev_end.unwrap_or(0);
-        let _ = start;
-        out.push_str(&source[prev_end.unwrap_or(0)..a]);
-        if gap.len() > 1
-            && gap.bytes().all(|v| v == b' ')
-            && pair[1].kind != frontend::TokenKind::Eof
-        {
-            out.push(' ');
-        } else {
-            out.push_str(gap);
-        }
-        prev_end = Some(b);
-    }
-    if let Some(tok) = tokens.last() {
-        out.push_str(&source[tok.span.start..tok.span.end]);
-    }
-    Some(out)
-}
 fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
     execute_with_root(args, None)
 }
 fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8, String)> {
     let mut args = args;
+    let mut error_format_json = false;
+    if let Some(i) = args.iter().position(|a| {
+        a == "--error-format"
+            || a.to_str()
+                .is_some_and(|s| s.starts_with("--error-format="))
+    }) {
+        let val = if let Some(s) = args[i].to_str().and_then(|s| s.strip_prefix("--error-format="))
+        {
+            let owned = s.to_owned();
+            args.remove(i);
+            owned
+        } else {
+            if i + 1 >= args.len() {
+                return Err((2, "--error-format requires text or json".into()));
+            }
+            let owned = args
+                .remove(i + 1)
+                .into_string()
+                .map_err(|_| (2, "--error-format requires text or json".to_owned()))?;
+            args.remove(i);
+            owned
+        };
+        match val.as_str() {
+            "json" => error_format_json = true,
+            "text" => error_format_json = false,
+            _ => return Err((2, "--error-format requires text or json".into())),
+        }
+    }
     let mut lang = "en".to_owned();
     if let Some(i) = args.iter().position(|a| a == "--lang") {
         if i + 1 >= args.len() {
@@ -175,8 +177,15 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             optimize = false;
         }
     }
+    let mut use_cache = false;
+    if args.first().is_some_and(|a| a == "build") {
+        if let Some(i) = args.iter().position(|a| a == "--cache") {
+            args.remove(i);
+            use_cache = true;
+        }
+    }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -390,10 +399,26 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 .map_err(|e| (2, e.to_string()))?;
             Ok(())
         }
-        "fmt" if args.len() == 2 || (args.len() == 3 && args[2] == "--check") => {
+        "fmt" if args.len() >= 2 => {
             use std::io::Read as _;
-            let check_only = args.len() == 3;
-            let path = Path::new(&args[1]);
+            let mut check_only = false;
+            let mut to_stdout = false;
+            let mut target = frontend::ScriptTarget::Preserve;
+            let mut file_arg: Option<OsString> = None;
+            for a in args.iter().skip(1) {
+                match a.to_str() {
+                    Some("--check") => check_only = true,
+                    Some("--stdout") => to_stdout = true,
+                    Some("--to-mn") => target = frontend::ScriptTarget::ToMn,
+                    Some("--to-en") => target = frontend::ScriptTarget::ToEn,
+                    _ if file_arg.is_none() => file_arg = Some(a.clone()),
+                    _ => return Err((2, usage.to_owned())),
+                }
+            }
+            let Some(file_os) = file_arg else {
+                return Err((2, usage.to_owned()));
+            };
+            let path = Path::new(&file_os);
             let mut bytes = Vec::new();
             fs::File::open(path)
                 .map_err(|e| (2, e.to_string()))?
@@ -412,18 +437,317 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     ),
                 )
             })?;
-            let formatted = format_source(&source)
-                .ok_or_else(|| (1, "E_LEX: cannot format malformed source".to_string()))?;
+            let formatted = frontend::format_source(&source, target)
+                .map_err(|e| {
+                    if error_format_json {
+                        (1, mn_core::diagnostics::render_json(&source, &path.display().to_string(), &e, &lang))
+                    } else {
+                        (1, format!("{}: {}", e.code, e.detail))
+                    }
+                })?;
             if check_only {
                 if formatted != source {
                     return Err((1, "formatting differs".into()));
                 }
                 return Ok(());
             }
+            if to_stdout {
+                std::io::stdout()
+                    .write_all(formatted.as_bytes())
+                    .map_err(|e| (2, e.to_string()))?;
+                return Ok(());
+            }
             if formatted != source {
                 let tmp = path.with_extension("mn.fmt.tmp");
                 fs::write(&tmp, &formatted).map_err(|e| (2, e.to_string()))?;
                 fs::rename(&tmp, path).map_err(|e| (2, e.to_string()))?;
+            }
+            Ok(())
+        }
+        "verify-contracts" if args.len() == 2 => {
+            use std::io::Read as _;
+            let path = Path::new(&args[1]);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            if bytes.len() > frontend::MAX_SOURCE_BYTES {
+                return Err((1, "E_LIMIT: source exceeds 1 MiB limit".into()));
+            }
+            let source = String::from_utf8(bytes)
+                .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+            let directory = root.or_else(|| path.parent()).unwrap_or(Path::new("."));
+            let mut sources = frontend::project::Sources::default();
+            let program = sources
+                .parse(source.clone(), |module| project::read(directory, module))
+                .map_err(|e| {
+                    if error_format_json {
+                        (
+                            1,
+                            mn_core::diagnostics::render_json(
+                                &source,
+                                &path.display().to_string(),
+                                &e,
+                                &lang,
+                            ),
+                        )
+                    } else {
+                        (1, diagnostic(&source, &e, &lang))
+                    }
+                })?;
+            let report = mn_verify::verify_program(&program);
+            if report.is_ok() {
+                writeln!(
+                    std::io::stdout(),
+                    "{}",
+                    if error_format_json {
+                        format!(
+                            "{{\"status\":\"ok\",\"functions_checked\":{},\"contracts_checked\":{},\"eliminated_bounds_checks\":{},\"violations\":[]}}",
+                            report.functions_checked,
+                            report.contracts_checked,
+                            report.eliminated_bounds_checks
+                        )
+                    } else {
+                        format!(
+                            "OK: functions={} contracts={} eliminated_bounds_checks={}",
+                            report.functions_checked,
+                            report.contracts_checked,
+                            report.eliminated_bounds_checks
+                        )
+                    }
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                Ok(())
+            } else if error_format_json {
+                let items: Vec<String> = report
+                    .violations
+                    .iter()
+                    .map(|v| {
+                        let fe = frontend::Error {
+                            span: v.span,
+                            code: v.code,
+                            detail: v.detail.clone(),
+                        };
+                        mn_core::diagnostics::render_json(
+                            &source,
+                            &path.display().to_string(),
+                            &fe,
+                            &lang,
+                        )
+                    })
+                    .collect();
+                Err((
+                    1,
+                    format!(
+                        "{{\"status\":\"failed\",\"functions_checked\":{},\"contracts_checked\":{},\"eliminated_bounds_checks\":{},\"violations\":[{}]}}",
+                        report.functions_checked,
+                        report.contracts_checked,
+                        report.eliminated_bounds_checks,
+                        items.join(",")
+                    ),
+                ))
+            } else {
+                let mut msg = String::new();
+                for v in &report.violations {
+                    let fe = frontend::Error {
+                        span: v.span,
+                        code: v.code,
+                        detail: v.detail.clone(),
+                    };
+                    if !msg.is_empty() {
+                        msg.push('\n');
+                    }
+                    msg.push_str(&diagnostic(&source, &fe, &lang));
+                }
+                Err((1, msg))
+            }
+        }
+        "bindgen" if args.len() >= 2 => {
+            use std::io::Read as _;
+            let mut want_c = false;
+            let mut want_wit = false;
+            let mut want_wasm = false;
+            let mut want_py = false;
+            let mut want_rs = false;
+            let mut out_dir = Path::new(".").to_path_buf();
+            let mut file_arg: Option<OsString> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].to_str() {
+                    Some("--c") => want_c = true,
+                    Some("--wit") => want_wit = true,
+                    Some("--wasm") => want_wasm = true,
+                    Some("--python") => want_py = true,
+                    Some("--rust") => want_rs = true,
+                    Some("--all") => {
+                        want_c = true;
+                        want_wit = true;
+                        want_wasm = true;
+                        want_py = true;
+                        want_rs = true;
+                    }
+                    Some("-o") => {
+                        i += 1;
+                        let Some(d) = args.get(i) else {
+                            return Err((2, "-o requires an output directory".into()));
+                        };
+                        out_dir = Path::new(d).to_path_buf();
+                    }
+                    _ if file_arg.is_none() => file_arg = Some(args[i].clone()),
+                    _ => return Err((2, usage.to_owned())),
+                }
+                i += 1;
+            }
+            if !want_c && !want_wit && !want_wasm && !want_py && !want_rs {
+                want_c = true;
+                want_wit = true;
+                want_wasm = true;
+                want_py = true;
+                want_rs = true;
+            }
+            let Some(file_os) = file_arg else {
+                return Err((2, usage.to_owned()));
+            };
+            let path = Path::new(&file_os);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            let source = String::from_utf8(bytes)
+                .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("module");
+            let ffi = mn_ffi::FfiModule::from_source(stem, &source).map_err(|e| (1, e))?;
+            fs::create_dir_all(&out_dir).map_err(|e| (2, e.to_string()))?;
+            let mut generated = Vec::new();
+            if want_c {
+                let h = out_dir.join(format!("{}.h", ffi.name));
+                fs::write(&h, mn_ffi::generate_header(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(h.display().to_string());
+                let c = out_dir.join(format!("{}_abi.c", ffi.name));
+                fs::write(&c, mn_ffi::generate_c_impl(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(c.display().to_string());
+            }
+            if want_wit {
+                let wit = out_dir.join(format!("{}.wit", ffi.name));
+                fs::write(&wit, mn_ffi::generate_wit(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(wit.display().to_string());
+            }
+            if want_wasm {
+                let wasm = out_dir.join(format!("{}.wasm", ffi.name));
+                fs::write(&wasm, mn_ffi::emit_wasm(&ffi).map_err(|e| (1, e))?)
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(wasm.display().to_string());
+                let mjs = out_dir.join(format!("{}.mjs", ffi.name));
+                fs::write(&mjs, mn_ffi::generate_js_wrapper(&ffi))
+                    .map_err(|e| (2, e.to_string()))?;
+                generated.push(mjs.display().to_string());
+            }
+            if want_py {
+                let py = out_dir.join(format!("{}.py", ffi.name));
+                fs::write(
+                    &py,
+                    mn_ffi::generate_python_ctypes(&ffi).map_err(|e| (1, e))?,
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                generated.push(py.display().to_string());
+            }
+            if want_rs {
+                let rs = out_dir.join(format!("{}_bindings.rs", ffi.name));
+                fs::write(
+                    &rs,
+                    mn_ffi::generate_rust_bindings(&ffi).map_err(|e| (1, e))?,
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                generated.push(rs.display().to_string());
+            }
+            writeln!(std::io::stdout(), "Generated: {}", generated.join(", "))
+                .map_err(|e| (2, e.to_string()))?;
+            Ok(())
+        }
+        "cache" if args.len() >= 2 => {
+            use std::io::Read as _;
+            let sub = args[1].to_str().unwrap_or("");
+            match sub {
+                "hash" if args.len() == 3 => {
+                    let path = Path::new(&args[2]);
+                    let mut bytes = Vec::new();
+                    fs::File::open(path)
+                        .map_err(|e| (2, e.to_string()))?
+                        .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                        .read_to_end(&mut bytes)
+                        .map_err(|e| (2, e.to_string()))?;
+                    let source = String::from_utf8(bytes)
+                        .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+                    let dir = root.or_else(|| path.parent()).unwrap_or(Path::new("."));
+                    let mut sources = frontend::project::Sources::default();
+                    let prog = sources
+                        .parse(source, |m| project::read(dir, m))
+                        .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+                    let checked =
+                        engine::validate(&prog).map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+                    let key = mn_cache::hir_content_hash(&checked);
+                    writeln!(std::io::stdout(), "{key}").map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                "status" if args.len() <= 3 => {
+                    let dir = args.get(2).map_or(Path::new(".mn-cache"), Path::new);
+                    let store = mn_cache::CacheStore::open(dir).map_err(|e| (1, e))?;
+                    let st = store.status().map_err(|e| (1, e))?;
+                    writeln!(
+                        std::io::stdout(),
+                        "dir={} entries={} bytes={}",
+                        st.dir.display(),
+                        st.entries,
+                        st.total_bytes
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                "clear" if args.len() <= 3 => {
+                    let dir = args.get(2).map_or(Path::new(".mn-cache"), Path::new);
+                    let store = mn_cache::CacheStore::open(dir).map_err(|e| (1, e))?;
+                    let removed = store.clear().map_err(|e| (1, e))?;
+                    writeln!(std::io::stdout(), "removed={removed}")
+                        .map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
+                _ => Err((2, usage.to_owned())),
+            }
+        }
+        "kernel-ir" if args.len() == 2 => {
+            use std::io::Read as _;
+            let path = Path::new(&args[1]);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(|e| (2, e.to_string()))?
+                .take((frontend::MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| (2, e.to_string()))?;
+            let source = String::from_utf8(bytes)
+                .map_err(|e| (1, format!("E_UTF8: {}", e.utf8_error().valid_up_to())))?;
+            let dir = root.or_else(|| path.parent()).unwrap_or(Path::new("."));
+            let mut sources = frontend::project::Sources::default();
+            let prog = sources
+                .parse(source, |m| project::read(dir, m))
+                .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+            let kernels = mn_core::engine::kernel::lower_kernels(&prog);
+            for k in &kernels {
+                write!(std::io::stdout(), "{}\n{}", k.cpu_simd_ir, k.gpu_wgsl_ir)
+                    .map_err(|e| (2, e.to_string()))?;
+            }
+            if kernels.is_empty() {
+                writeln!(std::io::stdout(), "no tile kernels declared")
+                    .map_err(|e| (2, e.to_string()))?;
             }
             Ok(())
         }
@@ -607,12 +931,23 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             let program = sources.parse(source, |module| project::read(directory, module));
             let diag = |e: frontend::Error| {
                 let message = if let Some((module, src, local)) = sources.locate(&e) {
-                    let detail = diagnostic(src, &local, &lang);
-                    if module.is_empty() {
-                        detail
+                    if error_format_json {
+                        let fname = if module.is_empty() {
+                            entry.display().to_string()
+                        } else {
+                            module.replace("::", "/") + ".mn"
+                        };
+                        mn_core::diagnostics::render_json(src, &fname, &local, &lang)
                     } else {
-                        format!("{}: {detail}", module.replace("::", "/") + ".mn")
+                        let detail = diagnostic(src, &local, &lang);
+                        if module.is_empty() {
+                            detail
+                        } else {
+                            format!("{}: {detail}", module.replace("::", "/") + ".mn")
+                        }
                     }
+                } else if error_format_json {
+                    mn_core::diagnostics::render_json("", &entry.display().to_string(), &e, &lang)
                 } else {
                     diagnostic("", &e, &lang)
                 };
@@ -630,6 +965,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     body: Vec::new(),
                     result: frontend::Type::Unit,
                     span: frontend::Span::default(),
+                    meta: Default::default(),
                 });
             }
             let checked = engine::validate(&p).map_err(diag)?;
@@ -652,6 +988,29 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     .map_err(|e| (2, e.to_string()));
             }
             if matches!(command, "compile" | "build") || vm {
+                if command == "build" && use_cache {
+                    let key = mn_cache::hir_content_hash(&checked);
+                    let store =
+                        mn_cache::CacheStore::open(directory.join(".mn-cache")).map_err(|e| (1, e))?;
+                    let bytes = if let Some(hit) = store.get(&key).map_err(|e| (1, e))? {
+                        writeln!(std::io::stdout(), "cache hit {key}")
+                            .map_err(|e| (2, e.to_string()))?;
+                        hit
+                    } else {
+                        let image = checked
+                            .mir()
+                            .and_then(|mir| mir.compile(optimize))
+                            .map_err(diag)?;
+                        let encoded = image.encode().map_err(diag)?;
+                        store.put(&key, &encoded).map_err(|e| (1, e))?;
+                        writeln!(std::io::stdout(), "cache miss {key}")
+                            .map_err(|e| (2, e.to_string()))?;
+                        encoded
+                    };
+                    let path = entry.with_extension("mnbc");
+                    fs::write(&path, &bytes).map_err(|e| (2, e.to_string()))?;
+                    return Ok(());
+                }
                 let image = checked
                     .mir()
                     .and_then(|mir| mir.compile(optimize))

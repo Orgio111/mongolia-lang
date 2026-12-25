@@ -1,0 +1,26 @@
+// Example 03 (English): Polyglot extern "C" exports for C, Wasm/WIT, Python ctypes, and Rust bindgen.
+import "py:math" as py_math;
+
+extern "C" fn add_i64(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+
+extern "C" fn fact(n: i64) -> i64 {
+    let mut acc: i64 = 1;
+    let mut i: i64 = 1;
+    while i <= n {
+        acc = acc * i;
+        i = i + 1;
+    }
+    return acc;
+}
+
+extern "C" fn blend_f64(x: f64, y: f64) -> f64 {
+    return x * 0.25 + y * 0.75;
+}
+
+fn main() {
+    print(add_i64(19, 23));
+    print(fact(6));
+    print(blend_f64(4.0, 8.0));
+}

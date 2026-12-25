@@ -58,6 +58,9 @@ enum Op {
     I8,
     I16,
     I32,
+    F8E4M3,
+    I4,
+    Trit,
     Add,
     Sub,
     Mul,
@@ -290,7 +293,7 @@ fn verify<T: Instruction>(
                 let count = match i.op {
                     Print | Drop | Bind | BindAt(_) | AssignAt(_) | TryBind | TryBindAt(_)
                     | Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16
-                    | I32 | Return | Branch(..) | Not => 1,
+                    | I32 | F8E4M3 | I4 | Trit | Return | Branch(..) | Not => 1,
                     ClearIter | Unreachable => 0,
                     Eq | Lt | Le | Gt | Ge | Ne | And | Or | Add | Sub | Div | Mul | Matmul => 2,
                     Each(_) | Case(..) | ForEnter(..) => 1,
@@ -423,6 +426,7 @@ fn verify<T: Instruction>(
                         None
                     }
                     Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16 | I32
+                    | F8E4M3 | I4 | Trit
                         if checker::is_numeric_type(&args[0]) =>
                     {
                         Some(match i.op {
@@ -438,6 +442,9 @@ fn verify<T: Instruction>(
                             I8 => Type::I8,
                             I16 => Type::I16,
                             I32 => Type::I32,
+                            F8E4M3 => Type::F8E4M3,
+                            I4 => Type::I4,
+                            Trit => Type::Trit,
                             _ => args[0].clone(),
                         })
                     }

@@ -19,3 +19,9 @@ For Phase 16 emitter changes run the feature tests and the real upstream differe
 For AOT changes use NATIVE_ABI_SPECIFICATION.md and run scripts/phase17_native.py against an installed LLVM 19.1.7 toolset and a feature-enabled release CLI. Keep the C trap boundary within generated C-compatible frames.
 
 Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. See PHASE_18_REPORT.md for local verification and performance scope.
+
+## Universal Language Extensions (`feat/universal-mn-overnight`)
+See `SKILL.md` for bilingual `.mn` syntax rules and `docs/ARCHITECTURE_RFC.md` / `docs/DECISIONS.md` for design contracts.
+New zero-dependency workspace crates: `mn-verify` (interval contracts & bounds-check elimination), `mn-ffi` (`extern "C"`, `.h`, `.wit`, `.wasm`, Python/Rust bindgen), and `mn-cache` (canonical HIR SHA-256 content-addressed cache).
+Preserve MNBC 1..=17 compatibility; new universal types and builtins use MNBC 18 and must pass both AST interpreter and bytecode VM tests.
+

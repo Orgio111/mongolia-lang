@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/mn-core", "crates/mn-cli", "crates/mn-train", "crates/mn-backend-openvino", "crates/mn-lsp"]
-default-members = ["crates/mn-core", "crates/mn-cli", "crates/mn-train"]
+members = ["crates/mn-core", "crates/mn-verify", "crates/mn-ffi", "crates/mn-cache", "crates/mn-cli", "crates/mn-train", "crates/mn-backend-openvino", "crates/mn-lsp"]
+default-members = ["crates/mn-core", "crates/mn-verify", "crates/mn-ffi", "crates/mn-cache", "crates/mn-cli", "crates/mn-train"]
 resolver = "2"
 
 [workspace.package]

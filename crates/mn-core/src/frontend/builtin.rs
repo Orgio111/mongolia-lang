@@ -81,15 +81,53 @@ operations! {
 63 MakeDir "std::fs::mkdir" (1),
 64 MonotonicNs "std::time::monotonic_ns" (0),
 65 UnixMs "std::time::unix_ms" (0),
-66 OsRandom "std::random::entropy_i64" (0)
+66 OsRandom "std::random::entropy_i64" (0),
+67 BitExtract "std::bits::extract" (3),
+68 BitSliceTail "std::bits::slice_from" (2),
+69 MemStack "std::mem::stack" (0),
+70 MemArena "std::mem::arena" (0),
+71 MemHeap "std::mem::heap" (0),
+72 MemGpu "std::mem::gpu" (0),
+73 MemRam "std::mem::ram" (0),
+74 MemAllocVec "std::mem::alloc_vec" (2),
+75 SimdSplat4 "std::simd::splat4" (1),
+76 SimdVec4 "std::simd::vec4" (4),
+77 SimdDot "std::simd::dot" (2),
+78 SimdSum "std::simd::sum" (1),
+79 SimdFma "std::simd::fma" (3),
+80 ChanNew "std::sync::channel" (0),
+81 ChanSend "std::sync::send" (2),
+82 ChanRecv "std::sync::recv" (1),
+83 ChanClose "std::sync::close" (1),
+84 JsonValidate "std::json::validate" (1),
+85 JsonGetI64 "std::json::get_i64" (2),
+86 JsonGetStr "std::json::get_str" (2),
+87 AiRenderPrompt "std::ai::render_prompt" (3),
+88 StopGrad "std::ad::freeze" (1)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
         use Builtin::*;
         let ty = match (self, args) {
-            (Assert, [Bool]) | (Exit, [I64]) => Unit,
+            (Assert, [Bool]) | (Exit, [I64]) | (ChanClose, [ChannelI64]) => Unit,
+            (MemStack | MemArena | MemHeap | MemGpu | MemRam, []) => Allocator,
+            (MemAllocVec, [Allocator, I64]) => VectorI64,
+            (SimdSplat4, [F64]) | (SimdVec4, [F64, F64, F64, F64]) => Simd(4),
+            (SimdDot, [Simd(a), Simd(b)]) if a == b => F64,
+            (SimdSum, [Simd(_)]) => F64,
+            (SimdFma, [Simd(a), Simd(b), Simd(c)]) if a == b && b == c => Simd(*a),
+            (ChanNew, []) => ChannelI64,
+            (ChanSend, [ChannelI64, I64]) | (JsonValidate, [String]) => Bool,
+            (ChanRecv, [ChannelI64]) | (JsonGetI64, [String, String]) => OptionI64,
+            (JsonGetStr, [String, String]) | (AiRenderPrompt, [String, String, String]) => String,
+            (StopGrad, [F64]) => F64,
+            (StopGrad, [Tensor(r, c)]) => Tensor(*r, *c),
+            (StopGrad, [TensorDyn]) => TensorDyn,
             (StrMap, []) | (Put, [MapStrI64, String, I64]) => MapStrI64,
-            (Lookup, [MapStrI64, String]) | (Get, [VectorU8, I64]) => OptionI64,
+            (Lookup, [MapStrI64, String])
+            | (Get, [VectorU8, I64])
+            | (BitExtract, [VectorU8, I64, I64]) => OptionI64,
+            (BitSliceTail, [VectorU8, I64]) => VectorU8,
             (Length, [MapStrI64 | VectorU8]) => I64,
             (ByteVec | Args, [])
             | (ToBytes, [VectorI64])

@@ -198,6 +198,7 @@ fn rust_encoded(source: &str) -> Result<Vec<i64>, String> {
             TokenKind::Str(s) => (2, s.as_bytes().to_vec()),
             TokenKind::Symbol(ch) => (3, vec![u8::try_from(*ch).map_err(|_| "non-ascii symbol")?]),
             TokenKind::Arrow => (4, Vec::new()),
+            TokenKind::Pipe => (6, Vec::new()),
             TokenKind::Eof => (5, Vec::new()),
         };
         out.push(kind);

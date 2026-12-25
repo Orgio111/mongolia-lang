@@ -9,10 +9,12 @@ mod device;
 pub mod effects;
 mod hir;
 mod host;
+pub mod kernel;
 pub use host::{
     clear_host_directory, run_bootstrap, run_with_args, set_host_directory, BootstrapBudget,
 };
 pub mod machine;
+mod match_lower;
 #[cfg(all(unix, target_endian = "little"))]
 pub mod resident;
 mod runtime;
@@ -59,6 +61,10 @@ impl CheckedProgram<'_> {
     /// Backend-independent text for semantic conformance tests.
     pub fn hir_dump(&self) -> String {
         self.hir.dump()
+    }
+    /// Span-free canonical HIR text for script-independent content addressing.
+    pub fn canonical_hir(&self) -> String {
+        self.hir.canonical_dump()
     }
 }
 

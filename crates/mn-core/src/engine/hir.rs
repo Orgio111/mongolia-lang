@@ -12,6 +12,8 @@ pub(super) struct Body {
     pub result: Type,
     pub span: Span,
     pub statements: Vec<Statement>,
+    pub is_extern_decl: bool,
+    pub ad_attr: Option<crate::frontend::AdAttr>,
 }
 #[derive(Debug)]
 pub(super) struct Block {
@@ -109,7 +111,7 @@ impl Module {
                 &mut active,
                 0,
             )?;
-            if falls && function.result != Type::Unit {
+            if !function.is_extern_decl && falls && function.result != Type::Unit {
                 return Err(bad());
             }
         }
@@ -142,6 +144,76 @@ impl Module {
             }
         }
         out
+    }
+
+    /// Span-free canonical representation so English and Mongolian programs with
+    /// identical semantics produce the exact same content hash even across nested blocks.
+    pub fn canonical_dump(&self) -> String {
+        let mut out = format!("module entry f{}\n", self.entry);
+        for (idx, f) in self.functions.iter().enumerate() {
+            writeln!(
+                out,
+                "fn f{idx} {:?} -> {:?} extern={} ad={:?}",
+                f.params, f.result, f.is_extern_decl, f.ad_attr
+            )
+            .expect("String writer");
+            write_canonical_stmts(&mut out, &f.statements, 1);
+        }
+        out
+    }
+}
+
+fn write_canonical_stmts(out: &mut String, stmts: &[Statement], indent: usize) {
+    let pad = "  ".repeat(indent);
+    for stmt in stmts {
+        for node in &stmt.ops {
+            write!(out, "{pad}").expect("String writer");
+            match &node.op {
+                Op::Int(v) => write!(out, "int {v}"),
+                Op::Float(v) => write!(out, "f64bits {v:016x}"),
+                Op::Bool(v) => write!(out, "bool {v}"),
+                Op::Str(v) => write!(out, "str {v:?}"),
+                Op::Take(slot) => write!(out, "take {slot}"),
+                op => write!(out, "{op:?}"),
+            }
+            .expect("String writer");
+            writeln!(out, " : {:?}", node.ty).expect("String writer");
+        }
+        match &stmt.end {
+            End::Each(id) => writeln!(out, "{pad}each {id}").expect("String writer"),
+            End::Bind(slot, ann) => writeln!(out, "{pad}bind {slot} {ann:?}").expect("String writer"),
+            End::AssignTo(slot) => writeln!(out, "{pad}assign {slot}").expect("String writer"),
+            End::TryBind(slot, ann) => {
+                writeln!(out, "{pad}trybind {slot} {ann:?}").expect("String writer")
+            }
+            End::If {
+                then_block,
+                else_block,
+            } => {
+                writeln!(out, "{pad}if {{").expect("String writer");
+                write_canonical_stmts(out, &then_block.statements, indent + 1);
+                if let Some(eb) = else_block {
+                    writeln!(out, "{pad}}} else {{").expect("String writer");
+                    write_canonical_stmts(out, &eb.statements, indent + 1);
+                }
+                writeln!(out, "{pad}}}").expect("String writer");
+            }
+            End::For { binder, block } => {
+                writeln!(out, "{pad}for {binder} {{").expect("String writer");
+                write_canonical_stmts(out, &block.statements, indent + 1);
+                writeln!(out, "{pad}}}").expect("String writer");
+            }
+            End::While { block } => {
+                writeln!(out, "{pad}while {{").expect("String writer");
+                write_canonical_stmts(out, &block.statements, indent + 1);
+                writeln!(out, "{pad}}}").expect("String writer");
+            }
+            End::Break => writeln!(out, "{pad}break").expect("String writer"),
+            End::Continue => writeln!(out, "{pad}continue").expect("String writer"),
+            End::Print => writeln!(out, "{pad}print").expect("String writer"),
+            End::Return(has_val) => writeln!(out, "{pad}return {has_val}").expect("String writer"),
+            End::Discard => writeln!(out, "{pad}discard").expect("String writer"),
+        }
     }
 }
 
@@ -338,6 +410,9 @@ impl Node {
                         | Type::F32
                         | Type::F64
                         | Type::BF16
+                        | Type::F8E4M3
+                        | Type::I4
+                        | Type::Trit
                 ) {
                     return Err(bad());
                 }

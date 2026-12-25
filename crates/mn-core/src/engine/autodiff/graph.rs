@@ -34,6 +34,7 @@ pub(super) enum Rule {
     Exp(usize),
     Log(usize),
     Sqrt(usize),
+    Freeze(usize),
     Tensor(usize, usize, Vec<usize>),
 }
 
@@ -110,6 +111,10 @@ impl Builder {
             return Err(error(&site, "E_LIMIT", "AD inline depth limit exceeded"));
         }
         let body = module.functions.get(id).ok_or_else(|| invalid(site))?;
+        if body.ad_attr == Some(crate::frontend::AdAttr::NoGrad) {
+            return Err(unsupported(site, "cannot differentiate a @no_grad function"));
+        }
+        let freeze_ret = body.ad_attr == Some(crate::frontend::AdAttr::Freeze);
         if !is_real(&body.result) || !body.params.iter().all(is_real) {
             return Err(unsupported(
                 site,
@@ -145,7 +150,12 @@ impl Builder {
                 End::Bind(slot, _) if slot == slots.len() => slots.push(*value),
                 End::Return(true) => {
                     self.active.pop();
-                    return Ok(*value);
+                    let out = *value;
+                    return if freeze_ret {
+                        self.push(Rule::Freeze(out), &body.result, site)
+                    } else {
+                        Ok(out)
+                    };
                 }
                 End::Discard => {}
                 _ => return Err(invalid(span)),
@@ -195,6 +205,7 @@ impl Builder {
             Op::Builtin(Builtin::Exp, 1) => Rule::Exp(pop(stack)?),
             Op::Builtin(Builtin::Log, 1) => Rule::Log(pop(stack)?),
             Op::Builtin(Builtin::Sqrt, 1) => Rule::Sqrt(pop(stack)?),
+            Op::Builtin(Builtin::StopGrad, 1) => Rule::Freeze(pop(stack)?),
             Op::Tensor(r, c) => {
                 let cells = area(*r, *c, &span)?;
                 Rule::Tensor(*r, *c, take_tail(stack, cells, span)?)

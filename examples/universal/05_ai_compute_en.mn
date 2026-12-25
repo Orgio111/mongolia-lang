@@ -1,0 +1,35 @@
+// Example 05 (English): Quantized types, SIMD, tile kernel, @grad/@freeze, and structured AI tool validation.
+import std::simd;
+import std::ai::structured as ai_s;
+
+@tile(16, 16)
+kernel scale_tile(x: f32) -> f32 {
+    return x;
+}
+
+@grad
+fn energy(x: f64) -> f64 {
+    return x * x;
+}
+
+@checkpoint
+fn stop_grad_mul(x: f64) -> f64 {
+    return x * @freeze(x);
+}
+
+fn main() {
+    let q: f8_e4m3 = f8_e4m3(3.5);
+    let w: i4 = 3;
+    let s: trit = -1;
+    let a: SIMD<f64, 4> = simd::vec4(1.0, 2.0, 3.0, 4.0);
+    let b: SIMD<f64, 4> = simd::splat4(2.0);
+    let tool_json = "{\"tool\":\"verify\",\"score\":95}";
+    print(q);
+    print(w);
+    print(s);
+    print(simd::dot(a, b));
+    print(grad(energy)(3.0));
+    print(grad(stop_grad_mul)(3.0));
+    print(ai_s::verify_tool_call(tool_json));
+    print(ai_s::extract_text(tool_json, "tool"));
+}

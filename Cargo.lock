@@ -73,10 +73,20 @@ name = "mn-backend-openvino"
 version = "0.4.0-dev.3"
 
 [[package]]
-name = "mn-cli"
+name = "mn-cache"
 version = "0.4.0-dev.3"
 dependencies = [
  "mn-core",
+]
+
+[[package]]
+name = "mn-cli"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-cache",
+ "mn-core",
+ "mn-ffi",
+ "mn-verify",
 ]
 
 [[package]]
@@ -87,6 +97,13 @@ dependencies = [
  "unicode-ident",
  "unicode-normalization",
  "unicode-script",
+]
+
+[[package]]
+name = "mn-ffi"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-core",
 ]
 
 [[package]]
@@ -101,6 +118,13 @@ dependencies = [
 
 [[package]]
 name = "mn-train"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-core",
+]
+
+[[package]]
+name = "mn-verify"
 version = "0.4.0-dev.3"
 dependencies = [
  "mn-core",

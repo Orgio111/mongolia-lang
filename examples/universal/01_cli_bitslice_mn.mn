@@ -1,0 +1,35 @@
+// Жишээ 01 (Монгол): SOV дамжуулалт (|>), арван зургаат тоо, BitSlice бит_тааруулах, бүрэн Result/Option.
+импорт std::collections;
+импорт std::error;
+
+функц double(x: бүхэл64) -> бүхэл64 {
+    буцаах x * 2;
+}
+
+функц add_ten(x: бүхэл64) -> бүхэл64 {
+    буцаах x + 10;
+}
+
+функц parse_header(pkt: БитЗүсмэл) -> бүхэл64 {
+    хувьсагч code = бит_тааруулах pkt {
+        <<0xCA:8, ver:4, flags:4, _rest:bytes>> => ver * 16 + flags,
+        _ => -1
+    };
+    буцаах code;
+}
+
+функц main() {
+    хувьсагч өөрчлөгдөх pkt: Vec<u8> = collections::byte_vec();
+    pkt = collections::push(pkt, 0xCA);
+    pkt = collections::push(pkt, 0x25);
+    pkt = collections::push(pkt, 0x99);
+    хувьсагч hdr = parse_header(pkt);
+    хэвлэх(hdr);
+
+    хувьсагч r = error::checked_div(100, 4);
+    хувьсагч q = тохируулах r {
+        Ок(v) => v,
+        Алдаа(e) => -e
+    };
+    q |> double() |> add_ten() |> хэвлэх();
+}

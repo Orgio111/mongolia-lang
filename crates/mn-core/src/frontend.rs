@@ -10,13 +10,17 @@ mod data;
 pub use data::{DataOp, DataType, Scalar};
 mod builtin;
 pub use builtin::{Builtin, COLLECTION_LIMIT};
+mod comptime;
+pub use comptime::{ComptimeEnv, ComptimeVal};
+mod format;
+pub use format::{format_source, ScriptTarget};
 mod lexer;
 mod nominal;
 mod parser;
 pub mod project;
 pub use ast::*;
-pub use lexer::{lex, Token, TokenKind};
-pub use parser::parse;
+pub use lexer::{lex, to_en_keyword, to_mn_keyword, Token, TokenKind};
+pub use parser::{parse, parse_foreign_imports};
 
 fn error(span: Span, code: &'static str, detail: impl Into<String>) -> Error {
     Error {

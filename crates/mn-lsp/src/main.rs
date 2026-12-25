@@ -231,6 +231,12 @@ fn type_label(t: &frontend::Type) -> String {
         frontend::Type::TensorDyn => "Tensor<f64,[]>".into(),
         frontend::Type::VectorU8 => "Vec<u8>".into(),
         frontend::Type::MapStrI64 => "Map<string,i64>".into(),
+        frontend::Type::Allocator => "Allocator".into(),
+        frontend::Type::F8E4M3 => "f8_e4m3".into(),
+        frontend::Type::I4 => "i4".into(),
+        frontend::Type::Trit => "trit".into(),
+        frontend::Type::Simd(n) => format!("SIMD<f64,{n}>"),
+        frontend::Type::ChannelI64 => "Channel<i64>".into(),
     }
 }
 #[allow(clippy::type_complexity)]

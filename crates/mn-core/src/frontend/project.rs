@@ -123,7 +123,8 @@ impl Sources {
             if !units.contains_key(&i.path) {
                 let contents = match i.path.as_str() {
                     "std::collections" | "std::string" | "std::error" | "std::hardware"
-                    | "std::io" | "std::process" => {
+                    | "std::io" | "std::process" | "std::bits" | "std::mem" | "std::simd"
+                    | "std::json" | "std::ai" | "std::ad" => {
                         format!("module {};", i.path)
                     }
                     "std::core" => include_str!("../../../../std/core.mn").into(),
@@ -148,6 +149,11 @@ impl Sources {
                     "std::ai::router" => include_str!("../../../../std/ai/router.mn").into(),
                     "std::ai::memory" => include_str!("../../../../std/ai/memory.mn").into(),
                     "std::ai::compiler" => include_str!("../../../../std/ai/compiler.mn").into(),
+                    "std::ai::structured" => {
+                        include_str!("../../../../std/ai/structured.mn").into()
+                    }
+                    "std::ai::baml" => include_str!("../../../../std/ai/structured.mn")
+                        .replacen("module std::ai::structured;", "module std::ai::baml;", 1),
                     "std::ai::transformer" => {
                         include_str!("../../../../std/ai/transformer.mn").into()
                     }
@@ -320,6 +326,15 @@ fn resolve_statements(
                     },
                 );
             }
+            Stmt::PlacedLet {
+                name, ty, expr, ..
+            } => {
+                if let Some(ann) = ty {
+                    names.resolve(ann, module, expr.span)?;
+                }
+                let inferred = resolve(expr, module, scopes, &local, names, 0)?;
+                local.insert(name.clone(), inferred);
+            }
             Stmt::Assign(_, e, _) => {
                 resolve(e, module, scopes, &local, names, 0)?;
             }
@@ -394,6 +409,9 @@ fn resolve_statements(
             Stmt::Print(e) | Stmt::Return(Some(e)) | Stmt::Expr(e) => {
                 resolve(e, module, scopes, &local, names, 0)?;
             }
+            Stmt::Spawn { body, .. } => {
+                resolve_statements(body, module, scopes, &local, names, depth + 1)?;
+            }
             Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(Option::None) => {}
         }
     }
@@ -452,6 +470,49 @@ fn resolve(
                 *handler = f.id.clone();
             }
             result.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
+        }
+        ExprKind::MatchValue(scrutinee, arms) => {
+            let st = resolve(scrutinee, module, scopes, env, names, depth + 1)?;
+            let mut result_ty: Option<Type> = None;
+            for arm in arms {
+                let mut inner = env.clone();
+                match &arm.pattern {
+                    super::ValuePattern::Some(name) | super::ValuePattern::Ok(name) => {
+                        inner.insert(name.clone(), Type::I64);
+                    }
+                    super::ValuePattern::Err(name) => {
+                        inner.insert(name.clone(), Type::I64);
+                    }
+                    super::ValuePattern::None => {}
+                }
+                let t = resolve(&mut arm.body, module, scopes, &inner, names, depth + 1)?;
+                result_ty = Some(t);
+            }
+            let _ = st;
+            result_ty.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
+        }
+        ExprKind::MatchBits(scrutinee, arms) => {
+            let _ = resolve(scrutinee, module, scopes, env, names, depth + 1)?;
+            let mut result_ty: Option<Type> = None;
+            for arm in arms {
+                let mut inner = env.clone();
+                if let Some(segs) = &arm.segments {
+                    for seg in segs {
+                        match seg {
+                            super::BitSegment::Bind { name, .. } => {
+                                inner.insert(name.clone(), Type::I64);
+                            }
+                            super::BitSegment::TailBytes { name } => {
+                                inner.insert(name.clone(), Type::VectorU8);
+                            }
+                            super::BitSegment::Literal { .. } => {}
+                        }
+                    }
+                }
+                let t = resolve(&mut arm.body, module, scopes, &inner, names, depth + 1)?;
+                result_ty = Some(t);
+            }
+            result_ty.ok_or_else(|| error(e.span, "E_EXHAUSTIVE", "missing arms"))?
         }
         ExprKind::Data(op, layout, args) => {
             let types = args.iter_mut().map(nested).collect::<Result<Vec<_>, _>>()?;

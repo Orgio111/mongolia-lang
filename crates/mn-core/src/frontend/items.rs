@@ -127,6 +127,8 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
         depth: 0,
         nodes: 0,
         substitution: None,
+        comptime: crate::frontend::ComptimeEnv::default(),
+        local_shadow: Vec::new(),
     };
     let mut u = Unit::default();
     if p.word("module") || p.word("модуль") {
@@ -150,6 +152,28 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
             break;
         }
         let span = p.tokens[p.pos - 1].span;
+        if let TokenKind::Str(spec) = p.current().kind.clone() {
+            p.bump();
+            let Some((target, module)) = spec.split_once(':') else {
+                return Err(error(
+                    span,
+                    "E_FFI",
+                    format!("foreign import \"{spec}\" must start with py:, rust:, or c:"),
+                ));
+            };
+            if !matches!(target, "py" | "rust" | "c") || module.is_empty() {
+                return Err(error(
+                    span,
+                    "E_FFI",
+                    format!("unsupported foreign import target \"{spec}\""),
+                ));
+            }
+            if p.word("as") || p.word("гэж") {
+                let _ = p.ident()?;
+            }
+            p.expect(';')?;
+            continue;
+        }
         let path = p.path()?;
         let alias = if p.word("as") || p.word("гэж") {
             p.ident()?
@@ -183,7 +207,82 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
                 "module specialization limit exceeded",
             ));
         }
+        if p.word("comptime") {
+            if p.word("let") {
+                let name = p.ident()?;
+                if p.symbol(':') {
+                    let _ = p.ty()?;
+                }
+                p.expect('=')?;
+                let expr = p.expr(0)?;
+                p.expect(';')?;
+                let val = p.comptime.eval_expr(&expr)?;
+                p.comptime.vars.insert(name, val);
+                continue;
+            }
+            let mut f = p.function()?;
+            f.meta.is_comptime = true;
+            if !names.insert(f.name.clone()) {
+                return Err(error(
+                    span,
+                    "E_DUPLICATE",
+                    format!("duplicate function {}", f.name),
+                ));
+            }
+            p.comptime.fns.insert(f.name.clone(), f.clone());
+            u.functions.push(Candidate {
+                f,
+                public: false,
+                arguments: None,
+                bounds: Vec::new(),
+                implementation: None,
+            });
+            continue;
+        }
+        let (ad_attr, kernel_tile) = p.parse_item_decorators()?;
         let public = p.word("pub");
+        if p.current().kind == TokenKind::Word("extern".into()) {
+            let mut f = p.parse_extern_fn()?;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = kernel_tile;
+            if !names.insert(f.name.clone()) {
+                return Err(error(
+                    span,
+                    "E_DUPLICATE",
+                    format!("duplicate function {}", f.name),
+                ));
+            }
+            u.functions.push(Candidate {
+                f,
+                public: true,
+                arguments: None,
+                bounds: Vec::new(),
+                implementation: None,
+            });
+            continue;
+        }
+        if p.word("kernel") {
+            let _ = p.word("fn");
+            let name = p.ident()?;
+            if !names.insert(name.clone()) {
+                return Err(error(
+                    span,
+                    "E_DUPLICATE",
+                    format!("duplicate function {name}"),
+                ));
+            }
+            let mut f = p.body(span.start, name)?;
+            f.meta.ad_attr = ad_attr;
+            f.meta.kernel_tile = Some(kernel_tile.unwrap_or((16, 16)));
+            u.functions.push(Candidate {
+                f,
+                public,
+                arguments: None,
+                bounds: Vec::new(),
+                implementation: None,
+            });
+            continue;
+        }
         if p.word("fn") {
             let name = p.ident()?;
             if !names.insert(name.clone()) {
@@ -199,7 +298,9 @@ pub(in crate::frontend) fn parse_unit(tokens: Vec<Token>, path: &str) -> Result<
                 }
                 p.generic(&mut u, name, public, span.start)?;
             } else {
-                let f = p.body(span.start, name)?;
+                let mut f = p.body(span.start, name)?;
+                f.meta.ad_attr = ad_attr;
+                f.meta.kernel_tile = kernel_tile;
                 u.functions.push(Candidate {
                     f,
                     public,

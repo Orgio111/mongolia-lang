@@ -139,6 +139,7 @@ impl Emitter {
                 Rule::Exp(x) => a.call(Builtin::Exp, vec![a.p(*x)]),
                 Rule::Log(x) => a.call(Builtin::Log, vec![a.p(*x)]),
                 Rule::Sqrt(x) => a.call(Builtin::Sqrt, vec![a.p(*x)]),
+                Rule::Freeze(x) => a.p(*x),
                 Rule::Tensor(r, c, xs) => {
                     if *c == 0 || r.checked_mul(*c) != Some(xs.len()) {
                         return Err(Error {
@@ -162,7 +163,7 @@ impl Emitter {
             let d = |i: usize| tangents[i].as_ref().map(|n| a.read(n));
             let derivative = match &node.op {
                 Rule::Input => return Err(limit(node.span)),
-                Rule::Constant(_) => None,
+                Rule::Constant(_) | Rule::Freeze(_) => None,
                 Rule::Neg(x) => d(*x).map(|e| a.neg(e, &node.ty, id)),
                 Rule::Transpose(x) => d(*x).map(|e| a.transpose(e)),
                 Rule::Sum(x) => d(*x).map(|e| a.call(Builtin::Sum, vec![e])),
@@ -216,7 +217,7 @@ impl Emitter {
         for node in &graph.nodes {
             let depends = match &node.op {
                 Rule::Input => true,
-                Rule::Constant(_) => false,
+                Rule::Constant(_) | Rule::Freeze(_) => false,
                 Rule::Neg(x)
                 | Rule::Transpose(x)
                 | Rule::Sum(x)
@@ -254,7 +255,7 @@ impl Emitter {
                 Ok(())
             };
             match &node.op {
-                Rule::Input | Rule::Constant(_) => {}
+                Rule::Input | Rule::Constant(_) | Rule::Freeze(_) => {}
                 Rule::Neg(x) => contribute(*x, a.neg(seed(), &node.ty, id))?,
                 Rule::Sum(x) => contribute(*x, a.fill(*x, seed()))?,
                 Rule::Exp(x) => contribute(*x, a.bin('*', seed(), a.p(id)))?,
@@ -354,6 +355,7 @@ pub(super) fn generate(
         result,
         body: emitter.body,
         span: emitter.span,
+        meta: Default::default(),
     })
 }
 

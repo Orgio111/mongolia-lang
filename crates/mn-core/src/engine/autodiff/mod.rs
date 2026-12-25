@@ -20,6 +20,9 @@ pub(super) struct Requests {
 }
 
 impl Requests {
+    pub(super) fn len(&self) -> usize {
+        self.ordered.len()
+    }
     pub(super) fn resolve(
         &mut self,
         name: &str,
@@ -33,6 +36,13 @@ impl Requests {
         let &(target, function) = signatures
             .get(target)
             .ok_or_else(|| error(&span, "E_NAME", format!("undefined function {target}")))?;
+        if function.meta.ad_attr == Some(crate::frontend::AdAttr::NoGrad) {
+            return Err(error(
+                &span,
+                "E_AD",
+                "cannot differentiate a @no_grad function",
+            ));
+        }
         let [(_, input)] = function.params.as_slice() else {
             return Err(error(
                 &span,

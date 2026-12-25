@@ -1,0 +1,9 @@
+[package]
+name = "mn-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Polyglot FFI & bindgen layer (C ABI, Wasm WIT/.wasm, Python ctypes, Rust) for Mongolia (.mn)"
+
+[dependencies]
+mn-core = { path = "../mn-core" }

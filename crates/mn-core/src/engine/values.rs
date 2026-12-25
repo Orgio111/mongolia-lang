@@ -49,6 +49,24 @@ pub(super) enum Value<'ast> {
     },
     /// N02/N03 runtime-shaped tensor (rank 1..=4) with shared-buffer views.
     Dyn(tensor::TensorData),
+    /// Explicit memory allocator handle: 0=stack, 1=arena, 2=heap, 3=gpu, 4=ram.
+    Allocator(u8),
+    /// FP8 E4M3 quantized scalar.
+    F8E4M3(u8),
+    /// Signed 4-bit integer quantized scalar (-8..=7).
+    I4(i8),
+    /// Balanced ternary scalar (-1, 0, +1).
+    Trit(i8),
+    /// Fixed-lane SIMD f64 vector.
+    Simd(Vec<f64>),
+    /// Thread-safe bounded i64 channel for structured concurrency.
+    Channel(
+        std::sync::Arc<(
+            std::sync::Mutex<std::collections::VecDeque<i64>>,
+            std::sync::Condvar,
+            std::sync::atomic::AtomicBool,
+        )>,
+    ),
     #[cfg(all(unix, target_endian = "little"))]
     Cuda(std::rc::Rc<super::machine::cuda::Buffer>, bool),
 }
@@ -64,6 +82,52 @@ fn append_output(out: &mut String, text: &str, span: &Span) -> Result<(), Error>
     Ok(())
 }
 
+pub(super) fn f8_e4m3_from_f64(val: f64) -> u8 {
+    if val.is_nan() {
+        return 0x7F;
+    }
+    let sign: u8 = if val.is_sign_negative() { 0x80 } else { 0 };
+    let abs = val.abs();
+    if abs == 0.0 {
+        return sign;
+    }
+    if abs >= 448.0 {
+        return sign | 0x7E; // max finite E4M3 (exp=15, mant=6 => 448.0)
+    }
+    if abs < 0.015625 {
+        let mant = ((abs / 0.001953125).round() as i32).clamp(0, 7) as u8;
+        return sign | mant;
+    }
+    let exp_unbiased = abs.log2().floor() as i32;
+    let exp_biased = (exp_unbiased + 7).clamp(1, 15);
+    let scale = 2.0_f64.powi(exp_biased - 7);
+    let frac = (abs / scale - 1.0) * 8.0;
+    let mant = (frac.round() as i32).clamp(0, 7) as u8;
+    let mut e = exp_biased as u8;
+    let mut m = mant;
+    if frac.round() >= 8.0 {
+        m = 0;
+        e = (e + 1).min(15);
+    }
+    if e == 15 && m == 7 {
+        m = 6;
+    }
+    sign | (e << 3) | m
+}
+
+pub(super) fn f64_from_f8_e4m3(bits: u8) -> f64 {
+    let sign = if (bits & 0x80) != 0 { -1.0 } else { 1.0 };
+    let exp = (bits >> 3) & 0x0F;
+    let mant = bits & 0x07;
+    if exp == 0 {
+        return sign * (mant as f64) * 2.0_f64.powi(-9);
+    }
+    if exp == 15 && mant == 7 {
+        return f64::NAN;
+    }
+    sign * (1.0 + (mant as f64) / 8.0) * 2.0_f64.powi(exp as i32 - 7)
+}
+
 impl Value<'_> {
     pub(super) fn print_line(&self, out: &mut String, span: &Span) -> Result<(), Error> {
         self.write_value(out, span)?;
@@ -74,6 +138,30 @@ impl Value<'_> {
         match self {
             #[cfg(all(unix, target_endian = "little"))]
             Self::Cuda(..) => return Err(error(span, "E_CUDA", "tensor requires materialization")),
+            Self::Allocator(kind) => {
+                let label = match kind {
+                    0 => "Allocator(stack)",
+                    1 => "Allocator(arena)",
+                    2 => "Allocator(heap)",
+                    3 => "Allocator(gpu)",
+                    _ => "Allocator(ram)",
+                };
+                append(label)?
+            }
+            Self::F8E4M3(b) => append(&format!("{:?}", f64_from_f8_e4m3(*b)))?,
+            Self::I4(v) => append(&v.to_string())?,
+            Self::Trit(v) => append(&v.to_string())?,
+            Self::Simd(lanes) => {
+                append("SIMD[")?;
+                for (i, x) in lanes.iter().enumerate() {
+                    if i > 0 {
+                        append(", ")?;
+                    }
+                    append(&format!("{x:?}"))?;
+                }
+                append("]")?;
+            }
+            Self::Channel(_) => append("Channel(i64)")?,
             Self::Int(v) => append(&v.to_string())?,
             Self::I8(v) => append(&v.to_string())?,
             Self::I16(v) => append(&v.to_string())?,
@@ -357,10 +445,37 @@ pub(super) fn cast<'a>(to: &Type, value: Value<'a>, span: &Span) -> Result<Value
         | (Type::U64, Value::U64(_))
         | (Type::F16, Value::F16(_))
         | (Type::F32, Value::F32(_))
-        | (Type::BF16, Value::BF16(_)) => return Ok(value),
+        | (Type::BF16, Value::BF16(_))
+        | (Type::F8E4M3, Value::F8E4M3(_))
+        | (Type::I4, Value::I4(_))
+        | (Type::Trit, Value::Trit(_)) => return Ok(value),
         _ => {}
     }
     match (to, value) {
+        (Type::F8E4M3, Value::Float(v)) => Ok(Value::F8E4M3(f8_e4m3_from_f64(v))),
+        (Type::F8E4M3, Value::Int(v)) => Ok(Value::F8E4M3(f8_e4m3_from_f64(v as f64))),
+        (Type::F8E4M3, Value::F32(v)) => Ok(Value::F8E4M3(f8_e4m3_from_f64(v as f64))),
+        (Type::F64, Value::F8E4M3(b)) => Ok(Value::Float(f64_from_f8_e4m3(b))),
+        (Type::F32, Value::F8E4M3(b)) => Ok(Value::F32(f64_from_f8_e4m3(b) as f32)),
+        (Type::I4, Value::Int(v)) if (-8..=7).contains(&v) => Ok(Value::I4(v as i8)),
+        (Type::I4, Value::Float(v)) if v.is_finite() => {
+            Ok(Value::I4((v.round() as i64).clamp(-8, 7) as i8))
+        }
+        (Type::I64, Value::I4(v)) => Ok(Value::Int(v as i64)),
+        (Type::F64, Value::I4(v)) => Ok(Value::Float(v as f64)),
+        (Type::Trit, Value::Int(v)) => Ok(Value::Trit(v.signum() as i8)),
+        (Type::Trit, Value::Float(v)) if v.is_finite() => {
+            let t = if v > 0.0 {
+                1
+            } else if v < 0.0 {
+                -1
+            } else {
+                0
+            };
+            Ok(Value::Trit(t))
+        }
+        (Type::I64, Value::Trit(v)) => Ok(Value::Int(v as i64)),
+        (Type::F64, Value::Trit(v)) => Ok(Value::Float(v as f64)),
         (Type::F64, Value::Int(v)) => Ok(Value::Float(v as f64)),
         (Type::F32, Value::Int(v)) => Ok(Value::F32(v as f32)),
         (Type::F32, Value::Float(v)) => Ok(Value::F32(v as f32)),
@@ -715,6 +830,15 @@ pub(super) fn negate<'a>(value: Value<'a>, span: &Span) -> Result<Value<'a>, Err
             .checked_neg()
             .map(Value::I32)
             .ok_or_else(|| error(span, "E_OVERFLOW", "integer negation overflow")),
+        Value::I4(v) => {
+            if v == -8 {
+                Err(error(span, "E_OVERFLOW", "i4 negation overflow"))
+            } else {
+                Ok(Value::I4(-v))
+            }
+        }
+        Value::Trit(v) => Ok(Value::Trit(-v)),
+        Value::F8E4M3(v) => Ok(Value::F8E4M3(v ^ 0x80)),
         Value::Float(v) => Ok(Value::Float(-v)),
         Value::F32(v) => Ok(Value::F32(-v)),
         Value::F16(v) => Ok(Value::F16(v ^ 0x8000)),
@@ -766,6 +890,11 @@ pub(super) fn binary_on<'a>(
             (Value::BF16(x), Value::BF16(y)) => {
                 Ok(Value::Bool(f32_from_bf16(x) == f32_from_bf16(y)))
             }
+            (Value::F8E4M3(x), Value::F8E4M3(y)) => {
+                Ok(Value::Bool(f64_from_f8_e4m3(x) == f64_from_f8_e4m3(y)))
+            }
+            (Value::I4(x), Value::I4(y)) => Ok(Value::Bool(x == y)),
+            (Value::Trit(x), Value::Trit(y)) => Ok(Value::Bool(x == y)),
             (Value::Bool(x), Value::Bool(y)) => Ok(Value::Bool(x == y)),
             (Value::Str(x), Value::Str(y)) => Ok(Value::Bool(x == y)),
             _ => Err(error(span, "E_TYPE", "invalid equality operands")),
@@ -787,6 +916,11 @@ pub(super) fn binary_on<'a>(
             (Value::BF16(x), Value::BF16(y)) => {
                 Ok(Value::Bool(f32_from_bf16(x) != f32_from_bf16(y)))
             }
+            (Value::F8E4M3(x), Value::F8E4M3(y)) => {
+                Ok(Value::Bool(f64_from_f8_e4m3(x) != f64_from_f8_e4m3(y)))
+            }
+            (Value::I4(x), Value::I4(y)) => Ok(Value::Bool(x != y)),
+            (Value::Trit(x), Value::Trit(y)) => Ok(Value::Bool(x != y)),
             (Value::Bool(x), Value::Bool(y)) => Ok(Value::Bool(x != y)),
             (Value::Str(x), Value::Str(y)) => Ok(Value::Bool(x != y)),
             _ => Err(error(span, "E_TYPE", "invalid inequality operands")),
@@ -816,6 +950,9 @@ pub(super) fn binary_on<'a>(
             (Value::F16(x), Value::F16(y)) => ord!(f32_from_f16(x), f32_from_f16(y)),
             (Value::F32(x), Value::F32(y)) => ord!(x, y),
             (Value::BF16(x), Value::BF16(y)) => ord!(f32_from_bf16(x), f32_from_bf16(y)),
+            (Value::F8E4M3(x), Value::F8E4M3(y)) => ord!(f64_from_f8_e4m3(x), f64_from_f8_e4m3(y)),
+            (Value::I4(x), Value::I4(y)) => ord!(x, y),
+            (Value::Trit(x), Value::Trit(y)) => ord!(x, y),
             _ => Err(error(span, "E_TYPE", "invalid ordering operands")),
         };
     }
@@ -850,6 +987,31 @@ pub(super) fn binary_on<'a>(
             span,
         )
         .map(|v| Value::I32(v as i32)),
+        (Value::I4(x), Value::I4(y)) => {
+            narrow_signed(op, x as i64, y as i64, -8, 7, span).map(|v| Value::I4(v as i8))
+        }
+        (Value::Trit(x), Value::Trit(y)) => {
+            narrow_signed(op, x as i64, y as i64, -1, 1, span).map(|v| Value::Trit(v as i8))
+        }
+        (Value::F8E4M3(x), Value::F8E4M3(y)) => {
+            Ok(Value::F8E4M3(f8_e4m3_from_f64(float_op(
+                op,
+                f64_from_f8_e4m3(x),
+                f64_from_f8_e4m3(y),
+            ))))
+        }
+        (Value::Simd(x), Value::Simd(y)) => {
+            if x.len() != y.len() {
+                return Err(error(span, "E_SHAPE", "SIMD lane mismatch"));
+            }
+            fuel.tick(x.len(), span)?;
+            let out = x
+                .into_iter()
+                .zip(y)
+                .map(|(l, r)| float_op(op, l, r))
+                .collect();
+            Ok(Value::Simd(out))
+        }
         (Value::Float(x), Value::Float(y)) => Ok(Value::Float(float_op(op, x, y))),
         (Value::U8(x), Value::U8(y)) => {
             let v = match op {

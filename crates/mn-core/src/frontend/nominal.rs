@@ -124,6 +124,7 @@ impl Names {
                                 result,
                                 span: d.span,
                                 body: vec![Stmt::Return(Some(body))],
+                                meta: Default::default(),
                             },
                             public: d.public,
                             arguments: Some(vec![scalar.ty()]),
