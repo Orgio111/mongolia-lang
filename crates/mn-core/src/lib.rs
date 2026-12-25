@@ -8,5 +8,6 @@ pub mod model_format;
 #[allow(unsafe_code)]
 pub mod simd;
 
+pub mod crypto;
 pub mod diagnostics;
 pub mod shape;

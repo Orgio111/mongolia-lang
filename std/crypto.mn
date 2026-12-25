@@ -1,0 +1,41 @@
+module std::crypto;
+
+// Bilingual pure-Rust cryptographic primitives (SHA-256, SHA-512, HMAC-SHA256, RFC 8032 Ed25519).
+pub fn hash_sha256(data: string) -> string {
+    return std::crypto::sha256(data);
+}
+pub fn hash_sha512(data: string) -> string {
+    return std::crypto::sha512(data);
+}
+pub fn mac_sha256(key: string, msg: string) -> string {
+    return std::crypto::hmac_sha256(key, msg);
+}
+pub fn public_key(seed_hex: string) -> string {
+    return std::crypto::ed25519_pubkey(seed_hex);
+}
+pub fn sign(seed_hex: string, msg: string) -> string {
+    return std::crypto::ed25519_sign(seed_hex, msg);
+}
+pub fn verify(pubkey_hex: string, msg: string, sig_hex: string) -> bool {
+    return std::crypto::ed25519_verify(pubkey_hex, msg, sig_hex);
+}
+
+// Mongolian aliases
+нийтийн функц ша256(мэдээлэл: мөр) -> мөр {
+    буцаах std::crypto::sha256(мэдээлэл);
+}
+нийтийн функц ша512(мэдээлэл: мөр) -> мөр {
+    буцаах std::crypto::sha512(мэдээлэл);
+}
+нийтийн функц хмак_ша256(түлхүүр: мөр, зурвас: мөр) -> мөр {
+    буцаах std::crypto::hmac_sha256(түлхүүр, зурвас);
+}
+нийтийн функц нийтийн_түлхүүр(үрийн_хекс: мөр) -> мөр {
+    буцаах std::crypto::ed25519_pubkey(үрийн_хекс);
+}
+нийтийн функц гарын_үсэг_зурах(үрийн_хекс: мөр, зурвас: мөр) -> мөр {
+    буцаах std::crypto::ed25519_sign(үрийн_хекс, зурвас);
+}
+нийтийн функц гарын_үсэг_шалгах(түлхүүр_хекс: мөр, зурвас: мөр, гарын_үсэг: мөр) -> логик {
+    буцаах std::crypto::ed25519_verify(түлхүүр_хекс, зурвас, гарын_үсэг);
+}

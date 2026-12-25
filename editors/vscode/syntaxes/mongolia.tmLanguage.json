@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Mongolia",
+  "scopeName": "source.mongolia",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#attributes" },
+    { "include": "#numbers" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.mn", "match": "//.*$" },
+        { "name": "comment.block.mn", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.mn",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.mn", "match": "\\\\." }]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.mn",
+          "match": "\\b(fn|let|mut|return|if|else|for|in|while|break|continue|match|match_bits|import|as|pub|module|struct|enum|trait|impl|extern|comptime|kernel|spawn|requires|ensures|move|print|функц|хувьсагч|өөрчлөгдөх|буцаах|хэрэв|үгүйбол|бүр|дотор|зуур|зогсоох|үргэлжлүүлэх|тохируулах|бит_тааруулах|импорт|гэж|нийтийн|модуль|бүтэц|тоочилт|шинж|хэрэгжүүлэх|гадаад|компиляцийн|цөм|ажил|шаардана|батална|хэвлэх|хэвлэ)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "entity.name.type.mn",
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|f16|bf16|f32|f64|f8_e4m3|i4|trit|bool|string|Tensor|TensorDyn|Vec|Map|Set|Option|Result|SIMD|Channel|Allocator|BitSlice|бүхэл64|бүхэл4|бодит64|бодит8|трит|тэмдэгт|ҮрДүн|Сонголт|Суваг|Хуваарилагч|СИМД|БитЗүсмэл)\\b"
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.mn",
+          "match": "@(stack|arena|heap|gpu|ram|tile|grad|no_grad|checkpoint|freeze|repr_c|стек|арена|овоолго|гпу|рам|хавтан|уламжлал|уламжлалгүй|цэг_хадгалах|царцаах)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.mn", "match": "\\b0x[0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.binary.mn", "match": "\\b0b[01_]+\\b" },
+        { "name": "constant.numeric.float.mn", "match": "\\b[0-9]+\\.[0-9]+\\b" },
+        { "name": "constant.numeric.int.mn", "match": "\\b[0-9]+\\b" }
+      ]
+    }
+  }
+}

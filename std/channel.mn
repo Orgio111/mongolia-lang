@@ -1,0 +1,30 @@
+module std::channel;
+import std::sync as sy;
+import std::error as e;
+
+pub fn open() -> Channel<i64> {
+    return sy::channel();
+}
+pub fn send_i64(ch: Channel<i64>, val: i64) -> bool {
+    return sy::send(ch, val);
+}
+pub fn recv_i64(ch: Channel<i64>, fallback: i64) -> i64 {
+    return e::unwrap_or(sy::recv(ch), fallback);
+}
+pub fn close_chan(ch: Channel<i64>) {
+    sy::close(ch);
+}
+
+// Mongolian aliases
+нийтийн функц нээх() -> Channel<бүхэл64> {
+    буцаах open();
+}
+нийтийн функц илгээх(суваг: Channel<бүхэл64>, утга: бүхэл64) -> логик {
+    буцаах send_i64(суваг, утга);
+}
+нийтийн функц хүлээн_авах(суваг: Channel<бүхэл64>, орлуулах: бүхэл64) -> бүхэл64 {
+    буцаах recv_i64(суваг, орлуулах);
+}
+нийтийн функц хаах(суваг: Channel<бүхэл64>) {
+    close_chan(суваг);
+}

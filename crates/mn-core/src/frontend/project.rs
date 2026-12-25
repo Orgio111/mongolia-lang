@@ -160,6 +160,15 @@ impl Sources {
                     "std::ai::lora" => include_str!("../../../../std/ai/lora.mn").into(),
                     "std::ai::bitnet" => include_str!("../../../../std/ai/bitnet.mn").into(),
                     "std::ai::kv_cache" => include_str!("../../../../std/ai/kv_cache.mn").into(),
+                    "std::crypto" => include_str!("../../../../std/crypto.mn").into(),
+                    "std::collections::ring" => {
+                        include_str!("../../../../std/collections_ring.mn").into()
+                    }
+                    "std::utf8" => include_str!("../../../../std/utf8.mn").into(),
+                    "std::path" => include_str!("../../../../std/path.mn").into(),
+                    "std::thread" => include_str!("../../../../std/thread.mn").into(),
+                    "std::channel" => include_str!("../../../../std/channel.mn").into(),
+                    "std::test" => include_str!("../../../../std/test.mn").into(),
                     p if p == "std" || p.starts_with("std::") => {
                         return Err(error(i.span, "E_MODULE", "unknown standard module"))
                     }

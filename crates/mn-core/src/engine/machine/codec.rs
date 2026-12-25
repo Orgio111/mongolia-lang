@@ -276,7 +276,8 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                         | MemHeap | MemGpu | MemRam | MemAllocVec | SimdSplat4 | SimdVec4
                         | SimdDot | SimdSum | SimdFma | ChanNew | ChanSend | ChanRecv
                         | ChanClose | JsonValidate | JsonGetI64 | JsonGetStr | AiRenderPrompt
-                        | StopGrad,
+                        | StopGrad | Sha256 | Sha512 | HmacSha256 | Ed25519Sign
+                        | Ed25519Verify | Ed25519Pubkey,
                     ) => 18,
                     _ => 1,
                 });

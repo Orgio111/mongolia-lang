@@ -1,0 +1,56 @@
+module std::collections::ring;
+import std::collections as c;
+import std::error as e;
+
+// Bounded ring buffer backed by Vec<i64>: layout [head, len, cap, data...].
+pub fn new_ring(cap: i64) -> Vec<i64> {
+    let mut buf = c::vector([0, 0, cap]);
+    let mut i = 0;
+    while i < cap {
+        buf = c::push(buf, 0);
+        i = i + 1;
+    }
+    return buf;
+}
+pub fn ring_len(buf: Vec<i64>) -> i64 {
+    return e::unwrap_or(c::get(buf, 1), 0);
+}
+pub fn ring_cap(buf: Vec<i64>) -> i64 {
+    return e::unwrap_or(c::get(buf, 2), 0);
+}
+pub fn ring_push(buf: Vec<i64>, val: i64) -> Vec<i64> {
+    let head = e::unwrap_or(c::get(buf, 0), 0);
+    let len = e::unwrap_or(c::get(buf, 1), 0);
+    let cap = e::unwrap_or(c::get(buf, 2), 1);
+    let slot = head - (head / cap) * cap;
+    let mut out = c::set_at(buf, 3 + slot, val);
+    let next_head = (head + 1) - ((head + 1) / cap) * cap;
+    out = c::set_at(out, 0, next_head);
+    if len < cap {
+        out = c::set_at(out, 1, len + 1);
+    }
+    return out;
+}
+pub fn ring_get(buf: Vec<i64>, idx: i64) -> i64 {
+    let head = e::unwrap_or(c::get(buf, 0), 0);
+    let len = e::unwrap_or(c::get(buf, 1), 0);
+    let cap = e::unwrap_or(c::get(buf, 2), 1);
+    if idx < 0 || idx >= len { return 0; }
+    let start = (head - len + cap) - ((head - len + cap) / cap) * cap;
+    let pos = (start + idx) - ((start + idx) / cap) * cap;
+    return e::unwrap_or(c::get(buf, 3 + pos), 0);
+}
+
+// Mongolian aliases
+нийтийн функц шинэ_цагираг(багтаамж: бүхэл64) -> Vec<бүхэл64> {
+    буцаах new_ring(багтаамж);
+}
+нийтийн функц цагираг_урт(буф: Vec<бүхэл64>) -> бүхэл64 {
+    буцаах ring_len(буф);
+}
+нийтийн функц цагираг_нэмэх(буф: Vec<бүхэл64>, утга: бүхэл64) -> Vec<бүхэл64> {
+    буцаах ring_push(буф, утга);
+}
+нийтийн функц цагираг_авах(буф: Vec<бүхэл64>, индекс: бүхэл64) -> бүхэл64 {
+    буцаах ring_get(буф, индекс);
+}

@@ -17,12 +17,15 @@ def write_json(path: Path, value: Any) -> None:
 
 
 def main():
+    import sys
+    root_only = "--root-only" in sys.argv[1:]
     policy = json.loads((OUT / "reviewed-licenses.json").read_text())
     inventory: dict[str, dict[str, Any]] = {}
     packages: list[dict[str, Any]] = []
     links: list[dict[str, str]] = []
     notices: dict[str, bytes] = {}
-    for workspace in (ROOT, ROOT / "fuzz"):
+    workspaces = (ROOT,) if root_only else (ROOT, ROOT / "fuzz")
+    for workspace in workspaces:
         lock = tomllib.loads((workspace / "Cargo.lock").read_text())
         hashes = {(p["name"], p["version"]): p["checksum"] for p in lock["package"] if "source" in p}
         meta = json.loads(subprocess.check_output(
@@ -81,7 +84,11 @@ def main():
                             "relatedSpdxElement": ids[dep],
                         }
                     )
-    if set(inventory) != set(policy):
+    if root_only:
+        unknown = set(inventory) - set(policy)
+        if unknown:
+            raise SystemExit(f"Unreviewed root dependencies: {sorted(unknown)}")
+    elif set(inventory) != set(policy):
         raise SystemExit("License policy and the two resolved workspaces differ")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     lock_hash = hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest()
@@ -106,7 +113,8 @@ def main():
         ),
     }
     write_json(OUT / "SBOM.spdx.json", sbom)
-    write_json(OUT / "dependency-inventory.json", dict(sorted(inventory.items())))
+    if not root_only:
+        write_json(OUT / "dependency-inventory.json", dict(sorted(inventory.items())))
     dest = OUT / "third-party"
     for name,data in notices.items():
         path = dest/name

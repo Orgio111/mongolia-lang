@@ -1,0 +1,49 @@
+{
+  "name": "mongolia-lang",
+  "displayName": "Mongolia (.mn) Language Support",
+  "description": "Bilingual Mongolian Cyrillic & English language support, LSP, and DAP debugger for Mongolia (.mn)",
+  "version": "1.0.0",
+  "publisher": "Orgio111",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Programming Languages", "Debuggers"],
+  "activationEvents": ["onLanguage:mongolia"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "mongolia",
+        "aliases": ["Mongolia", "mongolia", "mn"],
+        "extensions": [".mn"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mongolia",
+        "scopeName": "source.mongolia",
+        "path": "./syntaxes/mongolia.tmLanguage.json"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "mn-dap",
+        "label": "Mongolia (.mn) Debugger",
+        "program": "./out/extension.js",
+        "languages": ["mongolia"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Absolute path to the .mn file to debug"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

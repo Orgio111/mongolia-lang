@@ -1,0 +1,17 @@
+module std::thread;
+import std::hardware as hw;
+
+pub fn hardware_threads() -> i64 {
+    return hw::cores();
+}
+pub fn yield_now() -> i64 {
+    return 0;
+}
+
+// Mongolian aliases
+нийтийн функц цөмийн_тоо() -> бүхэл64 {
+    буцаах hardware_threads();
+}
+нийтийн функц түр_шилжих() -> бүхэл64 {
+    буцаах yield_now();
+}

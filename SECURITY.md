@@ -1,25 +1,22 @@
-# Security policy
+# Security Policy (`mongolia-lang`)
 
-The interpreter is not a sandbox. Run untrusted source in a separately constrained process with
-OS memory/time/filesystem/network controls. The foundational CLI reads source and `init` writes
-project files; future package installation and FFI expand the trust boundary significantly.
+## Supported Versions
+- `1.0.x` (Active security & compatibility support)
+- `0.4.x` (Historical pre-release)
 
-Threats include malformed UTF-8, spoofed identifiers, parser nesting, recursive calls, excessive
-allocation/output, integer overflow, malicious dependencies, registry tampering, unsafe pointers,
-and asynchronous device lifetime faults. Validate source before execution, check allocation
-arithmetic, bound recursion and source size, and test failures as diagnostics. Safe Rust does not
-make allocation exhaustion or algorithmic denial-of-service impossible.
+## Memory & `unsafe` Audit Boundary
+All workspace crates enforce `#![forbid(unsafe_code)]` except three strictly audited low-level modules:
+1. `mn_core::simd` — CPU AVX2/FMA/NEON vector intrinsics with runtime feature dispatch and scalar fallbacks.
+2. `mn_ir::pal` — POSIX `mmap`/`mprotect`/`munmap` and `dlopen`/`dlsym`/`dlclose` platform abstraction wrappers.
+3. `mn_ir::jit` — W^X (`RW` -> `RX`) executable page transition for JIT-compiled machine code.
 
-XID and NFC are necessary but insufficient for confusable protection. The implemented mixed Latin/Cyrillic identifier rejection and limited hand-curated
-confusable skeleton checks do not cover all Unicode scripts or confusable characters. Full
-confusable diagnostics remain a release-review item. Do not claim UTS39 compliance without a
-specified Unicode version, implementation and adversarial corpus. English/Mongolian source mixing
-is allowed; security policy must distinguish mixing keywords from mixing scripts inside one name.
+User-facing compiler frontends, bytecode decoder/verifier, package manager (`mn-pkg`), crypto (`mn_core::crypto`), GPU orchestration (`mn-gpu`), AI engine (`mn-ai`), LSP (`mn-lsp`), and DAP (`mn-dap`) contain zero `unsafe` blocks and reject untrusted inputs via checked arithmetic and `Result` errors.
 
-Before public release designate a private reporting address and security maintainers. Until then,
-do not publish exploit details in a public issue; contact the repository owner through a private
-channel they have actually provided. No invented reporting address is supplied. Triage privately,
-reproduce, classify affected versions, coordinate patches/advisories and credit reporters with
-consent. Audit dependencies and release artifacts; record checksums, build inputs and provenance.
+## Supply-Chain Integrity & Cryptography
+- **Pure-Rust Cryptography (`mn_core::crypto`):** FIPS 180-4 SHA-256 & SHA-512, RFC 2104 HMAC-SHA256, and RFC 8032 Ed25519 (zero external crates.io dependencies), verified against NIST, RFC 4231, and RFC 8032 §7.1 test vectors.
+- **Deterministic Lockfiles (`mn.lock`):** `mn pkg verify` enforces SHA-256 digests over every locked package's manifest and `.mn` sources, plus optional Ed25519 signature verification.
+- **Signed Reproducible Releases:** Release artifacts are produced deterministically (`SOURCE_DATE_EPOCH`) with double-build SHA-256 verification, SPDX 2.3 (`release/SBOM.spdx.json`), CycloneDX 1.5 (`release/SBOM.cdx.json`), SLSA v1.0 provenance statements, and Ed25519 signatures verified via `mn release verify`.
+- **Self-Hosting Trust Anchor:** `scripts/clean_room_build.sh` verifies Stage-2 == Stage-3 bit-for-bit identical static ELF64 compiler output inside a sanitized environment (`env -i`).
 
-For a public GitHub repository, the owner must enable private vulnerability reporting, verify receipt using a test message and document the monitored fallback before publication. Record acknowledgements and affected versions privately. Announce fixed versions and remediation after coordinated review. The release signing fingerprint must be distributed through a channel independent of the download.
+## Vulnerability Reporting
+Report suspected compiler soundness, bytecode verification, FFI boundary, or cryptographic vulnerabilities privately via GitHub Security Advisories on `Orgio111/mongolia-lang` with a minimal `.mn` or command-line reproduction. Do not include secrets or private signing keys in reports.

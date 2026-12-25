@@ -87,6 +87,7 @@ mod mlir;
     target_env = "gnu"
 ))]
 mod native;
+mod ecosystem;
 mod project;
 mod scaffold;
 
@@ -256,7 +257,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu|jit] [--jit] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] [--cache] [--emit=hir|ssa|tir|llvm|mlir] [--release] [--static-lib|--shared-lib] [-g] [-o OUT]\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn self-update NEW_BINARY [--dest PATH]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn self-update NEW_BINARY [--dest PATH]\nmn pkg init|add|remove|update|build|publish --local DIR|verify\nmn lint FILE_OR_DIR [--json]\nmn doc FILE_OR_DIR [--format md|html] [-o OUT]\nmn bench [FILE] [--iters N] [--json]\nmn profile FILE [--json]\nmn release keygen|sign|verify|sbom [--format spdx|cyclonedx|slsa] [-o OUT]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -1341,6 +1342,12 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             }
             Ok(())
         }
+        "pkg" => ecosystem::run_pkg(&args),
+        "lint" => ecosystem::run_lint(&args),
+        "doc" => ecosystem::run_doc(&args),
+        "bench" => ecosystem::run_bench(&args),
+        "profile" => ecosystem::run_profile(&args),
+        "release" => ecosystem::run_release(&args),
         _ => Err((
             2,
             format!("Unsupported command or invalid arguments.\n{usage}"),

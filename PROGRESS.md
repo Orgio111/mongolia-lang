@@ -45,12 +45,12 @@
 - [VERIFIED] `std/ai/{lora,bitnet,kv_cache}.mn` registered & executed, `mn ai {train-demo,bitnet-bench,ddp-verify}` wired, `mn-ai` 7/7 release tests + `clippy -D warnings` clean
 
 ### Phase 5 — Universal Ecosystem (`crates/mn-pkg`, `std`, `mn-lsp`, `mn-dap`, FFI, SDK, Security)
-- [NEXT] `crates/mn-pkg` (`mn pkg init/add/remove/update/build/publish --local/verify`, SemVer, workspaces, `mn.lock`)
-- [NEXT] Pure-Rust `mn_core::crypto` (SHA-256/512, HMAC-SHA256, RFC 8032 Ed25519) + complete `std` modules (EN/MN aliases)
-- [NEXT] `mn-lsp` enhancements & `mn-dap` DAP stdio debugger + DWARF `.debug_line` check + stdio integration tests
-- [NEXT] Bidirectional C ABI/FFI (`#[repr(C)]`, slices, C->`.mn` and `.mn`->C shared libs)
-- [NEXT] `mn lint`, `mn doc` (MD/HTML), `mn bench`, `mn profile`, `editors/vscode/`, `llms.txt`, `SKILL.md`
-- [NEXT] `mn release keygen/sign/verify/sbom` (SPDX 2.3, CycloneDX 1.5, SLSA v1.0), `SECURITY.md` & Gate 5 commit
+- [VERIFIED] `crates/mn-pkg` (`mn pkg init/add/remove/update/build [--workspace]/publish --local/verify`, SemVer, local git & path deps, deterministic `mn.lock`, Ed25519 verify; `pkg_suite` 2/2 passed)
+- [VERIFIED] Pure-Rust `mn_core::crypto` (FIPS 180-4 SHA-256/512, RFC 2104 HMAC-SHA256, RFC 8032 Ed25519 test vectors) + `std/{crypto,collections_ring,utf8,path,thread,channel,test}.mn` (EN/MN aliases, AST interpreter & MNBC 18 VM parity `2/2` passed)
+- [VERIFIED] `mn-lsp` (tensor shape hover, `documentSymbol`, bilingual EN/MN completion) + `mn-dap` stdio DAP debugger (`lsp_dap_suite` 4 unit + 2 stdio passed) + DWARF `.debug_line` (`mn build --release -g` + `readelf`)
+- [VERIFIED] Bidirectional C ABI/FFI (`#[repr(C)]`, `mn_slice_u8_t`/`mn_slice_i64_t`, `mn-ffi::interop` 5/5 passed, `mn-ir::ffi_bidirectional` 1/1 passed: C calling `libmnmath.so` & `.mn` exe calling `libchost.so`)
+- [VERIFIED] `mn lint`, `mn doc` (MD/HTML), `mn bench`, `mn profile`, `editors/vscode/`, `llms.txt`, `SKILL.md`, `SECURITY.md` (`phase5_ecosystem` 2/2 passed)
+- [VERIFIED] `mn release keygen/sign/verify/sbom` (SPDX 2.3, CycloneDX 1.5, SLSA v1.0), `inventory.py --root-only && check_sbom.py` exit 0 (`32` production packages, `44` notices), `clippy -D warnings` 0 warnings, `cargo test --workspace --offline` 100% pass
 
 ### Phase 6 — Mongolia v1.0 Release Qualification & Final Mongolian Report
 - [NEXT] Coordinated `v1.0.0` version bump + SBOM regeneration + v1.0.0 self-host fixed-point rebuild

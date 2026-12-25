@@ -617,6 +617,39 @@ pub(super) fn apply_on<'a>(
             V::Str(format!("[ROLE: {role}]\n[TASK: {task}]\n[INPUT: {input}]").into())
         }
         (StopGrad, [val]) => val.clone(),
+        (Sha256, [V::Str(s)]) => V::Str(crate::crypto::sha256_hex(s.as_bytes()).into()),
+        (Sha512, [V::Str(s)]) => V::Str(crate::crypto::sha512_hex(s.as_bytes()).into()),
+        (HmacSha256, [V::Str(k), V::Str(m)]) => {
+            V::Str(crate::crypto::hmac_sha256_hex(k.as_bytes(), m.as_bytes()).into())
+        }
+        (Ed25519Pubkey, [V::Str(seed_hex)]) => {
+            let bytes = crate::crypto::hex_decode(seed_hex)
+                .map_err(|e| error(span, "E_TYPE", format!("invalid ed25519 seed hex: {e}")))?;
+            let seed: [u8; 32] = bytes
+                .try_into()
+                .map_err(|_| error(span, "E_TYPE", "ed25519 seed must be 32 bytes"))?;
+            V::Str(crate::crypto::hex_encode(&crate::crypto::ed25519_pubkey(&seed)).into())
+        }
+        (Ed25519Sign, [V::Str(seed_hex), V::Str(msg)]) => {
+            let bytes = crate::crypto::hex_decode(seed_hex)
+                .map_err(|e| error(span, "E_TYPE", format!("invalid ed25519 seed hex: {e}")))?;
+            let seed: [u8; 32] = bytes
+                .try_into()
+                .map_err(|_| error(span, "E_TYPE", "ed25519 seed must be 32 bytes"))?;
+            V::Str(
+                crate::crypto::hex_encode(&crate::crypto::ed25519_sign(&seed, msg.as_bytes()))
+                    .into(),
+            )
+        }
+        (Ed25519Verify, [V::Str(pk_hex), V::Str(msg), V::Str(sig_hex)]) => {
+            let pk_b = crate::crypto::hex_decode(pk_hex).unwrap_or_default();
+            let sig_b = crate::crypto::hex_decode(sig_hex).unwrap_or_default();
+            let (Ok(pk), Ok(sig)) = (<[u8; 32]>::try_from(pk_b), <[u8; 64]>::try_from(sig_b))
+            else {
+                return Ok(V::Bool(false));
+            };
+            V::Bool(crate::crypto::ed25519_verify(&pk, msg.as_bytes(), &sig))
+        }
         _ => {
             return Err(error(
                 span,

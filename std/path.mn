@@ -1,0 +1,41 @@
+module std::path;
+import std::string as s;
+import std::collections as c;
+import std::error as e;
+
+fn str_to_bytes(text: string) -> Vec<u8> {
+    let n = s::bytes(text);
+    let mut out = c::byte_vec();
+    let mut i = 0;
+    while i < n {
+        out = c::push(out, e::unwrap_or(s::byte_at(text, i), 0));
+        i = i + 1;
+    }
+    return out;
+}
+
+pub fn is_abs(p: string) -> bool {
+    let n = s::bytes(p);
+    if n <= 0 { return false; }
+    let first = e::unwrap_or(s::byte_at(p, 0), 0);
+    return first == 47;
+}
+pub fn join(base: string, child: string) -> string {
+    if s::bytes(base) == 0 { return child; }
+    if is_abs(child) { return child; }
+    let mut out = str_to_bytes(base);
+    let last = e::unwrap_or(s::byte_at(base, s::bytes(base) - 1), 0);
+    if last != 47 {
+        out = c::push(out, 47);
+    }
+    out = c::append(out, str_to_bytes(child));
+    return s::from_bytes(out);
+}
+
+// Mongolian aliases
+нийтийн функц үнэмлэхүй_эсэх(зам: мөр) -> логик {
+    буцаах is_abs(зам);
+}
+нийтийн функц холбох(суурь: мөр, дэд: мөр) -> мөр {
+    буцаах join(суурь, дэд);
+}

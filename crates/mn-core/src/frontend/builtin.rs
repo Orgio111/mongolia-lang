@@ -103,7 +103,13 @@ operations! {
 85 JsonGetI64 "std::json::get_i64" (2),
 86 JsonGetStr "std::json::get_str" (2),
 87 AiRenderPrompt "std::ai::render_prompt" (3),
-88 StopGrad "std::ad::freeze" (1)
+88 StopGrad "std::ad::freeze" (1),
+89 Sha256 "std::crypto::sha256" (1),
+90 Sha512 "std::crypto::sha512" (1),
+91 HmacSha256 "std::crypto::hmac_sha256" (2),
+92 Ed25519Sign "std::crypto::ed25519_sign" (2),
+93 Ed25519Verify "std::crypto::ed25519_verify" (3),
+94 Ed25519Pubkey "std::crypto::ed25519_pubkey" (1)
 }
 impl Builtin {
     pub fn result(self, args: &[Type], span: Span) -> Result<Type, Error> {
@@ -117,9 +123,14 @@ impl Builtin {
             (SimdSum, [Simd(_)]) => F64,
             (SimdFma, [Simd(a), Simd(b), Simd(c)]) if a == b && b == c => Simd(*a),
             (ChanNew, []) => ChannelI64,
-            (ChanSend, [ChannelI64, I64]) | (JsonValidate, [String]) => Bool,
+            (ChanSend, [ChannelI64, I64])
+            | (JsonValidate, [String])
+            | (Ed25519Verify, [String, String, String]) => Bool,
             (ChanRecv, [ChannelI64]) | (JsonGetI64, [String, String]) => OptionI64,
-            (JsonGetStr, [String, String]) | (AiRenderPrompt, [String, String, String]) => String,
+            (JsonGetStr, [String, String])
+            | (AiRenderPrompt, [String, String, String])
+            | (Sha256 | Sha512 | Ed25519Pubkey, [String])
+            | (HmacSha256 | Ed25519Sign, [String, String]) => String,
             (StopGrad, [F64]) => F64,
             (StopGrad, [Tensor(r, c)]) => Tensor(*r, *c),
             (StopGrad, [TensorDyn]) => TensorDyn,

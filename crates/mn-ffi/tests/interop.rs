@@ -236,3 +236,33 @@ fn python_ctypes_and_subprocess_bridge_and_rust_bindings() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn repr_c_structs_and_slice_typedefs_compile_in_c() {
+    let src = r#"
+#[repr(C)]
+struct Packet {
+    tag: u32,
+    len: i64,
+}
+extern "C" fn sum_slice(s: Vec<i64>) -> i64;
+"#;
+    let m = FfiModule::from_source("pktmod", src).expect("parse repr(C)");
+    assert_eq!(m.repr_c_structs.len(), 1);
+    let hdr = generate_header(&m).expect("generate header");
+    assert!(hdr.contains("typedef struct { const uint8_t* ptr; int64_t len; } mn_slice_u8_t;"));
+    assert!(hdr.contains("typedef struct { const int64_t* ptr; int64_t len; } mn_slice_i64_t;"));
+    assert!(hdr.contains("typedef struct {\n    uint32_t tag;\n    int64_t len;\n} Packet;"));
+    assert!(hdr.contains("int64_t sum_slice(mn_slice_i64_t s);"));
+
+    let dir = temp_dir("reprc");
+    let hp = dir.join("pktmod.h");
+    fs::write(&hp, &hdr).unwrap();
+    let st = Command::new("gcc")
+        .args(["-std=c99", "-Wall", "-Werror", "-fsyntax-only", "-x", "c", hp.to_str().unwrap()])
+        .output()
+        .expect("gcc syntax check");
+    assert!(st.status.success(), "gcc failed: {}", String::from_utf8_lossy(&st.stderr));
+    let _ = fs::remove_dir_all(&dir);
+}
+

@@ -17,6 +17,8 @@ fn c_type(ty: &Type) -> Result<&'static str, String> {
         Type::F64 => "double",
         Type::Bool => "bool",
         Type::Unit => "void",
+        Type::VectorU8 => "mn_slice_u8_t",
+        Type::VectorI64 => "mn_slice_i64_t",
         other => return Err(format!("unsupported C ABI type {other:?}")),
     })
 }
@@ -51,6 +53,15 @@ pub fn generate_header(module: &FfiModule) -> Result<String, String> {
     let _ = writeln!(out, "#ifdef __cplusplus");
     let _ = writeln!(out, "extern \"C\" {{");
     let _ = writeln!(out, "#endif\n");
+    let _ = writeln!(out, "typedef struct {{ const uint8_t* ptr; int64_t len; }} mn_slice_u8_t;");
+    let _ = writeln!(out, "typedef struct {{ const int64_t* ptr; int64_t len; }} mn_slice_i64_t;\n");
+    for st in &module.repr_c_structs {
+        let _ = writeln!(out, "typedef struct {{");
+        for (fname, fty) in &st.fields {
+            let _ = writeln!(out, "    {} {fname};", c_type(fty)?);
+        }
+        let _ = writeln!(out, "}} {};\n", st.name);
+    }
     for f in module.imports.iter().chain(module.exports.iter()) {
         let _ = writeln!(out, "{};", signature(f)?);
     }

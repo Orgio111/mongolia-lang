@@ -14,6 +14,7 @@ mn-cache = { path = "../mn-cache" }
 mn-ir = { path = "../mn-ir" }
 mn-gpu = { path = "../mn-gpu" }
 mn-ai = { path = "../mn-ai" }
+mn-pkg = { path = "../mn-pkg" }
 
 [features]
 mlir = ["mn-core/mlir"]

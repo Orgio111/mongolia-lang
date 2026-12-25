@@ -10,7 +10,7 @@ pub mod rust_gen;
 pub mod wasm;
 pub mod wit_gen;
 
-pub use abi::FfiModule;
+pub use abi::{FfiModule, ReprCStruct};
 pub use c_gen::{generate_c_impl, generate_header};
 pub use py_gen::{generate_python_ctypes, invoke_python};
 pub use rust_gen::generate_rust_bindings;

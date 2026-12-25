@@ -1,0 +1,33 @@
+module std::test;
+import std::core as core;
+
+pub fn assert_true(cond: bool) {
+    core::assert(cond);
+}
+pub fn assert_eq_i64(actual: i64, expected: i64) {
+    core::assert(actual == expected);
+}
+pub fn assert_near_f64(actual: f64, expected: f64, tol: f64) {
+    let mut abs_diff = actual - expected;
+    if abs_diff < 0.0 {
+        abs_diff = 0.0 - abs_diff;
+    }
+    core::assert(abs_diff <= tol);
+}
+pub fn assert_str_eq(actual: string, expected: string) {
+    core::assert(actual == expected);
+}
+
+// Mongolian aliases
+нийтийн функц үнэн_шалгах(нөхцөл: логик) {
+    assert_true(нөхцөл);
+}
+нийтийн функц тэнцүү_бүхэл(бодит_утга: бүхэл64, хүлээгдэх: бүхэл64) {
+    assert_eq_i64(бодит_утга, хүлээгдэх);
+}
+нийтийн функц ойролцоо_бодит(бодит_утга: бодит64, хүлээгдэх: бодит64, алдаа_зөвш: бодит64) {
+    assert_near_f64(бодит_утга, хүлээгдэх, алдаа_зөвш);
+}
+нийтийн функц тэнцүү_мөр(бодит_утга: мөр, хүлээгдэх: мөр) {
+    assert_str_eq(бодит_утга, хүлээгдэх);
+}
