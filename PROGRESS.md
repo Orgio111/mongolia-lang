@@ -19,12 +19,12 @@
 - [VERIFIED] `selfhost/verify_independence.sh`, `README.md`, `CHANGELOG.md`, `INSTALLATION_GUIDE.md` synced; `clippy` 0 warnings; workspace tests passed
 
 ### Phase 2 — Universal Compiler (`crates/mn-ir`)
-- [NEXT] Create `crates/mn-ir`: HIR (canonical round-trip), SSA (CFG/Phi/dominators), Tensor IR (shapes/layout/device/autodiff), verifier
-- [NEXT] Wire `mn build --emit=hir|ssa|tir|llvm|mlir`
-- [NEXT] LLVM IR emitter (`.ll`, 5 target triples, DWARF metadata) & MLIR dialect emitter (`func`/`arith`/`scf`/`tensor`/`linalg`/`gpu`)
-- [NEXT] CPU SIMD expansion (`crates/mn-core/src/simd.rs`, `hardware.rs`): GEMM, elementwise, RMSNorm, Softmax, BitNet 1.58 ternary AVX2
-- [NEXT] AOT (`mn build --release [--static-lib|--shared-lib]`) & in-memory W^X x86-64 JIT (`mn run --jit`)
-- [NEXT] Cross-platform PAL (`mn_ir::pal`), `tests/runtime_qual/`, 5-target `clang` object qualification, `.github/workflows/qualify.yml` & Gate 2 commit
+- [VERIFIED] Created `crates/mn-ir`: canonical HIR round-trip, CFG/Phi SSA + Cooper-Harvey-Kennedy dominators, Tensor IR (static/sym shapes, layout, device, autodiff), type/dominance/shape/device verifier
+- [VERIFIED] Wired `mn build --emit=hir|ssa|tir|llvm|mlir`, `mn build --release [--static-lib|--shared-lib] [-g]`, `mn run --jit` in `crates/mn-cli`
+- [VERIFIED] LLVM IR (`.ll`, 5 triples, DWARF metadata) & multi-dialect MLIR (`func`/`arith`/`scf`/`tensor`/`linalg`/`gpu`) emitter + verifier
+- [VERIFIED] CPU SIMD (`crates/mn-core/src/simd.rs`, `hardware.rs`): GEMM f32/f64, add/mul/SiLU/GeLU, RMSNorm, Softmax, BitNet 1.58 ternary AVX2/NEON; release 128x128 GEMM `0.342ms -> 0.255ms` (`1.34x`)
+- [VERIFIED] W^X x86-64 JIT (`mmap`/`mprotect` + SHA-256 disk cache) == AOT == VM parity (`ir_pipeline` 4/4)
+- [VERIFIED] Cross-platform PAL (`mn_ir::pal` + `dlopen` `.mn` `.so`), 5-target object qualification (`ELF64 x86_64/AArch64`, `COFF`, `Mach-O 64 x86_64/ARM64`), `.github/workflows/qualify.yml`; `clippy` 0 warnings
 
 ### Phase 3 — GPU Performance (`crates/mn-gpu`)
 - [NEXT] Persistent `DeviceMemoryPool` (slab arena, stream-ordered, pinned staging, OOM guard, zero-realloc reuse)

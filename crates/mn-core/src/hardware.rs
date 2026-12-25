@@ -23,6 +23,7 @@ pub struct CpuFeatures {
     pub bmi1: bool,
     pub bmi2: bool,
     pub f16c: bool,
+    pub neon: bool,
 }
 
 /// Detected host capabilities (CPU + optional GPU probe).
@@ -52,10 +53,19 @@ fn detect_features() -> CpuFeatures {
         bmi1: std::arch::is_x86_feature_detected!("bmi1"),
         bmi2: std::arch::is_x86_feature_detected!("bmi2"),
         f16c: std::arch::is_x86_feature_detected!("f16c"),
+        neon: false,
     }
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
+fn detect_features() -> CpuFeatures {
+    CpuFeatures {
+        neon: true,
+        ..CpuFeatures::default()
+    }
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn detect_features() -> CpuFeatures {
     CpuFeatures::default()
 }

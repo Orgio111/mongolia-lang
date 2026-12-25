@@ -17,3 +17,6 @@ __pycache__/
 *.oslot
 .pytest_cache/
 /benchmarks/omni_results/
+.mn-cache/
+**/.mn-cache/
+

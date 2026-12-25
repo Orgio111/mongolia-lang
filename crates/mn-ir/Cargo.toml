@@ -1,0 +1,9 @@
+[package]
+name = "mn-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mn-core = { path = "../mn-core" }
+mn-cache = { path = "../mn-cache" }

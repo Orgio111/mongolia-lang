@@ -1208,6 +1208,603 @@ unsafe fn hsum_i256(v: std::arch::x86_64::__m256i) -> i32 {
     _mm_cvtsi128_si32(total)
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2 Universal SIMD Kernels: GEMM, Elementwise, RMSNorm, Softmax, Ternary
+// ---------------------------------------------------------------------------
+
+/// Scalar reference row-major matrix multiplication `C = A(m,k) * B(k,n)`.
+pub fn gemm_f32_scalar(
+    a: &[f32],
+    b: &[f32],
+    m: usize,
+    k: usize,
+    n: usize,
+) -> Result<Vec<f32>, SimdError> {
+    let ea = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm A overflow".into()))?;
+    let eb = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm B overflow".into()))?;
+    let ec = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm C overflow".into()))?;
+    if a.len() != ea || b.len() != eb {
+        return Err(SimdError::LengthMismatch {
+            a: a.len(),
+            b: if a.len() != ea { ea } else { eb },
+        });
+    }
+    let mut c = vec![0.0f32; ec];
+    for i in 0..m {
+        for p in 0..k {
+            let av = a[i * k + p];
+            let crow = &mut c[i * n..(i + 1) * n];
+            let brow = &b[p * n..(p + 1) * n];
+            for j in 0..n {
+                crow[j] += av * brow[j];
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// Cache-blocked SIMD GEMM `C = A(m,k) * B(k,n)` with runtime AVX2+FMA / NEON dispatch.
+pub fn gemm_f32_simd(
+    a: &[f32],
+    b: &[f32],
+    m: usize,
+    k: usize,
+    n: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    let ea = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm A overflow".into()))?;
+    let eb = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm B overflow".into()))?;
+    let ec = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm C overflow".into()))?;
+    if a.len() != ea || b.len() != eb {
+        return Err(SimdError::LengthMismatch {
+            a: a.len(),
+            b: if a.len() != ea { ea } else { eb },
+        });
+    }
+    let mut c = vec![0.0f32; ec];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 && f.fma {
+            // SAFETY: avx2+fma detected at runtime.
+            unsafe { gemm_f32_avx2_fma(a, b, &mut c, m, k, n) };
+            return Ok(c);
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if f.neon {
+            // SAFETY: neon is guaranteed on aarch64.
+            unsafe { gemm_f32_neon(a, b, &mut c, m, k, n) };
+            return Ok(c);
+        }
+    }
+    let _ = f;
+    c.copy_from_slice(&gemm_f32_scalar(a, b, m, k, n)?);
+    Ok(c)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+unsafe fn gemm_f32_avx2_fma(
+    a: &[f32],
+    b: &[f32],
+    c: &mut [f32],
+    m: usize,
+    k: usize,
+    n: usize,
+) {
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn inner(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
+        use std::arch::x86_64::*;
+        const BM: usize = 32;
+        const BK: usize = 64;
+        for ii in (0..m).step_by(BM) {
+            let i_end = (ii + BM).min(m);
+            for pp in (0..k).step_by(BK) {
+                let p_end = (pp + BK).min(k);
+                for i in ii..i_end {
+                    let crow = &mut c[i * n..(i + 1) * n];
+                    for p in pp..p_end {
+                        let av = a[i * k + p];
+                        let va = _mm256_set1_ps(av);
+                        let brow = &b[p * n..(p + 1) * n];
+                        let mut j = 0;
+                        while j + 16 <= n {
+                            let vb0 = _mm256_loadu_ps(brow.as_ptr().add(j));
+                            let vc0 = _mm256_loadu_ps(crow.as_ptr().add(j));
+                            _mm256_storeu_ps(crow.as_mut_ptr().add(j), _mm256_fmadd_ps(va, vb0, vc0));
+                            let vb1 = _mm256_loadu_ps(brow.as_ptr().add(j + 8));
+                            let vc1 = _mm256_loadu_ps(crow.as_ptr().add(j + 8));
+                            _mm256_storeu_ps(
+                                crow.as_mut_ptr().add(j + 8),
+                                _mm256_fmadd_ps(va, vb1, vc1),
+                            );
+                            j += 16;
+                        }
+                        while j + 8 <= n {
+                            let vb = _mm256_loadu_ps(brow.as_ptr().add(j));
+                            let vc = _mm256_loadu_ps(crow.as_ptr().add(j));
+                            _mm256_storeu_ps(crow.as_mut_ptr().add(j), _mm256_fmadd_ps(va, vb, vc));
+                            j += 8;
+                        }
+                        while j < n {
+                            crow[j] += av * brow[j];
+                            j += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    inner(a, b, c, m, k, n)
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+unsafe fn gemm_f32_neon(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
+    use std::arch::aarch64::*;
+    for i in 0..m {
+        let crow = &mut c[i * n..(i + 1) * n];
+        for p in 0..k {
+            let av = a[i * k + p];
+            let va = vdupq_n_f32(av);
+            let brow = &b[p * n..(p + 1) * n];
+            let mut j = 0;
+            while j + 4 <= n {
+                let vb = vld1q_f32(brow.as_ptr().add(j));
+                let vc = vld1q_f32(crow.as_ptr().add(j));
+                vst1q_f32(crow.as_mut_ptr().add(j), vfmaq_f32(vc, va, vb));
+                j += 4;
+            }
+            while j < n {
+                crow[j] += av * brow[j];
+                j += 1;
+            }
+        }
+    }
+}
+
+/// Cache-blocked SIMD GEMM `C = A(m,k) * B(k,n)` for `f64`.
+pub fn gemm_f64_simd(
+    a: &[f64],
+    b: &[f64],
+    m: usize,
+    k: usize,
+    n: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f64>, SimdError> {
+    let ea = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm64 A overflow".into()))?;
+    let eb = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm64 B overflow".into()))?;
+    let ec = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("gemm64 C overflow".into()))?;
+    if a.len() != ea || b.len() != eb {
+        return Err(SimdError::LengthMismatch {
+            a: a.len(),
+            b: if a.len() != ea { ea } else { eb },
+        });
+    }
+    let mut c = vec![0.0f64; ec];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 && f.fma {
+            // SAFETY: avx2+fma detected at runtime.
+            unsafe { gemm_f64_avx2_fma(a, b, &mut c, m, k, n) };
+            return Ok(c);
+        }
+    }
+    let _ = f;
+    for i in 0..m {
+        for p in 0..k {
+            let av = a[i * k + p];
+            let crow = &mut c[i * n..(i + 1) * n];
+            let brow = &b[p * n..(p + 1) * n];
+            for j in 0..n {
+                crow[j] += av * brow[j];
+            }
+        }
+    }
+    Ok(c)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+unsafe fn gemm_f64_avx2_fma(
+    a: &[f64],
+    b: &[f64],
+    c: &mut [f64],
+    m: usize,
+    k: usize,
+    n: usize,
+) {
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn inner(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
+        use std::arch::x86_64::*;
+        for i in 0..m {
+            let crow = &mut c[i * n..(i + 1) * n];
+            for p in 0..k {
+                let av = a[i * k + p];
+                let va = _mm256_set1_pd(av);
+                let brow = &b[p * n..(p + 1) * n];
+                let mut j = 0;
+                while j + 4 <= n {
+                    let vb = _mm256_loadu_pd(brow.as_ptr().add(j));
+                    let vc = _mm256_loadu_pd(crow.as_ptr().add(j));
+                    _mm256_storeu_pd(crow.as_mut_ptr().add(j), _mm256_fmadd_pd(va, vb, vc));
+                    j += 4;
+                }
+                while j < n {
+                    crow[j] += av * brow[j];
+                    j += 1;
+                }
+            }
+        }
+    }
+    inner(a, b, c, m, k, n)
+}
+
+/// Vectorized elementwise addition `out[i] = a[i] + b[i]`.
+pub fn add_f32(a: &[f32], b: &[f32], f: &CpuFeatures) -> Result<Vec<f32>, SimdError> {
+    if a.len() != b.len() {
+        return Err(SimdError::LengthMismatch {
+            a: a.len(),
+            b: b.len(),
+        });
+    }
+    let mut out = vec![0.0f32; a.len()];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 {
+            // SAFETY: avx2 detected at runtime.
+            unsafe {
+                #[target_feature(enable = "avx2")]
+                unsafe fn inner(a: &[f32], b: &[f32], out: &mut [f32]) {
+                    use std::arch::x86_64::*;
+                    let mut i = 0;
+                    while i + 8 <= a.len() {
+                        let va = _mm256_loadu_ps(a.as_ptr().add(i));
+                        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+                        _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_add_ps(va, vb));
+                        i += 8;
+                    }
+                    while i < a.len() {
+                        out[i] = a[i] + b[i];
+                        i += 1;
+                    }
+                }
+                inner(a, b, &mut out);
+            }
+            return Ok(out);
+        }
+    }
+    let _ = f;
+    for i in 0..a.len() {
+        out[i] = a[i] + b[i];
+    }
+    Ok(out)
+}
+
+/// Vectorized elementwise multiplication `out[i] = a[i] * b[i]`.
+pub fn mul_f32(a: &[f32], b: &[f32], f: &CpuFeatures) -> Result<Vec<f32>, SimdError> {
+    if a.len() != b.len() {
+        return Err(SimdError::LengthMismatch {
+            a: a.len(),
+            b: b.len(),
+        });
+    }
+    let mut out = vec![0.0f32; a.len()];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 {
+            // SAFETY: avx2 detected at runtime.
+            unsafe {
+                #[target_feature(enable = "avx2")]
+                unsafe fn inner(a: &[f32], b: &[f32], out: &mut [f32]) {
+                    use std::arch::x86_64::*;
+                    let mut i = 0;
+                    while i + 8 <= a.len() {
+                        let va = _mm256_loadu_ps(a.as_ptr().add(i));
+                        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+                        _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_mul_ps(va, vb));
+                        i += 8;
+                    }
+                    while i < a.len() {
+                        out[i] = a[i] * b[i];
+                        i += 1;
+                    }
+                }
+                inner(a, b, &mut out);
+            }
+            return Ok(out);
+        }
+    }
+    let _ = f;
+    for i in 0..a.len() {
+        out[i] = a[i] * b[i];
+    }
+    Ok(out)
+}
+
+/// SiLU activation `x * sigmoid(x)`.
+pub fn silu_f32(x: &[f32], _f: &CpuFeatures) -> Vec<f32> {
+    x.iter().map(|&v| v / (1.0 + (-v).exp())).collect()
+}
+
+/// Tanh-approximation GeLU activation.
+pub fn gelu_f32(x: &[f32], _f: &CpuFeatures) -> Vec<f32> {
+    const SQRT_2_OVER_PI: f32 = 0.797_884_6;
+    x.iter()
+        .map(|&v| 0.5 * v * (1.0 + (SQRT_2_OVER_PI * (v + 0.044_715 * v * v * v)).tanh()))
+        .collect()
+}
+
+/// Scalar reference RMSNorm: `y[i] = (x[i] / sqrt(mean(x^2) + eps)) * gamma[i]`.
+pub fn rmsnorm_f32_scalar(x: &[f32], gamma: &[f32], eps: f32) -> Result<Vec<f32>, SimdError> {
+    if x.len() != gamma.len() {
+        return Err(SimdError::LengthMismatch {
+            a: x.len(),
+            b: gamma.len(),
+        });
+    }
+    if x.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ss: f32 = x.iter().map(|&v| v * v).sum();
+    let inv = 1.0 / (ss / x.len() as f32 + eps).sqrt();
+    Ok(x.iter()
+        .zip(gamma)
+        .map(|(&v, &g)| v * inv * g)
+        .collect())
+}
+
+/// SIMD RMSNorm with runtime AVX2+FMA dispatch.
+pub fn rmsnorm_f32(
+    x: &[f32],
+    gamma: &[f32],
+    eps: f32,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    if x.len() != gamma.len() {
+        return Err(SimdError::LengthMismatch {
+            a: x.len(),
+            b: gamma.len(),
+        });
+    }
+    if x.is_empty() {
+        return Ok(Vec::new());
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 && f.fma {
+            let mut out = vec![0.0f32; x.len()];
+            // SAFETY: avx2+fma detected at runtime.
+            unsafe {
+                #[target_feature(enable = "avx2,fma")]
+                unsafe fn inner(x: &[f32], gamma: &[f32], eps: f32, out: &mut [f32]) {
+                    use std::arch::x86_64::*;
+                    let n = x.len();
+                    let mut acc = _mm256_setzero_ps();
+                    let mut i = 0;
+                    while i + 8 <= n {
+                        let vx = _mm256_loadu_ps(x.as_ptr().add(i));
+                        acc = _mm256_fmadd_ps(vx, vx, acc);
+                        i += 8;
+                    }
+                    let mut ss = hsum256(acc);
+                    while i < n {
+                        ss += x[i] * x[i];
+                        i += 1;
+                    }
+                    let inv = 1.0 / (ss / n as f32 + eps).sqrt();
+                    let vinv = _mm256_set1_ps(inv);
+                    let mut j = 0;
+                    while j + 8 <= n {
+                        let vx = _mm256_loadu_ps(x.as_ptr().add(j));
+                        let vg = _mm256_loadu_ps(gamma.as_ptr().add(j));
+                        let vy = _mm256_mul_ps(_mm256_mul_ps(vx, vinv), vg);
+                        _mm256_storeu_ps(out.as_mut_ptr().add(j), vy);
+                        j += 8;
+                    }
+                    while j < n {
+                        out[j] = x[j] * inv * gamma[j];
+                        j += 1;
+                    }
+                }
+                inner(x, gamma, eps, &mut out);
+            }
+            return Ok(out);
+        }
+    }
+    let _ = f;
+    rmsnorm_f32_scalar(x, gamma, eps)
+}
+
+/// Stable Softmax with max-subtraction and SIMD normalization.
+pub fn softmax_f32(x: &[f32], f: &CpuFeatures) -> Vec<f32> {
+    if x.is_empty() {
+        return Vec::new();
+    }
+    let max_val = x.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut out: Vec<f32> = x.iter().map(|&v| (v - max_val).exp()).collect();
+    let sum: f32 = out.iter().sum();
+    let inv = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 {
+            // SAFETY: avx2 detected at runtime.
+            unsafe {
+                #[target_feature(enable = "avx2")]
+                unsafe fn scale(out: &mut [f32], inv: f32) {
+                    use std::arch::x86_64::*;
+                    let vinv = _mm256_set1_ps(inv);
+                    let mut i = 0;
+                    while i + 8 <= out.len() {
+                        let v = _mm256_loadu_ps(out.as_ptr().add(i));
+                        _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_mul_ps(v, vinv));
+                        i += 8;
+                    }
+                    while i < out.len() {
+                        out[i] *= inv;
+                        i += 1;
+                    }
+                }
+                scale(&mut out, inv);
+            }
+            return out;
+        }
+    }
+    let _ = f;
+    for v in &mut out {
+        *v *= inv;
+    }
+    out
+}
+
+/// BitNet 1.58-bit ternary matrix-vector product (`y = W_ternary * x`) using
+/// AVX2 sign/mask unpacking for 2-bit packed trits (`0=-1, 1=0, 2=+1`).
+pub fn matvec_ternary_avx2(
+    packed: &[u8],
+    scales: &[f32],
+    rows: usize,
+    cols: usize,
+    x: &[f32],
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    let n = ternary_size(rows, cols)?;
+    check_packed_len(packed, n)?;
+    if scales.len() != rows {
+        return Err(SimdError::LengthMismatch {
+            a: scales.len(),
+            b: rows,
+        });
+    }
+    if x.len() != cols {
+        return Err(SimdError::LengthMismatch {
+            a: x.len(),
+            b: cols,
+        });
+    }
+    check_empty_ternary_rows(rows, cols)?;
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 && cols >= 8 && cols.is_multiple_of(4) {
+            let mut y = vec![0.0f32; rows];
+            // Validate all 2-bit lanes reject code 3 first.
+            let mut invalid = false;
+            let row_bytes = cols / 4;
+            for r in 0..rows {
+                let row_p = &packed[r * row_bytes..(r + 1) * row_bytes];
+                // SAFETY: avx2 detected at runtime, row_p and x bounds checked.
+                let sum = unsafe {
+                    #[target_feature(enable = "avx2")]
+                    unsafe fn dot_row(rp: &[u8], x: &[f32], bad: &mut bool) -> f32 {
+                        use std::arch::x86_64::*;
+                        let mut acc = _mm256_setzero_ps();
+                        let mut c = 0usize;
+                        let mut bi = 0usize;
+                        while c + 8 <= x.len() {
+                            let b0 = rp[bi];
+                            let b1 = rp[bi + 1];
+                            let codes = [
+                                (b0 & 3) as i32 - 1,
+                                ((b0 >> 2) & 3) as i32 - 1,
+                                ((b0 >> 4) & 3) as i32 - 1,
+                                ((b0 >> 6) & 3) as i32 - 1,
+                                (b1 & 3) as i32 - 1,
+                                ((b1 >> 2) & 3) as i32 - 1,
+                                ((b1 >> 4) & 3) as i32 - 1,
+                                ((b1 >> 6) & 3) as i32 - 1,
+                            ];
+                            for &v in &codes {
+                                if v == 2 {
+                                    *bad = true;
+                                }
+                            }
+                            let vc = _mm256_cvtepi32_ps(_mm256_setr_epi32(
+                                codes[0], codes[1], codes[2], codes[3], codes[4], codes[5],
+                                codes[6], codes[7],
+                            ));
+                            let vx = _mm256_loadu_ps(x.as_ptr().add(c));
+                            acc = _mm256_add_ps(acc, _mm256_mul_ps(vc, vx));
+                            c += 8;
+                            bi += 2;
+                        }
+                        let mut s = hsum256(acc);
+                        while c < x.len() {
+                            let byte = rp[c / 4];
+                            let code = ((byte >> (2 * (c % 4))) & 3) as i32 - 1;
+                            if code == 2 {
+                                *bad = true;
+                            } else {
+                                s += (code as f32) * x[c];
+                            }
+                            c += 1;
+                        }
+                        s
+                    }
+                    dot_row(row_p, x, &mut invalid)
+                };
+                if invalid {
+                    return Err(SimdError::ShapeMismatch("invalid ternary code 3".into()));
+                }
+                y[r] = sum * scales[r];
+            }
+            return Ok(y);
+        }
+    }
+    let _ = f;
+    matvec_ternary(packed, scales, rows, cols, x)
+}
+
+/// BitNet 1.58-bit ternary GEMM: `Y[batch, out_rows] = X[batch, cols] * W_ternary[out_rows, cols]^T`.
+pub fn gemm_ternary_avx2(
+    packed: &[u8],
+    scales: &[f32],
+    out_rows: usize,
+    cols: usize,
+    x_batch: &[f32],
+    batch: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    let bx = batch
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch("ternary gemm batch overflow".into()))?;
+    if x_batch.len() != bx {
+        return Err(SimdError::LengthMismatch {
+            a: x_batch.len(),
+            b: bx,
+        });
+    }
+    let mut out = Vec::with_capacity(
+        batch
+            .checked_mul(out_rows)
+            .ok_or_else(|| SimdError::ShapeMismatch("ternary gemm out overflow".into()))?,
+    );
+    for b in 0..batch {
+        let row = &x_batch[b * cols..(b + 1) * cols];
+        out.extend_from_slice(&matvec_ternary_avx2(
+            packed, scales, out_rows, cols, row, f,
+        )?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

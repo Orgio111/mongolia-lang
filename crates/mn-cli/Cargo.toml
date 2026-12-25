@@ -11,6 +11,7 @@ mn-core = { path = "../mn-core" }
 mn-verify = { path = "../mn-verify" }
 mn-ffi = { path = "../mn-ffi" }
 mn-cache = { path = "../mn-cache" }
+mn-ir = { path = "../mn-ir" }
 
 [features]
 mlir = ["mn-core/mlir"]

@@ -140,7 +140,12 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
     let mut vm = false;
     let mut cuda = false;
     let mut webgpu = false;
+    let mut jit = false;
     if args.first().is_some_and(|a| a == "run") {
+        if let Some(i) = args.iter().position(|a| a == "--jit") {
+            jit = true;
+            args.remove(i);
+        }
         if let Some(i) = args.iter().position(|a| a == "--backend") {
             vm = match args.get(i + 1).and_then(|v| v.to_str()) {
                 Some("webgpu") => {
@@ -152,11 +157,15 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     true
                 }
                 Some("vm") => true,
+                Some("jit") => {
+                    jit = true;
+                    false
+                }
                 Some("interpreter") => false,
                 _ => {
                     return Err((
                         2,
-                        "--backend requires vm, cuda, webgpu or interpreter".into(),
+                        "--backend requires vm, cuda, webgpu, jit or interpreter".into(),
                     ))
                 }
             };
@@ -178,13 +187,75 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let mut use_cache = false;
+    let mut emit_ir: Option<String> = None;
+    let mut aot_release = false;
+    let mut aot_kind = mn_ir::aot::ArtifactKind::Executable;
+    let mut aot_debug = false;
+    let mut aot_out: Option<std::path::PathBuf> = None;
+    let mut aot_link_libs: Vec<String> = Vec::new();
+    let mut aot_link_dirs: Vec<std::path::PathBuf> = Vec::new();
     if args.first().is_some_and(|a| a == "build") {
         if let Some(i) = args.iter().position(|a| a == "--cache") {
             args.remove(i);
             use_cache = true;
         }
+        if let Some(i) = args
+            .iter()
+            .position(|a| a.to_str().is_some_and(|s| s.starts_with("--emit=")))
+        {
+            let val = args.remove(i).into_string().unwrap_or_default();
+            let fmt = val.strip_prefix("--emit=").unwrap_or("").to_owned();
+            if !matches!(fmt.as_str(), "hir" | "ssa" | "tir" | "llvm" | "mlir") {
+                return Err((2, "--emit requires hir, ssa, tir, llvm, or mlir".into()));
+            }
+            emit_ir = Some(fmt);
+        }
+        if let Some(i) = args.iter().position(|a| a == "--release") {
+            args.remove(i);
+            aot_release = true;
+        }
+        if let Some(i) = args.iter().position(|a| a == "--static-lib") {
+            args.remove(i);
+            aot_kind = mn_ir::aot::ArtifactKind::StaticLib;
+            aot_release = true;
+        }
+        if let Some(i) = args.iter().position(|a| a == "--shared-lib") {
+            args.remove(i);
+            aot_kind = mn_ir::aot::ArtifactKind::SharedLib;
+            aot_release = true;
+        }
+        if let Some(i) = args.iter().position(|a| a == "-g") {
+            args.remove(i);
+            aot_debug = true;
+        }
+        if emit_ir.is_some() || aot_release {
+            while let Some(i) = args.iter().position(|a| a == "-o") {
+                if i + 1 >= args.len() {
+                    return Err((2, "-o requires an output path".into()));
+                }
+                let p = args.remove(i + 1);
+                args.remove(i);
+                aot_out = Some(std::path::PathBuf::from(p));
+            }
+            while let Some(i) = args.iter().position(|a| a == "--link-lib") {
+                if i + 1 >= args.len() {
+                    return Err((2, "--link-lib requires a library name".into()));
+                }
+                let l = args.remove(i + 1).into_string().unwrap_or_default();
+                args.remove(i);
+                aot_link_libs.push(l);
+            }
+            while let Some(i) = args.iter().position(|a| a == "--link-dir") {
+                if i + 1 >= args.len() {
+                    return Err((2, "--link-dir requires a directory".into()));
+                }
+                let d = args.remove(i + 1);
+                args.remove(i);
+                aot_link_dirs.push(std::path::PathBuf::from(d));
+            }
+        }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu|jit] [--jit] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] [--cache] [--emit=hir|ssa|tir|llvm|mlir] [--release] [--static-lib|--shared-lib] [-g] [-o OUT]\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
     mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn self-update NEW_BINARY [--dest PATH]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
@@ -990,9 +1061,12 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 (1, message)
             };
             let mut p = program.map_err(diag)?;
-            if command == "check"
-                && requested.is_dir()
-                && entry.ends_with("src/lib.mn")
+            if ((command == "check" && requested.is_dir() && entry.ends_with("src/lib.mn"))
+                || (command == "build"
+                    && matches!(
+                        aot_kind,
+                        mn_ir::aot::ArtifactKind::SharedLib | mn_ir::aot::ArtifactKind::StaticLib
+                    )))
                 && !p.iter().any(|f| f.name == "main")
             {
                 p.push(frontend::Function {
@@ -1005,6 +1079,91 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 });
             }
             let checked = engine::validate(&p).map_err(diag)?;
+            if command == "build" {
+                if let Some(ref fmt) = emit_ir {
+                    let hir = mn_ir::lower_hir(&p);
+                    let ssa = mn_ir::lower_ssa(&hir);
+                    let tir = mn_ir::tir::lower_tir(&hir);
+                    let report = mn_ir::verify_all(&ssa, &tir);
+                    if !report.is_ok() {
+                        let msg = report
+                            .errors
+                            .iter()
+                            .map(|e| format!("E_IR[{}]: {}", e.pass, e.message))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        return Err((1, msg));
+                    }
+                    let text = match fmt.as_str() {
+                        "hir" => mn_ir::emit_hir(&hir),
+                        "ssa" => mn_ir::ssa::emit_ssa(&ssa),
+                        "tir" => mn_ir::tir::emit_tir(&tir),
+                        "llvm" => mn_ir::emit_llvm(&hir, mn_ir::TargetTriple::host(), None),
+                        "mlir" => {
+                            let m = mn_ir::emit_mlir(&hir, &tir);
+                            mn_ir::verify_mlir_text(&m).map_err(|e| (1, format!("E_MLIR: {e}")))?;
+                            m
+                        }
+                        _ => unreachable!(),
+                    };
+                    if let Some(out_path) = aot_out {
+                        if let Some(parent) = out_path.parent() {
+                            if !parent.as_os_str().is_empty() {
+                                fs::create_dir_all(parent).map_err(|e| (2, e.to_string()))?;
+                            }
+                        }
+                        fs::write(&out_path, &text).map_err(|e| (2, e.to_string()))?;
+                    } else {
+                        std::io::stdout()
+                            .write_all(text.as_bytes())
+                            .map_err(|e| (2, e.to_string()))?;
+                    }
+                    return Ok(());
+                }
+                if aot_release {
+                    let hir = mn_ir::lower_hir(&p);
+                    let ssa = mn_ir::lower_ssa(&hir);
+                    let tir = mn_ir::tir::lower_tir(&hir);
+                    let report = mn_ir::verify_all(&ssa, &tir);
+                    if !report.is_ok() {
+                        let msg = report
+                            .errors
+                            .iter()
+                            .map(|e| format!("E_IR[{}]: {}", e.pass, e.message))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        return Err((1, msg));
+                    }
+                    let out_path = aot_out.unwrap_or_else(|| match aot_kind {
+                        mn_ir::aot::ArtifactKind::Executable => entry.with_extension(""),
+                        mn_ir::aot::ArtifactKind::StaticLib => entry.with_extension("a"),
+                        mn_ir::aot::ArtifactKind::SharedLib => entry.with_extension("so"),
+                    });
+                    let src_name = entry
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("main.mn");
+                    let opts = mn_ir::aot::AotOptions {
+                        kind: aot_kind,
+                        debug_info: aot_debug,
+                        link_libs: aot_link_libs,
+                        link_dirs: aot_link_dirs,
+                        ..Default::default()
+                    };
+                    mn_ir::aot::build_aot(&hir, src_name, &out_path, &opts)
+                        .map_err(|e| (1, format!("E_AOT: {e}")))?;
+                    return Ok(());
+                }
+            }
+            if command == "run" && jit {
+                let hir = mn_ir::lower_hir(&p);
+                let res = mn_ir::jit::run_jit(&checked, &hir, Some(&directory.join(".mn-cache")))
+                    .map_err(|e| (1, format!("E_JIT: {e}")))?;
+                std::io::stdout()
+                    .write_all(res.output.as_bytes())
+                    .map_err(|e| (2, e.to_string()))?;
+                return Ok(());
+            }
             #[cfg(feature = "mlir")]
             if command == "emit-mlir" {
                 let (module, _) =
