@@ -108,6 +108,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mn-gpu"
+version = "0.4.0-dev.3"
+dependencies = [
+ "mn-core",
+ "mn-ir",
+]
+
+[[package]]
 name = "mn-ir"
 version = "0.4.0-dev.3"
 dependencies = [

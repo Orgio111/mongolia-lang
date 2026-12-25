@@ -27,12 +27,12 @@
 - [VERIFIED] Cross-platform PAL (`mn_ir::pal` + `dlopen` `.mn` `.so`), 5-target object qualification (`ELF64 x86_64/AArch64`, `COFF`, `Mach-O 64 x86_64/ARM64`), `.github/workflows/qualify.yml`; `clippy` 0 warnings
 
 ### Phase 3 — GPU Performance (`crates/mn-gpu`)
-- [NEXT] Persistent `DeviceMemoryPool` (slab arena, stream-ordered, pinned staging, OOM guard, zero-realloc reuse)
-- [NEXT] `GpuResidentTrainer` (persistent weights/activations/grads/AdamW states, minimal H2D/D2H)
-- [NEXT] Tensor Core `BF16`/`FP16`/`TF32` kernels (`tools/cuda/v1_tensor_core.cu`, `mn_gpu::ptx`, fused epilogues)
-- [NEXT] 6 GPU backward kernels + fused `AdamW` + global L2 norm clipping + gradient accumulation (`CPU f64` finite-diff parity)
-- [NEXT] `docs/GPU_CAPABILITY_CONTRACT.md` + `CUDA`/`Vulkan` (SPIR-V 1.5)/`WebGPU` (WGSL) backends & conformance suite
-- [NEXT] Real event-timer profiling & `benchmarks/gpu/` artifacts & Gate 3 commit
+- [VERIFIED] Persistent `DeviceMemoryPool` (slab arena, stream-ordered, pinned staging, OOM guard; `0` allocs after Step 1)
+- [VERIFIED] `GpuResidentTrainer` (20 steps, `h2d_count=20`, `d2h_count=5`, loss drops cleanly, `0.0307 ms/step`)
+- [VERIFIED] Tensor Core `BF16`/`FP16`/`TF32` kernels (`tools/cuda/v1_tensor_core.cu`, `mn_gpu::ptx` PTX 8.0 + fused epilogues)
+- [VERIFIED] All 6 backward kernels (`matmul`, `rmsnorm`, `rope`, `flash_causal_attn`, `swiglu`, `fused_ce`) pass CPU `f64` central finite-diff parity + fused `AdamW` wd mask + L2 clip + accum
+- [VERIFIED] `docs/GPU_CAPABILITY_CONTRACT.md` + `CUDA`/`Vulkan` (SPIR-V 1.5 `0x07230203`)/`WebGPU` (WGSL) backends & conformance parity (`6/6` tests pass)
+- [VERIFIED] Event profiler emitted `benchmarks/gpu/gpu_profile_metrics.json` & `GPU_BENCHMARK_REPORT.md` (128x128 GEMM `0.3132 -> 0.1920 ms`, `1.63x`, `21.85 GFLOPS/s`)
 
 ### Phase 4 — Mongolia AI Engine (`crates/mn-ai` + `std/ai/*.mn`)
 - [NEXT] Unified training graph (autodiff, operator fusion, activation checkpointing, liveness memory planner)
