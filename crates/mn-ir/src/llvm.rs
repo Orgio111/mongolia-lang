@@ -40,8 +40,12 @@ impl TargetTriple {
 
     pub fn from_str_name(s: &str) -> Option<Self> {
         match s {
-            "x86_64-unknown-linux-gnu" | "x86_64-linux" | "linux-x86_64" => Some(Self::X86_64LinuxGnu),
-            "aarch64-unknown-linux-gnu" | "aarch64-linux" | "linux-arm64" => Some(Self::Aarch64LinuxGnu),
+            "x86_64-unknown-linux-gnu" | "x86_64-linux" | "linux-x86_64" => {
+                Some(Self::X86_64LinuxGnu)
+            }
+            "aarch64-unknown-linux-gnu" | "aarch64-linux" | "linux-arm64" => {
+                Some(Self::Aarch64LinuxGnu)
+            }
             "x86_64-pc-windows-msvc" | "windows-x86_64" => Some(Self::X86_64WindowsMsvc),
             "x86_64-apple-darwin" | "macos-x86_64" => Some(Self::X86_64AppleDarwin),
             "aarch64-apple-darwin" | "macos-arm64" => Some(Self::Aarch64AppleDarwin),
@@ -61,10 +65,16 @@ impl TargetTriple {
 
     pub fn datalayout(self) -> &'static str {
         match self {
-            Self::X86_64LinuxGnu => "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128",
+            Self::X86_64LinuxGnu => {
+                "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+            }
             Self::Aarch64LinuxGnu => "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128",
-            Self::X86_64WindowsMsvc => "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128",
-            Self::X86_64AppleDarwin => "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128",
+            Self::X86_64WindowsMsvc => {
+                "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+            }
+            Self::X86_64AppleDarwin => {
+                "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+            }
             Self::Aarch64AppleDarwin => "e-m:o-i64:64-i128:128-n32:64-S128",
         }
     }
@@ -98,7 +108,11 @@ fn safe_sym(name: &str) -> String {
             let _ = write!(s, "_u{:x}", ch as u32);
         }
     }
-    if s.is_empty() { "fn".into() } else { s }
+    if s.is_empty() {
+        "fn".into()
+    } else {
+        s
+    }
 }
 
 struct FnEmitter<'a> {
@@ -150,7 +164,10 @@ impl<'a> FnEmitter<'a> {
             HirExpr::Str(s) => {
                 let (sym, len) = self.intern_str(s);
                 let t = self.tmp();
-                let _ = writeln!(self.out, "  {t} = getelementptr inbounds [{len} x i8], ptr {sym}, i64 0, i64 0");
+                let _ = writeln!(
+                    self.out,
+                    "  {t} = getelementptr inbounds [{len} x i8], ptr {sym}, i64 0, i64 0"
+                );
                 (t, "ptr")
             }
             HirExpr::Var(name) => {
@@ -187,32 +204,78 @@ impl<'a> FnEmitter<'a> {
                         let c = self.tmp();
                         let _ = writeln!(self.out, "  {c} = sitofp i64 {lv} to double");
                         c
-                    } else { lv };
+                    } else {
+                        lv
+                    };
                     let rv2 = if rt == "i64" {
                         let c = self.tmp();
                         let _ = writeln!(self.out, "  {c} = sitofp i64 {rv} to double");
                         c
-                    } else { rv };
+                    } else {
+                        rv
+                    };
                     let t = self.tmp();
                     match op {
-                        '+' => { let _ = writeln!(self.out, "  {t} = fadd double {lv2}, {rv2}{dbg}"); (t, "double") }
-                        '-' => { let _ = writeln!(self.out, "  {t} = fsub double {lv2}, {rv2}{dbg}"); (t, "double") }
-                        '*' => { let _ = writeln!(self.out, "  {t} = fmul double {lv2}, {rv2}{dbg}"); (t, "double") }
-                        '/' => { let _ = writeln!(self.out, "  {t} = fdiv double {lv2}, {rv2}{dbg}"); (t, "double") }
-                        '<' => { let _ = writeln!(self.out, "  {t} = fcmp olt double {lv2}, {rv2}{dbg}"); (t, "i1") }
-                        '>' => { let _ = writeln!(self.out, "  {t} = fcmp ogt double {lv2}, {rv2}{dbg}"); (t, "i1") }
-                        '=' => { let _ = writeln!(self.out, "  {t} = fcmp oeq double {lv2}, {rv2}{dbg}"); (t, "i1") }
-                        '!' => { let _ = writeln!(self.out, "  {t} = fcmp one double {lv2}, {rv2}{dbg}"); (t, "i1") }
-                        _ => { let _ = writeln!(self.out, "  {t} = fadd double {lv2}, {rv2}{dbg}"); (t, "double") }
+                        '+' => {
+                            let _ = writeln!(self.out, "  {t} = fadd double {lv2}, {rv2}{dbg}");
+                            (t, "double")
+                        }
+                        '-' => {
+                            let _ = writeln!(self.out, "  {t} = fsub double {lv2}, {rv2}{dbg}");
+                            (t, "double")
+                        }
+                        '*' => {
+                            let _ = writeln!(self.out, "  {t} = fmul double {lv2}, {rv2}{dbg}");
+                            (t, "double")
+                        }
+                        '/' => {
+                            let _ = writeln!(self.out, "  {t} = fdiv double {lv2}, {rv2}{dbg}");
+                            (t, "double")
+                        }
+                        '<' => {
+                            let _ = writeln!(self.out, "  {t} = fcmp olt double {lv2}, {rv2}{dbg}");
+                            (t, "i1")
+                        }
+                        '>' => {
+                            let _ = writeln!(self.out, "  {t} = fcmp ogt double {lv2}, {rv2}{dbg}");
+                            (t, "i1")
+                        }
+                        '=' => {
+                            let _ = writeln!(self.out, "  {t} = fcmp oeq double {lv2}, {rv2}{dbg}");
+                            (t, "i1")
+                        }
+                        '!' => {
+                            let _ = writeln!(self.out, "  {t} = fcmp one double {lv2}, {rv2}{dbg}");
+                            (t, "i1")
+                        }
+                        _ => {
+                            let _ = writeln!(self.out, "  {t} = fadd double {lv2}, {rv2}{dbg}");
+                            (t, "double")
+                        }
                     }
                 } else if lt == "i1" && rt == "i1" {
                     let t = self.tmp();
                     match op {
-                        '&' => { let _ = writeln!(self.out, "  {t} = and i1 {lv}, {rv}{dbg}"); (t, "i1") }
-                        '|' => { let _ = writeln!(self.out, "  {t} = or i1 {lv}, {rv}{dbg}"); (t, "i1") }
-                        '=' => { let _ = writeln!(self.out, "  {t} = icmp eq i1 {lv}, {rv}{dbg}"); (t, "i1") }
-                        '!' => { let _ = writeln!(self.out, "  {t} = icmp ne i1 {lv}, {rv}{dbg}"); (t, "i1") }
-                        _ => { let _ = writeln!(self.out, "  {t} = and i1 {lv}, {rv}{dbg}"); (t, "i1") }
+                        '&' => {
+                            let _ = writeln!(self.out, "  {t} = and i1 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        '|' => {
+                            let _ = writeln!(self.out, "  {t} = or i1 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        '=' => {
+                            let _ = writeln!(self.out, "  {t} = icmp eq i1 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        '!' => {
+                            let _ = writeln!(self.out, "  {t} = icmp ne i1 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        _ => {
+                            let _ = writeln!(self.out, "  {t} = and i1 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
                     }
                 } else {
                     let t = self.tmp();
@@ -223,14 +286,21 @@ impl<'a> FnEmitter<'a> {
                             let _ = writeln!(self.out, "  {t} = extractvalue {{i64, i1}} {ov}, 0");
                             (t, "i64")
                         }
-                        '-' => { let _ = writeln!(self.out, "  {t} = sub i64 {lv}, {rv}{dbg}"); (t, "i64") }
-                        '*' => { let _ = writeln!(self.out, "  {t} = mul i64 {lv}, {rv}{dbg}"); (t, "i64") }
+                        '-' => {
+                            let _ = writeln!(self.out, "  {t} = sub i64 {lv}, {rv}{dbg}");
+                            (t, "i64")
+                        }
+                        '*' => {
+                            let _ = writeln!(self.out, "  {t} = mul i64 {lv}, {rv}{dbg}");
+                            (t, "i64")
+                        }
                         '/' => {
                             let z = self.tmp();
                             let trap_bb = self.lbl("div0");
                             let ok_bb = self.lbl("divok");
                             let _ = writeln!(self.out, "  {z} = icmp eq i64 {rv}, 0");
-                            let _ = writeln!(self.out, "  br i1 {z}, label %{trap_bb}, label %{ok_bb}");
+                            let _ =
+                                writeln!(self.out, "  br i1 {z}, label %{trap_bb}, label %{ok_bb}");
                             let _ = writeln!(self.out, "{trap_bb}:");
                             let _ = writeln!(self.out, "  call void @llvm.trap()");
                             let _ = writeln!(self.out, "  unreachable");
@@ -238,12 +308,30 @@ impl<'a> FnEmitter<'a> {
                             let _ = writeln!(self.out, "  {t} = sdiv i64 {lv}, {rv}{dbg}");
                             (t, "i64")
                         }
-                        '%' => { let _ = writeln!(self.out, "  {t} = srem i64 {lv}, {rv}{dbg}"); (t, "i64") }
-                        '<' => { let _ = writeln!(self.out, "  {t} = icmp slt i64 {lv}, {rv}{dbg}"); (t, "i1") }
-                        '>' => { let _ = writeln!(self.out, "  {t} = icmp sgt i64 {lv}, {rv}{dbg}"); (t, "i1") }
-                        '=' => { let _ = writeln!(self.out, "  {t} = icmp eq i64 {lv}, {rv}{dbg}"); (t, "i1") }
-                        '!' => { let _ = writeln!(self.out, "  {t} = icmp ne i64 {lv}, {rv}{dbg}"); (t, "i1") }
-                        _ => { let _ = writeln!(self.out, "  {t} = add i64 {lv}, {rv}{dbg}"); (t, "i64") }
+                        '%' => {
+                            let _ = writeln!(self.out, "  {t} = srem i64 {lv}, {rv}{dbg}");
+                            (t, "i64")
+                        }
+                        '<' => {
+                            let _ = writeln!(self.out, "  {t} = icmp slt i64 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        '>' => {
+                            let _ = writeln!(self.out, "  {t} = icmp sgt i64 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        '=' => {
+                            let _ = writeln!(self.out, "  {t} = icmp eq i64 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        '!' => {
+                            let _ = writeln!(self.out, "  {t} = icmp ne i64 {lv}, {rv}{dbg}");
+                            (t, "i1")
+                        }
+                        _ => {
+                            let _ = writeln!(self.out, "  {t} = add i64 {lv}, {rv}{dbg}");
+                            (t, "i64")
+                        }
                     }
                 }
             }
@@ -254,17 +342,18 @@ impl<'a> FnEmitter<'a> {
                     rendered.push(format!("{ty} {v}"));
                 }
                 let sym = safe_sym(callee);
-                let ret_ty = self
-                    .fn_sigs
-                    .get(callee)
-                    .map_or("i64", |(_, r)| *r);
+                let ret_ty = self.fn_sigs.get(callee).map_or("i64", |(_, r)| *r);
                 let dbg = self.dbg_suffix();
                 if ret_ty == "void" {
                     let _ = writeln!(self.out, "  call void @{sym}({}){dbg}", rendered.join(", "));
                     ("0".into(), "void")
                 } else {
                     let t = self.tmp();
-                    let _ = writeln!(self.out, "  {t} = call {ret_ty} @{sym}({}){dbg}", rendered.join(", "));
+                    let _ = writeln!(
+                        self.out,
+                        "  {t} = call {ret_ty} @{sym}({}){dbg}",
+                        rendered.join(", ")
+                    );
                     (t, ret_ty)
                 }
             }
@@ -278,11 +367,16 @@ impl<'a> FnEmitter<'a> {
             match s {
                 HirStmt::Let { name, expr, .. } => {
                     let (v, ty) = self.emit_expr(expr);
-                    let slot = self.slots.entry(name.clone()).or_insert_with(|| {
-                        let s = format!("%slot_{}", safe_sym(name));
-                        let _ = writeln!(self.out, "  {s} = alloca {ty}");
-                        (s, ty)
-                    }).0.clone();
+                    let slot = self
+                        .slots
+                        .entry(name.clone())
+                        .or_insert_with(|| {
+                            let s = format!("%slot_{}", safe_sym(name));
+                            let _ = writeln!(self.out, "  {s} = alloca {ty}");
+                            (s, ty)
+                        })
+                        .0
+                        .clone();
                     let _ = writeln!(self.out, "  store {ty} {v}, ptr {slot}");
                 }
                 HirStmt::Assign { name, expr } => {
@@ -295,14 +389,21 @@ impl<'a> FnEmitter<'a> {
                     let (v, ty) = self.emit_expr(expr);
                     let dbg = self.dbg_suffix();
                     match ty {
-                        "i64" => { let _ = writeln!(self.out, "  call void @mn_print_i64(i64 {v}){dbg}"); }
-                        "double" => { let _ = writeln!(self.out, "  call void @mn_print_f64(double {v}){dbg}"); }
+                        "i64" => {
+                            let _ = writeln!(self.out, "  call void @mn_print_i64(i64 {v}){dbg}");
+                        }
+                        "double" => {
+                            let _ =
+                                writeln!(self.out, "  call void @mn_print_f64(double {v}){dbg}");
+                        }
                         "i1" => {
                             let z = self.tmp();
                             let _ = writeln!(self.out, "  {z} = zext i1 {v} to i64");
                             let _ = writeln!(self.out, "  call void @mn_print_bool(i64 {z}){dbg}");
                         }
-                        "ptr" => { let _ = writeln!(self.out, "  call void @mn_print_str(ptr {v}){dbg}"); }
+                        "ptr" => {
+                            let _ = writeln!(self.out, "  call void @mn_print_str(ptr {v}){dbg}");
+                        }
                         _ => {}
                     }
                 }
@@ -331,7 +432,11 @@ impl<'a> FnEmitter<'a> {
                     }
                     return true;
                 }
-                HirStmt::If { cond, then_body, else_body } => {
+                HirStmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
                     let (cv, _) = self.emit_expr(cond);
                     let then_l = self.lbl("then");
                     let else_l = self.lbl("else");
@@ -390,7 +495,16 @@ pub fn emit_llvm(module: &HirModule, target: TargetTriple, debug_source: Option<
     let mut dbg_locs = Vec::new();
 
     for (fi, f) in module.functions.iter().enumerate() {
-        emit_fn(f, fi, &fn_sigs, &mut strings, &mut body, debug_source.is_some(), &mut dbg_subprograms, &mut dbg_locs);
+        emit_fn(
+            f,
+            fi,
+            &fn_sigs,
+            &mut strings,
+            &mut body,
+            debug_source.is_some(),
+            &mut dbg_subprograms,
+            &mut dbg_locs,
+        );
     }
 
     let mut out = String::new();
@@ -398,7 +512,10 @@ pub fn emit_llvm(module: &HirModule, target: TargetTriple, debug_source: Option<
     let _ = writeln!(out, "target datalayout = \"{}\"", target.datalayout());
     let _ = writeln!(out, "target triple = \"{}\"", target.triple());
     let _ = writeln!(out);
-    let _ = writeln!(out, "declare {{i64, i1}} @llvm.sadd.with.overflow.i64(i64, i64)");
+    let _ = writeln!(
+        out,
+        "declare {{i64, i1}} @llvm.sadd.with.overflow.i64(i64, i64)"
+    );
     let _ = writeln!(out, "declare void @llvm.trap()");
     let _ = writeln!(out, "declare void @mn_print_i64(i64)");
     let _ = writeln!(out, "declare void @mn_print_f64(double)");
@@ -415,7 +532,10 @@ pub fn emit_llvm(module: &HirModule, target: TargetTriple, debug_source: Option<
             }
         }
         let len = s.len() + 1;
-        let _ = writeln!(out, "@.str.{idx} = private unnamed_addr constant [{len} x i8] c\"{esc}\\00\"");
+        let _ = writeln!(
+            out,
+            "@.str.{idx} = private unnamed_addr constant [{len} x i8] c\"{esc}\\00\""
+        );
     }
     if !strings.is_empty() {
         let _ = writeln!(out);
@@ -429,7 +549,10 @@ pub fn emit_llvm(module: &HirModule, target: TargetTriple, debug_source: Option<
         let _ = writeln!(out, "!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, producer: \"mongolia-lang\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)");
         let _ = writeln!(out, "!1 = !{{i32 2, !\"Dwarf Version\", i32 4}}");
         let _ = writeln!(out, "!2 = !{{i32 2, !\"Debug Info Version\", i32 3}}");
-        let _ = writeln!(out, "!3 = !DIFile(filename: \"{src_name}\", directory: \".\")");
+        let _ = writeln!(
+            out,
+            "!3 = !DIFile(filename: \"{src_name}\", directory: \".\")"
+        );
         let _ = writeln!(out, "!4 = !DISubroutineType(types: !5)");
         let _ = writeln!(out, "!5 = !{{null}}");
         for (id, name, line) in &dbg_subprograms {
@@ -440,7 +563,10 @@ pub fn emit_llvm(module: &HirModule, target: TargetTriple, debug_source: Option<
         }
         for (idx, (line, scope)) in dbg_locs.iter().enumerate() {
             let id = 10 + idx;
-            let _ = writeln!(out, "!{id} = !DILocation(line: {line}, column: 1, scope: !{scope})");
+            let _ = writeln!(
+                out,
+                "!{id} = !DILocation(line: {line}, column: 1, scope: !{scope})"
+            );
         }
     }
     out
@@ -459,7 +585,11 @@ fn emit_fn(
 ) {
     let sym = safe_sym(&f.name);
     let ret_ty = llvm_ty(&f.result);
-    let llvm_name = if f.name == "main" { "mn_user_main".to_owned() } else { sym };
+    let llvm_name = if f.name == "main" {
+        "mn_user_main".to_owned()
+    } else {
+        sym
+    };
     let params = f
         .params
         .iter()

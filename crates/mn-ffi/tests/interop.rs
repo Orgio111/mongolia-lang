@@ -259,10 +259,21 @@ extern "C" fn sum_slice(s: Vec<i64>) -> i64;
     let hp = dir.join("pktmod.h");
     fs::write(&hp, &hdr).unwrap();
     let st = Command::new("gcc")
-        .args(["-std=c99", "-Wall", "-Werror", "-fsyntax-only", "-x", "c", hp.to_str().unwrap()])
+        .args([
+            "-std=c99",
+            "-Wall",
+            "-Werror",
+            "-fsyntax-only",
+            "-x",
+            "c",
+            hp.to_str().unwrap(),
+        ])
         .output()
         .expect("gcc syntax check");
-    assert!(st.status.success(), "gcc failed: {}", String::from_utf8_lossy(&st.stderr));
+    assert!(
+        st.status.success(),
+        "gcc failed: {}",
+        String::from_utf8_lossy(&st.stderr)
+    );
     let _ = fs::remove_dir_all(&dir);
 }
-

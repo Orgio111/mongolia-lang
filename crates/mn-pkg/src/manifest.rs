@@ -171,7 +171,9 @@ impl Manifest {
                 edition: pkg_edition,
                 entry: pkg_entry,
             }),
-            _ => return Err("mn.toml missing [package] name/version or [workspace] members".into()),
+            _ => {
+                return Err("mn.toml missing [package] name/version or [workspace] members".into())
+            }
         };
 
         Ok(Self {
@@ -219,7 +221,9 @@ impl Manifest {
                     } => out.push_str(&format!(
                         "{k} = {{ version = \"{version}\", registry = \"{reg}\" }}\n"
                     )),
-                    DepSpec::Path { path } => out.push_str(&format!("{k} = {{ path = \"{path}\" }}\n")),
+                    DepSpec::Path { path } => {
+                        out.push_str(&format!("{k} = {{ path = \"{path}\" }}\n"))
+                    }
                     DepSpec::Git { git, rev: None } => {
                         out.push_str(&format!("{k} = {{ git = \"{git}\" }}\n"))
                     }

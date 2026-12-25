@@ -46,8 +46,12 @@ impl TransformerConfig {
         }
     }
 
-    pub fn head_dim(&self) -> usize { self.d_model / self.n_heads }
-    pub fn kv_dim(&self) -> usize { self.n_kv_heads * self.head_dim() }
+    pub fn head_dim(&self) -> usize {
+        self.d_model / self.n_heads
+    }
+    pub fn kv_dim(&self) -> usize {
+        self.n_kv_heads * self.head_dim()
+    }
 }
 
 fn matmul(a: &[f32], b: &[f32], m: usize, k: usize, n: usize) -> Vec<f32> {
@@ -124,7 +128,10 @@ impl TransformerModel {
             || !cfg.n_heads.is_multiple_of(cfg.n_kv_heads)
             || !(cfg.d_model / cfg.n_heads).is_multiple_of(2)
         {
-            return Err("invalid Transformer dims (d_model % n_heads, n_heads % n_kv_heads, even head_dim)".into());
+            return Err(
+                "invalid Transformer dims (d_model % n_heads, n_heads % n_kv_heads, even head_dim)"
+                    .into(),
+            );
         }
         let mut s = seed;
         let d = cfg.d_model;
@@ -153,7 +160,16 @@ impl TransformerModel {
             pseudo_init(&mut s, d * cfg.vocab_size, scale)
         };
         let n_params = Self::count_params(&cfg);
-        Ok(Self { cfg, emb, layers, final_norm, head_untied, m: vec![0.0; n_params], v: vec![0.0; n_params], step: 0 })
+        Ok(Self {
+            cfg,
+            emb,
+            layers,
+            final_norm,
+            head_untied,
+            m: vec![0.0; n_params],
+            v: vec![0.0; n_params],
+            step: 0,
+        })
     }
 
     pub fn count_params(cfg: &TransformerConfig) -> usize {
@@ -161,7 +177,14 @@ impl TransformerModel {
         let kv = cfg.kv_dim();
         let ff = cfg.d_ff;
         let per_layer = d + d * d + d * kv + d * kv + d * d + d + d * ff + d * ff + ff * d;
-        cfg.vocab_size * d + cfg.n_layers * per_layer + d + if cfg.tie_embeddings { 0 } else { d * cfg.vocab_size }
+        cfg.vocab_size * d
+            + cfg.n_layers * per_layer
+            + d
+            + if cfg.tie_embeddings {
+                0
+            } else {
+                d * cfg.vocab_size
+            }
     }
 
     pub fn flatten_params(&self) -> (Vec<f32>, Vec<bool>) {
@@ -244,9 +267,30 @@ impl TransformerModel {
         let q_raw = matmul(&n1, &l.wq, seq, d, d);
         let k_raw = matmul(&n1, &l.wk, seq, d, kv);
         let v = matmul(&n1, &l.wv, seq, d, kv);
-        let q_rot = rope_apply(&q_raw, seq, nh, hd, 0, self.cfg.rope_theta, self.cfg.context_scale, false).unwrap();
-        let k_rot = rope_apply(&k_raw, seq, nkvh, hd, 0, self.cfg.rope_theta, self.cfg.context_scale, false).unwrap();
-        let (attn_o, lse) = flash_causal_attention_forward(&q_rot, &k_rot, &v, seq, nh, nkvh, hd).unwrap();
+        let q_rot = rope_apply(
+            &q_raw,
+            seq,
+            nh,
+            hd,
+            0,
+            self.cfg.rope_theta,
+            self.cfg.context_scale,
+            false,
+        )
+        .unwrap();
+        let k_rot = rope_apply(
+            &k_raw,
+            seq,
+            nkvh,
+            hd,
+            0,
+            self.cfg.rope_theta,
+            self.cfg.context_scale,
+            false,
+        )
+        .unwrap();
+        let (attn_o, lse) =
+            flash_causal_attention_forward(&q_rot, &k_rot, &v, seq, nh, nkvh, hd).unwrap();
         let ao = matmul(&attn_o, &l.wo, seq, d, d);
         let res1: Vec<f32> = x.iter().zip(ao).map(|(a, b)| a + b).collect();
         let n2 = rmsnorm_forward(&res1, &l.norm2, seq, d, 1e-5).unwrap();
@@ -255,7 +299,25 @@ impl TransformerModel {
         let sw = swiglu_forward(&gate, &up).unwrap();
         let ffn_out = matmul(&sw, &l.w_down, seq, ff, d);
         let out: Vec<f32> = res1.iter().zip(ffn_out).map(|(a, b)| a + b).collect();
-        (out, LayerAct { x_in: x.to_vec(), n1, q_raw, k_raw, q_rot, k_rot, v, attn_o, lse, res1, n2, gate, up, sw })
+        (
+            out,
+            LayerAct {
+                x_in: x.to_vec(),
+                n1,
+                q_raw,
+                k_raw,
+                q_rot,
+                k_rot,
+                v,
+                attn_o,
+                lse,
+                res1,
+                n2,
+                gate,
+                up,
+                sw,
+            },
+        )
     }
 
     pub fn forward(&self, tokens: &[usize]) -> Vec<f32> {
@@ -274,7 +336,13 @@ impl TransformerModel {
     }
 
     /// Incremental forward using `PagedKvCache`. Exact match with `forward(full_tokens)`.
-    pub fn forward_cached(&self, cache: &mut PagedKvCache, seq_id: usize, tokens: &[usize], pos_offset: usize) -> Result<Vec<f32>, String> {
+    pub fn forward_cached(
+        &self,
+        cache: &mut PagedKvCache,
+        seq_id: usize,
+        tokens: &[usize],
+        pos_offset: usize,
+    ) -> Result<Vec<f32>, String> {
         let seq = tokens.len();
         let d = self.cfg.d_model;
         let kv = self.cfg.kv_dim();
@@ -295,8 +363,28 @@ impl TransformerModel {
             let q_raw = matmul(&n1, &l.wq, seq, d, d);
             let k_raw = matmul(&n1, &l.wk, seq, d, kv);
             let v_new = matmul(&n1, &l.wv, seq, d, kv);
-            let q_rot = rope_apply(&q_raw, seq, nh, hd, pos_offset, self.cfg.rope_theta, self.cfg.context_scale, false).unwrap();
-            let k_rot = rope_apply(&k_raw, seq, nkvh, hd, pos_offset, self.cfg.rope_theta, self.cfg.context_scale, false).unwrap();
+            let q_rot = rope_apply(
+                &q_raw,
+                seq,
+                nh,
+                hd,
+                pos_offset,
+                self.cfg.rope_theta,
+                self.cfg.context_scale,
+                false,
+            )
+            .unwrap();
+            let k_rot = rope_apply(
+                &k_raw,
+                seq,
+                nkvh,
+                hd,
+                pos_offset,
+                self.cfg.rope_theta,
+                self.cfg.context_scale,
+                false,
+            )
+            .unwrap();
 
             for t in 0..seq {
                 cache.append(
@@ -382,10 +470,21 @@ impl TransformerModel {
                 saved_bytes += cur.len() * 4;
                 saved_acts.push(None);
             } else {
-                saved_bytes += (act.x_in.len() + act.n1.len() + act.q_raw.len() + act.k_raw.len()
-                    + act.q_rot.len() + act.k_rot.len() + act.v.len() + act.attn_o.len()
-                    + act.lse.len() + act.res1.len() + act.n2.len() + act.gate.len()
-                    + act.up.len() + act.sw.len()) * 4;
+                saved_bytes += (act.x_in.len()
+                    + act.n1.len()
+                    + act.q_raw.len()
+                    + act.k_raw.len()
+                    + act.q_rot.len()
+                    + act.k_rot.len()
+                    + act.v.len()
+                    + act.attn_o.len()
+                    + act.lse.len()
+                    + act.res1.len()
+                    + act.n2.len()
+                    + act.gate.len()
+                    + act.up.len()
+                    + act.sw.len())
+                    * 4;
                 saved_acts.push(Some(act));
             }
             cur = next;
@@ -396,7 +495,8 @@ impl TransformerModel {
         let (loss, dlogits) = fused_cross_entropy_forward_backward(&logits, targets, v).unwrap();
 
         let (dfn_out, dht, _) = matmul_backward(&fn_out, &ht, &dlogits, seq, d, v).unwrap();
-        let (mut dx, dfinal_norm) = rmsnorm_backward(&cur, &self.final_norm, &dfn_out, seq, d, 1e-5).unwrap();
+        let (mut dx, dfinal_norm) =
+            rmsnorm_backward(&cur, &self.final_norm, &dfn_out, seq, d, 1e-5).unwrap();
 
         let mut g_layers = Vec::with_capacity(self.cfg.n_layers);
         for li in (0..self.cfg.n_layers).rev() {
@@ -409,24 +509,48 @@ impl TransformerModel {
             };
             let (dsw, dw_down, _) = matmul_backward(&act.sw, &l.w_down, &dx, seq, ff, d).unwrap();
             let (dgate, dup) = swiglu_backward(&act.gate, &act.up, &dsw).unwrap();
-            let (dn2_g, dw_gate, _) = matmul_backward(&act.n2, &l.w_gate, &dgate, seq, d, ff).unwrap();
+            let (dn2_g, dw_gate, _) =
+                matmul_backward(&act.n2, &l.w_gate, &dgate, seq, d, ff).unwrap();
             let (dn2_u, dw_up, _) = matmul_backward(&act.n2, &l.w_up, &dup, seq, d, ff).unwrap();
             let dn2: Vec<f32> = dn2_g.iter().zip(dn2_u).map(|(a, b)| a + b).collect();
-            let (dres1_n, dnorm2) = rmsnorm_backward(&act.res1, &l.norm2, &dn2, seq, d, 1e-5).unwrap();
+            let (dres1_n, dnorm2) =
+                rmsnorm_backward(&act.res1, &l.norm2, &dn2, seq, d, 1e-5).unwrap();
             let dres1: Vec<f32> = dx.iter().zip(dres1_n).map(|(a, b)| a + b).collect();
 
             let (dao, dwo, _) = matmul_backward(&act.attn_o, &l.wo, &dres1, seq, d, d).unwrap();
             let (dq_rot, dk_rot, dv) = flash_causal_attention_backward(
-                &act.q_rot, &act.k_rot, &act.v, &act.attn_o, &act.lse, &dao, seq, nh, nkvh, hd,
-            ).unwrap();
+                &act.q_rot,
+                &act.k_rot,
+                &act.v,
+                &act.attn_o,
+                &act.lse,
+                &dao,
+                seq,
+                nh,
+                nkvh,
+                hd,
+            )
+            .unwrap();
             let (dq_raw, dk_raw) = rope_backward(
-                &dq_rot, &dk_rot, seq, nh, nkvh, hd, 0, self.cfg.rope_theta, self.cfg.context_scale,
-            ).unwrap();
+                &dq_rot,
+                &dk_rot,
+                seq,
+                nh,
+                nkvh,
+                hd,
+                0,
+                self.cfg.rope_theta,
+                self.cfg.context_scale,
+            )
+            .unwrap();
             let (dn1_q, dwq, _) = matmul_backward(&act.n1, &l.wq, &dq_raw, seq, d, d).unwrap();
             let (dn1_k, dwk, _) = matmul_backward(&act.n1, &l.wk, &dk_raw, seq, d, kv).unwrap();
             let (dn1_v, dwv, _) = matmul_backward(&act.n1, &l.wv, &dv, seq, d, kv).unwrap();
-            let dn1: Vec<f32> = (0..dn1_q.len()).map(|i| dn1_q[i] + dn1_k[i] + dn1_v[i]).collect();
-            let (dx_in_n, dnorm1) = rmsnorm_backward(&act.x_in, &l.norm1, &dn1, seq, d, 1e-5).unwrap();
+            let dn1: Vec<f32> = (0..dn1_q.len())
+                .map(|i| dn1_q[i] + dn1_k[i] + dn1_v[i])
+                .collect();
+            let (dx_in_n, dnorm1) =
+                rmsnorm_backward(&act.x_in, &l.norm1, &dn1, seq, d, 1e-5).unwrap();
             dx = dres1.iter().zip(dx_in_n).map(|(a, b)| a + b).collect();
             g_layers.push((dnorm1, dwq, dwk, dwv, dwo, dnorm2, dw_gate, dw_up, dw_down));
         }
@@ -465,19 +589,37 @@ impl TransformerModel {
         (loss, flat, saved_bytes)
     }
 
-    pub fn train_step(&mut self, tokens: &[usize], targets: &[usize], cfg: &AdamWConfig) -> Result<f32, String> {
+    pub fn train_step(
+        &mut self,
+        tokens: &[usize],
+        targets: &[usize],
+        cfg: &AdamWConfig,
+    ) -> Result<f32, String> {
         let (loss, mut grads, _) = self.forward_backward(tokens, targets);
         clip_grad_norm(&mut grads, cfg.max_grad_norm);
         let (mut w, mask) = self.flatten_params();
         self.step += 1;
-        fused_adamw_step(&mut w, &grads, &mut self.m, &mut self.v, &mask, self.step, cfg)
-            .map_err(|e| e.to_string())?;
+        fused_adamw_step(
+            &mut w,
+            &grads,
+            &mut self.m,
+            &mut self.v,
+            &mask,
+            self.step,
+            cfg,
+        )
+        .map_err(|e| e.to_string())?;
         self.load_flat_params(&w);
         Ok(loss)
     }
 
     /// Greedy autoregressive generation using `PagedKvCache`.
-    pub fn generate(&self, prompt: &[usize], max_new: usize, prec: crate::kv_cache::KvPrecision) -> Result<Vec<usize>, String> {
+    pub fn generate(
+        &self,
+        prompt: &[usize],
+        max_new: usize,
+        prec: crate::kv_cache::KvPrecision,
+    ) -> Result<Vec<usize>, String> {
         let mut cache = PagedKvCache::new(self.cfg.n_layers, self.cfg.kv_dim(), 16, prec);
         let mut tokens = prompt.to_vec();
         let logits = self.forward_cached(&mut cache, 0, prompt, 0)?;

@@ -220,7 +220,11 @@ pub fn pkg_verify(
     Ok(checked)
 }
 
-pub fn pkg_build(dir: &Path, registry: Option<&Path>, workspace: bool) -> Result<Vec<PathBuf>, String> {
+pub fn pkg_build(
+    dir: &Path,
+    registry: Option<&Path>,
+    workspace: bool,
+) -> Result<Vec<PathBuf>, String> {
     let m = Manifest::load(&dir.join("mn.toml"))?;
     if workspace || !m.workspace_members.is_empty() && m.package.is_none() {
         let mut built = Vec::new();
@@ -259,7 +263,9 @@ pub fn pkg_build(dir: &Path, registry: Option<&Path>, workspace: bool) -> Result
             }
             if let Some((dep, rest)) = mod_path.split_once("::") {
                 if let Some(d) = dep_dirs.get(dep) {
-                    let dp = d.join("src").join(format!("{}.mn", rest.replace("::", "/")));
+                    let dp = d
+                        .join("src")
+                        .join(format!("{}.mn", rest.replace("::", "/")));
                     return std::fs::read_to_string(&dp).map_err(|e| e.to_string());
                 }
             } else if let Some(d) = dep_dirs.get(mod_path) {
@@ -272,7 +278,9 @@ pub fn pkg_build(dir: &Path, registry: Option<&Path>, workspace: bool) -> Result
     let image = engine::validate(&program)
         .and_then(|v| v.mir()?.compile(true))
         .map_err(|e| format!("{}: {}", e.code, e.detail))?;
-    let bytes = image.encode().map_err(|e| format!("{}: {}", e.code, e.detail))?;
+    let bytes = image
+        .encode()
+        .map_err(|e| format!("{}: {}", e.code, e.detail))?;
     let out_dir = dir.join("target/mn");
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;

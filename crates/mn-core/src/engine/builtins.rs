@@ -543,8 +543,13 @@ pub(super) fn apply_on<'a>(
         (MemGpu, []) => V::Allocator(3),
         (MemRam, []) => V::Allocator(4),
         (MemAllocVec, [V::Allocator(_), V::Int(n)]) => {
-            let len = usize::try_from(*n)
-                .map_err(|_| error(span, "E_ALLOCATOR", "allocation length must be non-negative"))?;
+            let len = usize::try_from(*n).map_err(|_| {
+                error(
+                    span,
+                    "E_ALLOCATOR",
+                    "allocation length must be non-negative",
+                )
+            })?;
             let mut data = buffer(len, span)?;
             fuel.tick(len, span)?;
             data.resize(len, 0);
@@ -583,12 +588,15 @@ pub(super) fn apply_on<'a>(
             if ch.2.load(std::sync::atomic::Ordering::Acquire) {
                 V::Bool(false)
             } else {
-                let mut q = ch
-                    .0
-                    .lock()
-                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+                let mut q =
+                    ch.0.lock()
+                        .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
                 if q.len() >= COLLECTION_LIMIT {
-                    return Err(error(span, "E_LIMIT", "channel buffer exceeded 4096 entries"));
+                    return Err(error(
+                        span,
+                        "E_LIMIT",
+                        "channel buffer exceeded 4096 entries",
+                    ));
                 }
                 q.push_back(*val);
                 ch.1.notify_one();
@@ -596,10 +604,9 @@ pub(super) fn apply_on<'a>(
             }
         }
         (ChanRecv, [V::Channel(ch)]) => {
-            let q = ch
-                .0
-                .lock()
-                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+            let q =
+                ch.0.lock()
+                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
             let mut q = q;
             V::Maybe(q.pop_front())
         }

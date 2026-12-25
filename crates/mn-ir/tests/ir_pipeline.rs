@@ -8,8 +8,11 @@ use mn_ir::{
     emit_hir, emit_llvm, emit_mlir,
     jit::{run_jit, JitBackendUsed},
     lower_hir, lower_ssa, parse_hir,
-    ssa::{compute_dominators, emit_ssa, BasicBlock, BlockId, SsaFn, SsaInst, SsaModule, SsaOp, Terminator, ValId, Effect},
-    tir::{emit_tir, lower_tir, Device, Dim, Layout, GradMode, TensorDesc, TirModule, TirOp},
+    ssa::{
+        compute_dominators, emit_ssa, BasicBlock, BlockId, Effect, SsaFn, SsaInst, SsaModule,
+        SsaOp, Terminator, ValId,
+    },
+    tir::{emit_tir, lower_tir, Device, Dim, GradMode, Layout, TensorDesc, TirModule, TirOp},
     verify_all, verify_mlir_text, TargetTriple,
 };
 use std::process::Command;
@@ -64,16 +67,40 @@ fn ssa_dominators_and_verifier_positive_and_negative() {
             next_val: 2,
         }],
     };
-    let bad_rep = verify_all(&bad_ssa, &TirModule { tensors: vec![], ops: vec![] });
+    let bad_rep = verify_all(
+        &bad_ssa,
+        &TirModule {
+            tensors: vec![],
+            ops: vec![],
+        },
+    );
     assert!(!bad_rep.is_ok());
 
     // Negative: cross-device matmul + incompatible inner dims
     let bad_tir = TirModule {
         tensors: vec![
-            TensorDesc { name: "a".into(), shape: vec![Dim::Static(2), Dim::Static(3)], dtype: "f64".into(), layout: Layout::RowMajor, device: Device::Cpu, grad: GradMode::None },
-            TensorDesc { name: "b".into(), shape: vec![Dim::Static(4), Dim::Static(2)], dtype: "f64".into(), layout: Layout::RowMajor, device: Device::Cuda(0), grad: GradMode::None },
+            TensorDesc {
+                name: "a".into(),
+                shape: vec![Dim::Static(2), Dim::Static(3)],
+                dtype: "f64".into(),
+                layout: Layout::RowMajor,
+                device: Device::Cpu,
+                grad: GradMode::None,
+            },
+            TensorDesc {
+                name: "b".into(),
+                shape: vec![Dim::Static(4), Dim::Static(2)],
+                dtype: "f64".into(),
+                layout: Layout::RowMajor,
+                device: Device::Cuda(0),
+                grad: GradMode::None,
+            },
         ],
-        ops: vec![TirOp::MatMul { lhs: "a".into(), rhs: "b".into(), out: "c".into() }],
+        ops: vec![TirOp::MatMul {
+            lhs: "a".into(),
+            rhs: "b".into(),
+            out: "c".into(),
+        }],
     };
     let tir_rep = verify_all(&ssa, &bad_tir);
     assert!(tir_rep.errors.iter().any(|e| e.pass == "device"));
@@ -100,7 +127,10 @@ fn main() {
     let tir = lower_tir(&hir);
     let mlir = emit_mlir(&hir, &tir);
     let verdict = verify_mlir_text(&mlir).expect("MLIR structural verify");
-    assert!(verdict.contains("func.") && verdict.contains("arith.") && verdict.contains("gpu."), "{verdict}");
+    assert!(
+        verdict.contains("func.") && verdict.contains("arith.") && verdict.contains("gpu."),
+        "{verdict}"
+    );
     assert!(mlir.contains("scf.if"), "{mlir}");
 
     let ll = emit_llvm(&hir, TargetTriple::X86_64LinuxGnu, Some("demo.mn"));
@@ -135,16 +165,47 @@ fn aot_jit_vm_parity_and_libs() {
 
     // AOT executable
     let exe = tmp.join("app_aot");
-    build_aot(&hir, "app.mn", &exe, &AotOptions { debug_info: true, ..Default::default() }).unwrap();
+    build_aot(
+        &hir,
+        "app.mn",
+        &exe,
+        &AotOptions {
+            debug_info: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let aot_out = Command::new(&exe).output().unwrap();
-    assert!(aot_out.status.success(), "{}", String::from_utf8_lossy(&aot_out.stderr));
+    assert!(
+        aot_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&aot_out.stderr)
+    );
     assert_eq!(String::from_utf8(aot_out.stdout).unwrap(), vm_out);
 
     // AOT static library (.a) and shared library (.so)
     let lib_a = tmp.join("libmn_test.a");
     let lib_so = tmp.join("libmn_test.so");
-    build_aot(&hir, "app.mn", &lib_a, &AotOptions { kind: ArtifactKind::StaticLib, ..Default::default() }).unwrap();
-    build_aot(&hir, "app.mn", &lib_so, &AotOptions { kind: ArtifactKind::SharedLib, ..Default::default() }).unwrap();
+    build_aot(
+        &hir,
+        "app.mn",
+        &lib_a,
+        &AotOptions {
+            kind: ArtifactKind::StaticLib,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    build_aot(
+        &hir,
+        "app.mn",
+        &lib_so,
+        &AotOptions {
+            kind: ArtifactKind::SharedLib,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert!(std::fs::metadata(&lib_a).unwrap().len() > 0);
     assert!(std::fs::metadata(&lib_so).unwrap().len() > 0);
 

@@ -1,0 +1,7 @@
+fn consume(s: string) -> i64 {
+    return std::string::bytes(s);
+}
+fn main() {
+    let msg: string = "mongolia";
+    print(consume(move msg));
+}

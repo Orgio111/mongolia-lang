@@ -1,0 +1,9 @@
+struct Pair<T> { a: T, b: T }
+enum Flag<T> { On(T), Off(T) }
+fn id(x: i64) -> i64 { return x; }
+fn main() {
+    let p: Pair<i64> = Pair::new(20, 22);
+    let f = Flag::On(1);
+    print(p.a + p.b);
+    print(match f { On(v) => id(v), Off(v) => id(v) });
+}

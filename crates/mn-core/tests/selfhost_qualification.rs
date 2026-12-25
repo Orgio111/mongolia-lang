@@ -57,7 +57,7 @@ fn main() {
         BootstrapBudget::default(),
     )
     .unwrap();
-    assert_eq!(ver, "mn 0.4.0-dev.3 (self-hosted)\n");
+    assert_eq!(ver, "mn 1.0.0 (self-hosted)\n");
 
     let build_out = engine::run_bootstrap(
         &cli,
@@ -138,7 +138,7 @@ fn main() {
         assert!(s3_ver.status.success());
         assert_eq!(
             String::from_utf8(s3_ver.stdout).unwrap(),
-            "mn 0.4.0-dev.3 (self-hosted)\n"
+            "mn 1.0.0 (self-hosted)\n"
         );
         let s3_build = Command::new(&s3)
             .args([

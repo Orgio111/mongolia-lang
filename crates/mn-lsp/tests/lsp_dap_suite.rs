@@ -77,8 +77,14 @@ fn lsp_stdio_diagnostics_hover_symbol_completion_and_format() {
         }),
     );
     let init = wait_for_id(&mut stdout, 1);
-    assert_eq!(init["result"]["capabilities"]["documentSymbolProvider"], true);
-    write_frame(&mut stdin, &json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    assert_eq!(
+        init["result"]["capabilities"]["documentSymbolProvider"],
+        true
+    );
+    write_frame(
+        &mut stdin,
+        &json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+    );
 
     let src = "struct Pair { a: i64 }\nfn mat_id(x: Tensor<f64, [4, 8]>) -> Tensor<f64, [4, 8]> {\n    return x;\n}\nfn main() {\n    let y = mat_id;\n}\n";
     let uri = "file:///tmp/demo.mn";
@@ -103,7 +109,10 @@ fn lsp_stdio_diagnostics_hover_symbol_completion_and_format() {
         .iter()
         .map(|v| v["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"Pair") && names.contains(&"mat_id") && names.contains(&"main"), "syms={names:?}");
+    assert!(
+        names.contains(&"Pair") && names.contains(&"mat_id") && names.contains(&"main"),
+        "syms={names:?}"
+    );
 
     // Hover on mat_id shows exact tensor shape [4,8]
     write_frame(
@@ -145,12 +154,21 @@ fn lsp_stdio_diagnostics_hover_symbol_completion_and_format() {
     );
     let bad_diag = read_frame(&mut stdout);
     assert_eq!(bad_diag["method"], "textDocument/publishDiagnostics");
-    assert!(!bad_diag["params"]["diagnostics"].as_array().unwrap().is_empty());
+    assert!(!bad_diag["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     // Shutdown + exit
-    write_frame(&mut stdin, &json!({ "jsonrpc": "2.0", "id": 5, "method": "shutdown", "params": null }));
+    write_frame(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 5, "method": "shutdown", "params": null }),
+    );
     let _ = wait_for_id(&mut stdout, 5);
-    write_frame(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }));
+    write_frame(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
     assert!(child.wait().unwrap().success());
 }
 
@@ -172,7 +190,10 @@ fn dap_stdio_breakpoint_step_stack_and_variables() {
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
 
-    write_frame(&mut stdin, &json!({ "seq": 1, "type": "request", "command": "initialize", "arguments": {} }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 1, "type": "request", "command": "initialize", "arguments": {} }),
+    );
     assert_eq!(wait_for_dap_resp(&mut stdout, 1)["success"], true);
     let _ = wait_for_dap_event(&mut stdout, "initialized");
 
@@ -195,36 +216,66 @@ fn dap_stdio_breakpoint_step_stack_and_variables() {
     );
     assert_eq!(wait_for_dap_resp(&mut stdout, 3)["success"], true);
 
-    write_frame(&mut stdin, &json!({ "seq": 4, "type": "request", "command": "configurationDone" }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 4, "type": "request", "command": "configurationDone" }),
+    );
     assert_eq!(wait_for_dap_resp(&mut stdout, 4)["success"], true);
     let stopped = wait_for_dap_event(&mut stdout, "stopped");
     assert_eq!(stopped["body"]["reason"], "breakpoint");
 
-    write_frame(&mut stdin, &json!({ "seq": 5, "type": "request", "command": "threads" }));
-    assert_eq!(wait_for_dap_resp(&mut stdout, 5)["body"]["threads"][0]["id"], 1);
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 5, "type": "request", "command": "threads" }),
+    );
+    assert_eq!(
+        wait_for_dap_resp(&mut stdout, 5)["body"]["threads"][0]["id"],
+        1
+    );
 
-    write_frame(&mut stdin, &json!({ "seq": 6, "type": "request", "command": "stackTrace", "arguments": { "threadId": 1 } }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 6, "type": "request", "command": "stackTrace", "arguments": { "threadId": 1 } }),
+    );
     let st = wait_for_dap_resp(&mut stdout, 6);
     assert_eq!(st["body"]["stackFrames"][0]["line"], 3);
 
-    write_frame(&mut stdin, &json!({ "seq": 7, "type": "request", "command": "scopes", "arguments": { "frameId": 1 } }));
-    assert_eq!(wait_for_dap_resp(&mut stdout, 7)["body"]["scopes"][0]["name"], "Locals");
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 7, "type": "request", "command": "scopes", "arguments": { "frameId": 1 } }),
+    );
+    assert_eq!(
+        wait_for_dap_resp(&mut stdout, 7)["body"]["scopes"][0]["name"],
+        "Locals"
+    );
 
-    write_frame(&mut stdin, &json!({ "seq": 8, "type": "request", "command": "variables", "arguments": { "variablesReference": 1 } }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 8, "type": "request", "command": "variables", "arguments": { "variablesReference": 1 } }),
+    );
     let vars = wait_for_dap_resp(&mut stdout, 8);
     assert!(vars["body"]["variables"].is_array());
 
-    write_frame(&mut stdin, &json!({ "seq": 9, "type": "request", "command": "next", "arguments": { "threadId": 1 } }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 9, "type": "request", "command": "next", "arguments": { "threadId": 1 } }),
+    );
     assert_eq!(wait_for_dap_resp(&mut stdout, 9)["success"], true);
     let _stepped = wait_for_dap_event(&mut stdout, "stopped");
 
-    write_frame(&mut stdin, &json!({ "seq": 10, "type": "request", "command": "continue", "arguments": { "threadId": 1 } }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 10, "type": "request", "command": "continue", "arguments": { "threadId": 1 } }),
+    );
     assert_eq!(wait_for_dap_resp(&mut stdout, 10)["success"], true);
     let out_ev = wait_for_dap_event(&mut stdout, "output");
     assert_eq!(out_ev["body"]["output"], "42\n");
     let _term = wait_for_dap_event(&mut stdout, "terminated");
 
-    write_frame(&mut stdin, &json!({ "seq": 11, "type": "request", "command": "disconnect" }));
+    write_frame(
+        &mut stdin,
+        &json!({ "seq": 11, "type": "request", "command": "disconnect" }),
+    );
     assert_eq!(wait_for_dap_resp(&mut stdout, 11)["success"], true);
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_file(&tmp);

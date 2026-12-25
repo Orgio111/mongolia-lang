@@ -97,7 +97,9 @@ impl GpuResidentTrainer {
         self.transfers.h2d_bytes += (x_batch.len() * 4) as u64;
 
         // Allocate ephemeral scratch on stream 0 and release back into slab arena (zero realloc!).
-        let scratch = self.pool.alloc_on_stream(self.batch * self.out_dim * 4, 0)?;
+        let scratch = self
+            .pool
+            .alloc_on_stream(self.batch * self.out_dim * 4, 0)?;
 
         let w = self.pool.read_f32(self.w_buf)?.to_vec();
         let x = self.pool.read_f32(self.x_buf)?.to_vec();
@@ -118,7 +120,8 @@ impl GpuResidentTrainer {
         self.pool.write_f32(self.loss_buf, &[loss])?;
 
         // Backward: matmul grad -> resident grad buffer
-        let (_dx, mut dw, _db) = matmul_backward(&x, &w, &dlogits, self.batch, self.in_dim, self.out_dim)?;
+        let (_dx, mut dw, _db) =
+            matmul_backward(&x, &w, &dlogits, self.batch, self.in_dim, self.out_dim)?;
         clip_grad_norm(&mut dw, cfg.max_grad_norm);
         self.pool.write_f32(self.g_buf, &dw)?;
 
@@ -127,7 +130,15 @@ impl GpuResidentTrainer {
         let mut w_next = w;
         let mut m = self.pool.read_f32(self.m_buf)?.to_vec();
         let mut v = self.pool.read_f32(self.v_buf)?.to_vec();
-        fused_adamw_step(&mut w_next, &dw, &mut m, &mut v, &self.wd_mask, self.step, cfg)?;
+        fused_adamw_step(
+            &mut w_next,
+            &dw,
+            &mut m,
+            &mut v,
+            &self.wd_mask,
+            self.step,
+            cfg,
+        )?;
         self.pool.write_f32(self.w_buf, &w_next)?;
         self.pool.write_f32(self.m_buf, &m)?;
         self.pool.write_f32(self.v_buf, &v)?;

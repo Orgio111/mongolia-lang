@@ -58,14 +58,27 @@ fn emit_expr(out: &mut String, e: &HirExpr, next: &mut usize) -> (String, String
                 '-' => format!("{res} = arith.subi {lv}, {rv} : i64"),
                 '*' if is_f => format!("{res} = arith.mulf {lv}, {rv} : {lt}"),
                 '*' => format!("{res} = arith.muli {lv}, {rv} : i64"),
-                '@' => format!("{res} = linalg.matmul ins({lv}, {rv} : {lt}, {lt}) outs({lv} : {lt}) -> {lt}"),
+                '@' => format!(
+                    "{res} = linalg.matmul ins({lv}, {rv} : {lt}, {lt}) outs({lv} : {lt}) -> {lt}"
+                ),
                 _ => format!("{res} = arith.cmpi slt, {lv}, {rv} : i64"),
             };
             let _ = writeln!(out, "    {line}");
-            (res, if matches!(op, '<' | '>' | '=' | '!') { "i1".into() } else { lt })
+            (
+                res,
+                if matches!(op, '<' | '>' | '=' | '!') {
+                    "i1".into()
+                } else {
+                    lt
+                },
+            )
         }
         HirExpr::Call(name, args) => {
-            let vals = args.iter().map(|a| emit_expr(out, a, next).0).collect::<Vec<_>>().join(", ");
+            let vals = args
+                .iter()
+                .map(|a| emit_expr(out, a, next).0)
+                .collect::<Vec<_>>()
+                .join(", ");
             let res = id(next);
             let _ = writeln!(out, "    {res} = func.call @{name}({vals}) : () -> i64");
             (res, "i64".into())
@@ -88,10 +101,17 @@ fn emit_expr(out: &mut String, e: &HirExpr, next: &mut usize) -> (String, String
 fn emit_stmts(out: &mut String, stmts: &[HirStmt], next: &mut usize) {
     for s in stmts {
         match s {
-            HirStmt::Let { expr, .. } | HirStmt::Assign { expr, .. } | HirStmt::Expr(expr) | HirStmt::Print(expr) => {
+            HirStmt::Let { expr, .. }
+            | HirStmt::Assign { expr, .. }
+            | HirStmt::Expr(expr)
+            | HirStmt::Print(expr) => {
                 let _ = emit_expr(out, expr, next);
             }
-            HirStmt::If { cond, then_body, else_body } => {
+            HirStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
                 let (cv, _) = emit_expr(out, cond, next);
                 let _ = writeln!(out, "    scf.if {cv} {{");
                 emit_stmts(out, then_body, next);
@@ -123,7 +143,9 @@ fn emit_stmts(out: &mut String, stmts: &[HirStmt], next: &mut usize) {
 
 /// Emit deterministic MLIR module spanning `func`, `arith`, `scf`, `tensor`, `linalg`, and `gpu`.
 pub fn emit_mlir(hir: &HirModule, tir: &TirModule) -> String {
-    let mut out = String::from("// Mongolia MLIR multi-dialect module (func, arith, scf, tensor, linalg, gpu)\n");
+    let mut out = String::from(
+        "// Mongolia MLIR multi-dialect module (func, arith, scf, tensor, linalg, gpu)\n",
+    );
     let _ = writeln!(out, "module {{");
     for f in &hir.functions {
         let params = f
@@ -157,12 +179,29 @@ pub fn emit_mlir(hir: &HirModule, tir: &TirModule) -> String {
     }
     // Emit TIR tensor/linalg manifest comment + optional gpu launch descriptor.
     for t in &tir.tensors {
-        let dims = t.shape.iter().map(Dim::format).collect::<Vec<_>>().join("x");
-        let _ = writeln!(out, "  // tir.tensor @{} : tensor<{}x{}> device={:?}", t.name, dims, t.dtype, t.device);
+        let dims = t
+            .shape
+            .iter()
+            .map(Dim::format)
+            .collect::<Vec<_>>()
+            .join("x");
+        let _ = writeln!(
+            out,
+            "  // tir.tensor @{} : tensor<{}x{}> device={:?}",
+            t.name, dims, t.dtype, t.device
+        );
     }
     for op in &tir.ops {
-        if let TirOp::TileKernel { name, tile: (tm, tn), .. } = op {
-            let _ = writeln!(out, "  // gpu.launch_func @gpu_{name}::@{name} blocks=(1,1,1) threads=({tn},{tm},1)");
+        if let TirOp::TileKernel {
+            name,
+            tile: (tm, tn),
+            ..
+        } = op
+        {
+            let _ = writeln!(
+                out,
+                "  // gpu.launch_func @gpu_{name}::@{name} blocks=(1,1,1) threads=({tn},{tm},1)"
+            );
         }
     }
     let _ = writeln!(out, "}}");
@@ -177,10 +216,14 @@ pub fn verify_mlir_text(text: &str) -> Result<String, String> {
     }
     let mut depth = 0i32;
     for ch in text.chars() {
-        if ch == '{' { depth += 1; }
+        if ch == '{' {
+            depth += 1;
+        }
         if ch == '}' {
             depth -= 1;
-            if depth < 0 { return Err("unbalanced closing brace in MLIR".into()); }
+            if depth < 0 {
+                return Err("unbalanced closing brace in MLIR".into());
+            }
         }
     }
     if depth != 0 {
@@ -188,11 +231,21 @@ pub fn verify_mlir_text(text: &str) -> Result<String, String> {
     }
     let known = ["func.", "arith.", "scf.", "tensor.", "linalg.", "gpu."];
     let used: Vec<&str> = known.iter().copied().filter(|d| text.contains(d)).collect();
-    if let Ok(output) = Command::new("mlir-opt").arg("--verify-diagnostics").arg("-").output() {
+    if let Ok(output) = Command::new("mlir-opt")
+        .arg("--verify-diagnostics")
+        .arg("-")
+        .output()
+    {
         if !output.status.success() {
-            return Err(format!("mlir-opt rejected module: {}", String::from_utf8_lossy(&output.stderr)));
+            return Err(format!(
+                "mlir-opt rejected module: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
         }
         return Ok(format!("mlir-opt ok (dialects: {})", used.join(",")));
     }
-    Ok(format!("structural ok (dialects: {}; external mlir-opt absent)", used.join(",")))
+    Ok(format!(
+        "structural ok (dialects: {}; external mlir-opt absent)",
+        used.join(",")
+    ))
 }

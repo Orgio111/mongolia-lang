@@ -41,7 +41,10 @@ pub enum KernelPath {
 }
 
 /// Deterministic capability negotiation with graceful fallbacks (`docs/GPU_CAPABILITY_CONTRACT.md`).
-pub fn negotiate_precision_and_kernel(caps: &GpuCapabilities, requested: Precision) -> (Precision, KernelPath) {
+pub fn negotiate_precision_and_kernel(
+    caps: &GpuCapabilities,
+    requested: Precision,
+) -> (Precision, KernelPath) {
     let eff_prec = match requested {
         Precision::Bf16 if caps.bf16 => Precision::Bf16,
         Precision::Bf16 if caps.fp16 => Precision::Fp16,
@@ -52,7 +55,11 @@ pub fn negotiate_precision_and_kernel(caps: &GpuCapabilities, requested: Precisi
         Precision::Tf32 => Precision::Fp32,
         Precision::Fp32 => Precision::Fp32,
     };
-    let path = if caps.tensor_cores && matches!(eff_prec, Precision::Bf16 | Precision::Fp16 | Precision::Tf32) {
+    let path = if caps.tensor_cores
+        && matches!(
+            eff_prec,
+            Precision::Bf16 | Precision::Fp16 | Precision::Tf32
+        ) {
         KernelPath::TensorCoreMma
     } else if caps.shared_mem_bytes >= 16384 {
         KernelPath::TiledSharedMem
@@ -67,14 +74,35 @@ pub trait GpuBackend {
     fn capabilities(&self) -> GpuCapabilities;
     fn emit_matmul_shader(&self, prec: Precision) -> Result<Vec<u8>, GpuError>;
     fn verify_shader(&self, shader: &[u8]) -> Result<(), GpuError>;
-    fn matmul(&self, a: &[f32], b: &[f32], m: usize, k: usize, n: usize, prec: Precision) -> Result<Vec<f32>, GpuError>;
+    fn matmul(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        m: usize,
+        k: usize,
+        n: usize,
+        prec: Precision,
+    ) -> Result<Vec<f32>, GpuError>;
 }
 
-fn host_exec_matmul(a: &[f32], b: &[f32], m: usize, k: usize, n: usize, prec: Precision) -> Result<Vec<f32>, GpuError> {
+fn host_exec_matmul(
+    a: &[f32],
+    b: &[f32],
+    m: usize,
+    k: usize,
+    n: usize,
+    prec: Precision,
+) -> Result<Vec<f32>, GpuError> {
     match prec {
-        Precision::Bf16 => gemm_tensor_core(a, b, m, k, n, TcPrecision::Bf16, Epilogue::None, None, None),
-        Precision::Fp16 => gemm_tensor_core(a, b, m, k, n, TcPrecision::Fp16, Epilogue::None, None, None),
-        Precision::Tf32 => gemm_tensor_core(a, b, m, k, n, TcPrecision::Tf32, Epilogue::None, None, None),
+        Precision::Bf16 => {
+            gemm_tensor_core(a, b, m, k, n, TcPrecision::Bf16, Epilogue::None, None, None)
+        }
+        Precision::Fp16 => {
+            gemm_tensor_core(a, b, m, k, n, TcPrecision::Fp16, Epilogue::None, None, None)
+        }
+        Precision::Tf32 => {
+            gemm_tensor_core(a, b, m, k, n, TcPrecision::Tf32, Epilogue::None, None, None)
+        }
         Precision::Fp32 => {
             let feats = detect(Duration::from_secs(1)).features;
             gemm_f32_simd(a, b, m, k, n, &feats).map_err(|e| GpuError::ShapeMismatch(e.to_string()))
@@ -123,8 +151,12 @@ impl CudaBackend {
 }
 
 impl GpuBackend for CudaBackend {
-    fn name(&self) -> &'static str { "cuda" }
-    fn capabilities(&self) -> GpuCapabilities { self.caps }
+    fn name(&self) -> &'static str {
+        "cuda"
+    }
+    fn capabilities(&self) -> GpuCapabilities {
+        self.caps
+    }
     fn emit_matmul_shader(&self, prec: Precision) -> Result<Vec<u8>, GpuError> {
         let tp = match prec {
             Precision::Bf16 | Precision::Fp32 => TcPrecision::Bf16,
@@ -134,10 +166,19 @@ impl GpuBackend for CudaBackend {
         Ok(emit_tensor_core_ptx(tp).into_bytes())
     }
     fn verify_shader(&self, shader: &[u8]) -> Result<(), GpuError> {
-        let s = std::str::from_utf8(shader).map_err(|_| GpuError::ShaderInvalid("non-UTF8 PTX".into()))?;
+        let s = std::str::from_utf8(shader)
+            .map_err(|_| GpuError::ShaderInvalid("non-UTF8 PTX".into()))?;
         verify_ptx(s)
     }
-    fn matmul(&self, a: &[f32], b: &[f32], m: usize, k: usize, n: usize, prec: Precision) -> Result<Vec<f32>, GpuError> {
+    fn matmul(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        m: usize,
+        k: usize,
+        n: usize,
+        prec: Precision,
+    ) -> Result<Vec<f32>, GpuError> {
         host_exec_matmul(a, b, m, k, n, prec)
     }
 }
@@ -229,7 +270,9 @@ pub fn verify_spirv(bytes: &[u8]) -> Result<(), GpuError> {
         let head = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
         let count = (head >> 16) as usize;
         if count == 0 || off + count * 4 > bytes.len() {
-            return Err(GpuError::ShaderInvalid("truncated SPIR-V instruction".into()));
+            return Err(GpuError::ShaderInvalid(
+                "truncated SPIR-V instruction".into(),
+            ));
         }
         off += count * 4;
     }
@@ -237,15 +280,27 @@ pub fn verify_spirv(bytes: &[u8]) -> Result<(), GpuError> {
 }
 
 impl GpuBackend for VulkanBackend {
-    fn name(&self) -> &'static str { "vulkan" }
-    fn capabilities(&self) -> GpuCapabilities { self.caps }
+    fn name(&self) -> &'static str {
+        "vulkan"
+    }
+    fn capabilities(&self) -> GpuCapabilities {
+        self.caps
+    }
     fn emit_matmul_shader(&self, _prec: Precision) -> Result<Vec<u8>, GpuError> {
         Ok(emit_spirv_compute_module())
     }
     fn verify_shader(&self, shader: &[u8]) -> Result<(), GpuError> {
         verify_spirv(shader)
     }
-    fn matmul(&self, a: &[f32], b: &[f32], m: usize, k: usize, n: usize, prec: Precision) -> Result<Vec<f32>, GpuError> {
+    fn matmul(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        m: usize,
+        k: usize,
+        n: usize,
+        prec: Precision,
+    ) -> Result<Vec<f32>, GpuError> {
         host_exec_matmul(a, b, m, k, n, prec)
     }
 }
@@ -309,8 +364,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
 }
 
 pub fn verify_wgsl(wgsl: &str) -> Result<(), GpuError> {
-    if !wgsl.contains("@compute") || !wgsl.contains("@workgroup_size") || !wgsl.contains("fn main") {
-        return Err(GpuError::ShaderInvalid("WGSL missing @compute/@workgroup_size/fn main".into()));
+    if !wgsl.contains("@compute") || !wgsl.contains("@workgroup_size") || !wgsl.contains("fn main")
+    {
+        return Err(GpuError::ShaderInvalid(
+            "WGSL missing @compute/@workgroup_size/fn main".into(),
+        ));
     }
     let opens = wgsl.chars().filter(|&c| c == '{').count();
     let closes = wgsl.chars().filter(|&c| c == '}').count();
@@ -321,16 +379,29 @@ pub fn verify_wgsl(wgsl: &str) -> Result<(), GpuError> {
 }
 
 impl GpuBackend for WebGpuBackend {
-    fn name(&self) -> &'static str { "webgpu" }
-    fn capabilities(&self) -> GpuCapabilities { self.caps }
+    fn name(&self) -> &'static str {
+        "webgpu"
+    }
+    fn capabilities(&self) -> GpuCapabilities {
+        self.caps
+    }
     fn emit_matmul_shader(&self, _prec: Precision) -> Result<Vec<u8>, GpuError> {
         Ok(emit_wgsl_matmul().into_bytes())
     }
     fn verify_shader(&self, shader: &[u8]) -> Result<(), GpuError> {
-        let s = std::str::from_utf8(shader).map_err(|_| GpuError::ShaderInvalid("non-UTF8 WGSL".into()))?;
+        let s = std::str::from_utf8(shader)
+            .map_err(|_| GpuError::ShaderInvalid("non-UTF8 WGSL".into()))?;
         verify_wgsl(s)
     }
-    fn matmul(&self, a: &[f32], b: &[f32], m: usize, k: usize, n: usize, prec: Precision) -> Result<Vec<f32>, GpuError> {
+    fn matmul(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        m: usize,
+        k: usize,
+        n: usize,
+        prec: Precision,
+    ) -> Result<Vec<f32>, GpuError> {
         host_exec_matmul(a, b, m, k, n, prec)
     }
 }

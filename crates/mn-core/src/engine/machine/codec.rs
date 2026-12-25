@@ -273,11 +273,11 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     Some(
                         SetAt | Append | Slice | FileExists | RemoveFile | MakeDir | MonotonicNs
                         | UnixMs | OsRandom | BitExtract | BitSliceTail | MemStack | MemArena
-                        | MemHeap | MemGpu | MemRam | MemAllocVec | SimdSplat4 | SimdVec4
-                        | SimdDot | SimdSum | SimdFma | ChanNew | ChanSend | ChanRecv
-                        | ChanClose | JsonValidate | JsonGetI64 | JsonGetStr | AiRenderPrompt
-                        | StopGrad | Sha256 | Sha512 | HmacSha256 | Ed25519Sign
-                        | Ed25519Verify | Ed25519Pubkey,
+                        | MemHeap | MemGpu | MemRam | MemAllocVec | SimdSplat4 | SimdVec4 | SimdDot
+                        | SimdSum | SimdFma | ChanNew | ChanSend | ChanRecv | ChanClose
+                        | JsonValidate | JsonGetI64 | JsonGetStr | AiRenderPrompt | StopGrad
+                        | Sha256 | Sha512 | HmacSha256 | Ed25519Sign | Ed25519Verify
+                        | Ed25519Pubkey,
                     ) => 18,
                     _ => 1,
                 });
@@ -598,7 +598,9 @@ impl Executable {
             return Err(invalid("MNBC 17 requires a host file IO primitive"));
         }
         if version == 18 && required < 18 {
-            return Err(invalid("MNBC 18 requires a universal or self-host runtime primitive"));
+            return Err(invalid(
+                "MNBC 18 requires a universal or self-host runtime primitive",
+            ));
         }
         if required > version {
             return Err(invalid("instruction or type requires newer MNBC format"));

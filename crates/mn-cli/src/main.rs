@@ -78,6 +78,7 @@ fn diagnostic(source: &str, error: &frontend::Error, lang: &str) -> String {
         "^".repeat(width)
     )
 }
+mod ecosystem;
 #[cfg(feature = "mlir")]
 mod mlir;
 #[cfg(all(
@@ -87,7 +88,6 @@ mod mlir;
     target_env = "gnu"
 ))]
 mod native;
-mod ecosystem;
 mod project;
 mod scaffold;
 
@@ -98,11 +98,11 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
     let mut args = args;
     let mut error_format_json = false;
     if let Some(i) = args.iter().position(|a| {
-        a == "--error-format"
-            || a.to_str()
-                .is_some_and(|s| s.starts_with("--error-format="))
+        a == "--error-format" || a.to_str().is_some_and(|s| s.starts_with("--error-format="))
     }) {
-        let val = if let Some(s) = args[i].to_str().and_then(|s| s.strip_prefix("--error-format="))
+        let val = if let Some(s) = args[i]
+            .to_str()
+            .and_then(|s| s.strip_prefix("--error-format="))
         {
             let owned = s.to_owned();
             args.remove(i);
@@ -452,8 +452,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                             .clamp(1, 500);
                     }
                     let cfg = mn_ai::transformer::TransformerConfig::tiny(32);
-                    let mut model = mn_ai::transformer::TransformerModel::new(cfg, 42)
-                        .map_err(|e| (1, e))?;
+                    let mut model =
+                        mn_ai::transformer::TransformerModel::new(cfg, 42).map_err(|e| (1, e))?;
                     let tokens = [1usize, 3, 5, 7, 9, 11, 2, 4];
                     let targets = [3usize, 5, 7, 9, 11, 2, 4, 6];
                     let adam = mn_gpu::optim::AdamWConfig {
@@ -495,8 +495,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                         vec![3.0f32, 6.0, 9.0, 12.0],
                         vec![4.0f32, 8.0, 12.0, 16.0],
                     ];
-                    let comms = mn_ai::ddp::TcpRingCollective::spawn_ring(4)
-                        .map_err(|e| (1, e))?;
+                    let comms = mn_ai::ddp::TcpRingCollective::spawn_ring(4).map_err(|e| (1, e))?;
                     let reducer = mn_ai::ddp::BucketedReducer::new(2);
                     let synced: Vec<Vec<f32>> = std::thread::scope(|s| {
                         let hs: Vec<_> = comms
@@ -593,14 +592,21 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     ),
                 )
             })?;
-            let formatted = frontend::format_source(&source, target)
-                .map_err(|e| {
-                    if error_format_json {
-                        (1, mn_core::diagnostics::render_json(&source, &path.display().to_string(), &e, &lang))
-                    } else {
-                        (1, format!("{}: {}", e.code, e.detail))
-                    }
-                })?;
+            let formatted = frontend::format_source(&source, target).map_err(|e| {
+                if error_format_json {
+                    (
+                        1,
+                        mn_core::diagnostics::render_json(
+                            &source,
+                            &path.display().to_string(),
+                            &e,
+                            &lang,
+                        ),
+                    )
+                } else {
+                    (1, format!("{}: {}", e.code, e.detail))
+                }
+            })?;
             if check_only {
                 if formatted != source {
                     return Err((1, "formatting differs".into()));
@@ -849,8 +855,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     let prog = sources
                         .parse(source, |m| project::read(dir, m))
                         .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
-                    let checked =
-                        engine::validate(&prog).map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+                    let checked = engine::validate(&prog)
+                        .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
                     let key = mn_cache::hir_content_hash(&checked);
                     writeln!(std::io::stdout(), "{key}").map_err(|e| (2, e.to_string()))?;
                     Ok(())
@@ -1270,8 +1276,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             if matches!(command, "compile" | "build") || vm {
                 if command == "build" && use_cache {
                     let key = mn_cache::hir_content_hash(&checked);
-                    let store =
-                        mn_cache::CacheStore::open(directory.join(".mn-cache")).map_err(|e| (1, e))?;
+                    let store = mn_cache::CacheStore::open(directory.join(".mn-cache"))
+                        .map_err(|e| (1, e))?;
                     let bytes = if let Some(hit) = store.get(&key).map_err(|e| (1, e))? {
                         writeln!(std::io::stdout(), "cache hit {key}")
                             .map_err(|e| (2, e.to_string()))?;

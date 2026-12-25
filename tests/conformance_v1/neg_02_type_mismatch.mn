@@ -1,0 +1,4 @@
+// EXPECT_ERR: E_TYPE
+fn main() {
+    let x: i64 = "nope";
+}

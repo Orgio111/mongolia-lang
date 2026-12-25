@@ -29,10 +29,16 @@ pub struct BucketedReducer {
 
 impl BucketedReducer {
     pub fn new(bucket_elems: usize) -> Self {
-        Self { bucket_elems: bucket_elems.max(1) }
+        Self {
+            bucket_elems: bucket_elems.max(1),
+        }
     }
 
-    pub fn reduce_mean<C: Collective>(&self, comm: &mut C, tensors: &mut [Vec<f32>]) -> Result<usize, String> {
+    pub fn reduce_mean<C: Collective>(
+        &self,
+        comm: &mut C,
+        tensors: &mut [Vec<f32>],
+    ) -> Result<usize, String> {
         let mut flat = Vec::new();
         let mut ranges = Vec::with_capacity(tensors.len());
         for t in tensors.iter() {
@@ -91,7 +97,12 @@ impl TcpRingCollective {
         let mut comms = Vec::with_capacity(world_size);
         for (rank, send_right, h) in handles {
             let recv_left = h.join().map_err(|_| "tcp ring accept panicked")??;
-            comms.push(Self { rank, world: world_size, send_right, recv_left });
+            comms.push(Self {
+                rank,
+                world: world_size,
+                send_right,
+                recv_left,
+            });
         }
         Ok(comms)
     }
@@ -102,12 +113,16 @@ fn write_f32_slice(stream: &mut TcpStream, data: &[f32]) -> Result<(), String> {
     for &v in data {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
-    stream.write_all(&bytes).map_err(|e| format!("tcp send: {e}"))
+    stream
+        .write_all(&bytes)
+        .map_err(|e| format!("tcp send: {e}"))
 }
 
 fn read_f32_slice(stream: &mut TcpStream, len: usize) -> Result<Vec<f32>, String> {
     let mut bytes = vec![0u8; len * 4];
-    stream.read_exact(&mut bytes).map_err(|e| format!("tcp recv: {e}"))?;
+    stream
+        .read_exact(&mut bytes)
+        .map_err(|e| format!("tcp recv: {e}"))?;
     let mut out = Vec::with_capacity(len);
     for &chunk in bytes.as_chunks::<4>().0 {
         out.push(f32::from_le_bytes(chunk));
@@ -116,8 +131,12 @@ fn read_f32_slice(stream: &mut TcpStream, len: usize) -> Result<Vec<f32>, String
 }
 
 impl Collective for TcpRingCollective {
-    fn rank(&self) -> usize { self.rank }
-    fn world_size(&self) -> usize { self.world }
+    fn rank(&self) -> usize {
+        self.rank
+    }
+    fn world_size(&self) -> usize {
+        self.world
+    }
 
     /// Exact deterministic ring gather-reduce-broadcast so every rank ends bit-identical.
     fn allreduce_sum(&mut self, buf: &mut [f32]) -> Result<(), String> {

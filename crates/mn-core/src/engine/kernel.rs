@@ -47,7 +47,10 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
 
         let mut wgsl_params = Vec::new();
         for (idx, (p, t)) in f.params.iter().enumerate() {
-            wgsl_params.push(format!("@group(0) @binding({idx}) var<storage, read> {p}: array<{}>;", wgsl_scalar(t)));
+            wgsl_params.push(format!(
+                "@group(0) @binding({idx}) var<storage, read> {p}: array<{}>;",
+                wgsl_scalar(t)
+            ));
         }
         let mut gpu_wgsl_ir = String::new();
         let _ = writeln!(gpu_wgsl_ir, "// Portable WGSL tile kernel `{}`", f.name);

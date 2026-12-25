@@ -29,7 +29,10 @@ impl StoredVec {
             KvPrecision::Int8 => {
                 let mx = x.iter().fold(0.0f32, |a, &v| a.max(v.abs()));
                 let scale = if mx > 0.0 { mx / 127.0 } else { 1.0 };
-                let q = x.iter().map(|&v| (v / scale).round().clamp(-127.0, 127.0) as i8).collect();
+                let q = x
+                    .iter()
+                    .map(|&v| (v / scale).round().clamp(-127.0, 127.0) as i8)
+                    .collect();
                 Self::Int8 { q, scale }
             }
         }
@@ -91,7 +94,14 @@ impl PagedKvCache {
         }
     }
 
-    pub fn append(&mut self, seq_id: usize, layer: usize, pos: usize, k: &[f32], v: &[f32]) -> Result<(), String> {
+    pub fn append(
+        &mut self,
+        seq_id: usize,
+        layer: usize,
+        pos: usize,
+        k: &[f32],
+        v: &[f32],
+    ) -> Result<(), String> {
         if layer >= self.n_layers || k.len() != self.kv_dim || v.len() != self.kv_dim {
             return Err("PagedKvCache append invalid args".into());
         }
@@ -99,7 +109,10 @@ impl PagedKvCache {
         let slot = pos % self.page_tokens;
         let table = self.tables.entry((seq_id, layer)).or_default();
         while table.len() <= logical_page {
-            let pid = self.free_pages.pop().ok_or("PagedKvCache out of physical pages")?;
+            let pid = self
+                .free_pages
+                .pop()
+                .ok_or("PagedKvCache out of physical pages")?;
             table.push(pid);
         }
         let pid = table[logical_page];
@@ -110,15 +123,27 @@ impl PagedKvCache {
         Ok(())
     }
 
-    pub fn fetch_all(&self, seq_id: usize, layer: usize, up_to_len: usize) -> Result<(Vec<f32>, Vec<f32>), String> {
-        let table = self.tables.get(&(seq_id, layer)).ok_or("missing KV page table")?;
+    pub fn fetch_all(
+        &self,
+        seq_id: usize,
+        layer: usize,
+        up_to_len: usize,
+    ) -> Result<(Vec<f32>, Vec<f32>), String> {
+        let table = self
+            .tables
+            .get(&(seq_id, layer))
+            .ok_or("missing KV page table")?;
         let mut ks = Vec::with_capacity(up_to_len * self.kv_dim);
         let mut vs = Vec::with_capacity(up_to_len * self.kv_dim);
         for pos in 0..up_to_len {
             let pid = *table.get(pos / self.page_tokens).ok_or("missing KV page")?;
             let slot = pos % self.page_tokens;
-            let k = self.pages[pid].keys[slot].as_ref().ok_or("empty KV key slot")?;
-            let v = self.pages[pid].vals[slot].as_ref().ok_or("empty KV val slot")?;
+            let k = self.pages[pid].keys[slot]
+                .as_ref()
+                .ok_or("empty KV key slot")?;
+            let v = self.pages[pid].vals[slot]
+                .as_ref()
+                .ok_or("empty KV val slot")?;
             ks.extend_from_slice(&k.decode());
             vs.extend_from_slice(&v.decode());
         }

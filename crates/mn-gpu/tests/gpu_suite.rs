@@ -26,7 +26,10 @@ use mn_gpu::{
 };
 
 fn dot64(a: &[f32], b: &[f32]) -> f64 {
-    a.iter().zip(b).map(|(&x, &y)| f64::from(x) * f64::from(y)).sum()
+    a.iter()
+        .zip(b)
+        .map(|(&x, &y)| f64::from(x) * f64::from(y))
+        .sum()
 }
 
 #[test]
@@ -39,7 +42,10 @@ fn allocator_slab_reuse_pinned_staging_and_oom_guard() {
     let b3 = pool.alloc_on_stream(256, 0).unwrap();
     let b4 = pool.alloc_on_stream(256, 0).unwrap();
     // 4 * 256 == 1024 -> next alloc triggers OOM guard
-    assert!(matches!(pool.alloc_on_stream(256, 0), Err(GpuError::OutOfMemory { .. })));
+    assert!(matches!(
+        pool.alloc_on_stream(256, 0),
+        Err(GpuError::OutOfMemory { .. })
+    ));
     assert_eq!(pool.telemetry().oom_events, 1);
 
     // Free b2 and reallocate -> exact slab reuse (total_allocs unchanged!)
@@ -66,9 +72,15 @@ fn resident_training_zero_realloc_and_minimal_syncs() {
     let mut trainer = GpuResidentTrainer::new(4, 8, 6, 4 * 1024 * 1024).unwrap();
     let x: Vec<f32> = (0..32).map(|i| (i as f32 * 0.1).sin()).collect();
     let targets = [0usize, 2, 4, 1];
-    let cfg = AdamWConfig { lr: 0.05, ..Default::default() };
+    let cfg = AdamWConfig {
+        lr: 0.05,
+        ..Default::default()
+    };
 
-    let l0 = trainer.train_step(&x, &targets, &cfg, true).unwrap().unwrap();
+    let l0 = trainer
+        .train_step(&x, &targets, &cfg, true)
+        .unwrap()
+        .unwrap();
     let allocs_after_warmup = trainer.telemetry().total_allocs;
     let mut l_last = l0;
     for step in 1..20 {
@@ -78,7 +90,10 @@ fn resident_training_zero_realloc_and_minimal_syncs() {
         }
     }
     let tel = trainer.telemetry();
-    assert_eq!(tel.total_allocs, allocs_after_warmup, "steady state must not allocate");
+    assert_eq!(
+        tel.total_allocs, allocs_after_warmup,
+        "steady state must not allocate"
+    );
     assert!(tel.slab_reuses >= 19);
     assert_eq!(trainer.transfers.h2d_count, 20);
     assert_eq!(trainer.transfers.d2h_count, 1 + 4); // step 0 + steps 5, 10, 15, 19
@@ -99,21 +114,37 @@ fn all_six_backward_kernels_match_f64_finite_diff() {
     assert!((dbias[0] - 0.6).abs() < 1e-5 && (dbias[1] - 0.2).abs() < 1e-5);
     let mm_loss = |aa: &[f32], bb: &[f32]| -> f64 {
         let mut c = vec![0.0f32; m * n];
-        for i in 0..m { for p in 0..k { for j in 0..n { c[i * n + j] += aa[i * k + p] * bb[p * n + j]; } } }
+        for i in 0..m {
+            for p in 0..k {
+                for j in 0..n {
+                    c[i * n + j] += aa[i * k + p] * bb[p * n + j];
+                }
+            }
+        }
         dot64(&c, &upstream)
     };
     for i in 0..a.len() {
         let (mut ap, mut am) = (a.clone(), a.clone());
-        ap[i] += eps; am[i] -= eps;
+        ap[i] += eps;
+        am[i] -= eps;
         let fd = ((mm_loss(&ap, &b) - mm_loss(&am, &b)) / (2.0 * f64::from(eps))) as f32;
         max_err = max_err.max((fd - da[i]).abs());
-        assert!((fd - da[i]).abs() < 2e-3, "matmul da[{i}]: {fd} vs {}", da[i]);
+        assert!(
+            (fd - da[i]).abs() < 2e-3,
+            "matmul da[{i}]: {fd} vs {}",
+            da[i]
+        );
     }
     for i in 0..b.len() {
         let (mut bp, mut bm) = (b.clone(), b.clone());
-        bp[i] += eps; bm[i] -= eps;
+        bp[i] += eps;
+        bm[i] -= eps;
         let fd = ((mm_loss(&a, &bp) - mm_loss(&a, &bm)) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - db[i]).abs() < 2e-3, "matmul db[{i}]: {fd} vs {}", db[i]);
+        assert!(
+            (fd - db[i]).abs() < 2e-3,
+            "matmul db[{i}]: {fd} vs {}",
+            db[i]
+        );
     }
 
     // 2. RMSNorm backward
@@ -123,19 +154,29 @@ fn all_six_backward_kernels_match_f64_finite_diff() {
     let (dx, dg) = rmsnorm_backward(&x, &gamma, &dy, 2, 4, 1e-5).unwrap();
     for i in 0..x.len() {
         let (mut xp, mut xm) = (x.clone(), x.clone());
-        xp[i] += eps; xm[i] -= eps;
+        xp[i] += eps;
+        xm[i] -= eps;
         let lp = dot64(&rmsnorm_forward(&xp, &gamma, 2, 4, 1e-5).unwrap(), &dy);
         let lm = dot64(&rmsnorm_forward(&xm, &gamma, 2, 4, 1e-5).unwrap(), &dy);
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - dx[i]).abs() < 3e-3, "rmsnorm dx[{i}]: {fd} vs {}", dx[i]);
+        assert!(
+            (fd - dx[i]).abs() < 3e-3,
+            "rmsnorm dx[{i}]: {fd} vs {}",
+            dx[i]
+        );
     }
     for i in 0..gamma.len() {
         let (mut gp, mut gm) = (gamma.clone(), gamma.clone());
-        gp[i] += eps; gm[i] -= eps;
+        gp[i] += eps;
+        gm[i] -= eps;
         let lp = dot64(&rmsnorm_forward(&x, &gp, 2, 4, 1e-5).unwrap(), &dy);
         let lm = dot64(&rmsnorm_forward(&x, &gm, 2, 4, 1e-5).unwrap(), &dy);
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - dg[i]).abs() < 3e-3, "rmsnorm dg[{i}]: {fd} vs {}", dg[i]);
+        assert!(
+            (fd - dg[i]).abs() < 3e-3,
+            "rmsnorm dg[{i}]: {fd} vs {}",
+            dg[i]
+        );
     }
 
     // 3. RoPE backward
@@ -146,50 +187,114 @@ fn all_six_backward_kernels_match_f64_finite_diff() {
     let (drq, drk) = rope_backward(&drq_out, &drk_out, 2, 2, 1, 2, 3, 10000.0, 2.0).unwrap();
     for i in 0..rq.len() {
         let (mut qp, mut qm) = (rq.clone(), rq.clone());
-        qp[i] += eps; qm[i] -= eps;
-        let lp = dot64(&rope_apply(&qp, 2, 2, 2, 3, 10000.0, 2.0, false).unwrap(), &drq_out);
-        let lm = dot64(&rope_apply(&qm, 2, 2, 2, 3, 10000.0, 2.0, false).unwrap(), &drq_out);
+        qp[i] += eps;
+        qm[i] -= eps;
+        let lp = dot64(
+            &rope_apply(&qp, 2, 2, 2, 3, 10000.0, 2.0, false).unwrap(),
+            &drq_out,
+        );
+        let lm = dot64(
+            &rope_apply(&qm, 2, 2, 2, 3, 10000.0, 2.0, false).unwrap(),
+            &drq_out,
+        );
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - drq[i]).abs() < 2e-3, "rope drq[{i}]: {fd} vs {}", drq[i]);
+        assert!(
+            (fd - drq[i]).abs() < 2e-3,
+            "rope drq[{i}]: {fd} vs {}",
+            drq[i]
+        );
     }
     for i in 0..rk.len() {
         let (mut kp, mut km) = (rk.clone(), rk.clone());
-        kp[i] += eps; km[i] -= eps;
-        let lp = dot64(&rope_apply(&kp, 2, 1, 2, 3, 10000.0, 2.0, false).unwrap(), &drk_out);
-        let lm = dot64(&rope_apply(&km, 2, 1, 2, 3, 10000.0, 2.0, false).unwrap(), &drk_out);
+        kp[i] += eps;
+        km[i] -= eps;
+        let lp = dot64(
+            &rope_apply(&kp, 2, 1, 2, 3, 10000.0, 2.0, false).unwrap(),
+            &drk_out,
+        );
+        let lm = dot64(
+            &rope_apply(&km, 2, 1, 2, 3, 10000.0, 2.0, false).unwrap(),
+            &drk_out,
+        );
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - drk[i]).abs() < 2e-3, "rope drk[{i}]: {fd} vs {}", drk[i]);
+        assert!(
+            (fd - drk[i]).abs() < 2e-3,
+            "rope drk[{i}]: {fd} vs {}",
+            drk[i]
+        );
     }
 
     // 4. Flash causal attention backward (GQA: 2 q-heads, 1 kv-head, seq=3, dim=2)
     let (seq, nh, nkvh, hd) = (3, 2, 1, 2);
-    let q: Vec<f32> = (0..seq * nh * hd).map(|i| (i as f32 * 0.37).sin() * 0.5).collect();
-    let k: Vec<f32> = (0..seq * nkvh * hd).map(|i| (i as f32 * 0.53).cos() * 0.5).collect();
-    let v: Vec<f32> = (0..seq * nkvh * hd).map(|i| (i as f32 * 0.29).sin() * 0.5).collect();
-    let dout: Vec<f32> = (0..seq * nh * hd).map(|i| (i as f32 * 0.41).cos() * 0.5).collect();
+    let q: Vec<f32> = (0..seq * nh * hd)
+        .map(|i| (i as f32 * 0.37).sin() * 0.5)
+        .collect();
+    let k: Vec<f32> = (0..seq * nkvh * hd)
+        .map(|i| (i as f32 * 0.53).cos() * 0.5)
+        .collect();
+    let v: Vec<f32> = (0..seq * nkvh * hd)
+        .map(|i| (i as f32 * 0.29).sin() * 0.5)
+        .collect();
+    let dout: Vec<f32> = (0..seq * nh * hd)
+        .map(|i| (i as f32 * 0.41).cos() * 0.5)
+        .collect();
     let (o, lse) = flash_causal_attention_forward(&q, &k, &v, seq, nh, nkvh, hd).unwrap();
-    let (dq, dk, dv) = flash_causal_attention_backward(&q, &k, &v, &o, &lse, &dout, seq, nh, nkvh, hd).unwrap();
+    let (dq, dk, dv) =
+        flash_causal_attention_backward(&q, &k, &v, &o, &lse, &dout, seq, nh, nkvh, hd).unwrap();
     for i in 0..q.len() {
         let (mut qp, mut qm) = (q.clone(), q.clone());
-        qp[i] += eps; qm[i] -= eps;
-        let lp = dot64(&flash_causal_attention_forward(&qp, &k, &v, seq, nh, nkvh, hd).unwrap().0, &dout);
-        let lm = dot64(&flash_causal_attention_forward(&qm, &k, &v, seq, nh, nkvh, hd).unwrap().0, &dout);
+        qp[i] += eps;
+        qm[i] -= eps;
+        let lp = dot64(
+            &flash_causal_attention_forward(&qp, &k, &v, seq, nh, nkvh, hd)
+                .unwrap()
+                .0,
+            &dout,
+        );
+        let lm = dot64(
+            &flash_causal_attention_forward(&qm, &k, &v, seq, nh, nkvh, hd)
+                .unwrap()
+                .0,
+            &dout,
+        );
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
         assert!((fd - dq[i]).abs() < 3e-3, "attn dq[{i}]: {fd} vs {}", dq[i]);
     }
     for i in 0..k.len() {
         let (mut kp, mut km) = (k.clone(), k.clone());
-        kp[i] += eps; km[i] -= eps;
-        let lp = dot64(&flash_causal_attention_forward(&q, &kp, &v, seq, nh, nkvh, hd).unwrap().0, &dout);
-        let lm = dot64(&flash_causal_attention_forward(&q, &km, &v, seq, nh, nkvh, hd).unwrap().0, &dout);
+        kp[i] += eps;
+        km[i] -= eps;
+        let lp = dot64(
+            &flash_causal_attention_forward(&q, &kp, &v, seq, nh, nkvh, hd)
+                .unwrap()
+                .0,
+            &dout,
+        );
+        let lm = dot64(
+            &flash_causal_attention_forward(&q, &km, &v, seq, nh, nkvh, hd)
+                .unwrap()
+                .0,
+            &dout,
+        );
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
         assert!((fd - dk[i]).abs() < 3e-3, "attn dk[{i}]: {fd} vs {}", dk[i]);
     }
     for i in 0..v.len() {
         let (mut vp, mut vm) = (v.clone(), v.clone());
-        vp[i] += eps; vm[i] -= eps;
-        let lp = dot64(&flash_causal_attention_forward(&q, &k, &vp, seq, nh, nkvh, hd).unwrap().0, &dout);
-        let lm = dot64(&flash_causal_attention_forward(&q, &k, &vm, seq, nh, nkvh, hd).unwrap().0, &dout);
+        vp[i] += eps;
+        vm[i] -= eps;
+        let lp = dot64(
+            &flash_causal_attention_forward(&q, &k, &vp, seq, nh, nkvh, hd)
+                .unwrap()
+                .0,
+            &dout,
+        );
+        let lm = dot64(
+            &flash_causal_attention_forward(&q, &k, &vm, seq, nh, nkvh, hd)
+                .unwrap()
+                .0,
+            &dout,
+        );
         let fd = ((lp - lm) / (2.0 * f64::from(eps))) as f32;
         assert!((fd - dv[i]).abs() < 3e-3, "attn dv[{i}]: {fd} vs {}", dv[i]);
     }
@@ -201,13 +306,27 @@ fn all_six_backward_kernels_match_f64_finite_diff() {
     let (dg, du) = swiglu_backward(&gate, &up, &dsw).unwrap();
     for i in 0..gate.len() {
         let (mut gp, mut gm) = (gate.clone(), gate.clone());
-        gp[i] += eps; gm[i] -= eps;
-        let fd = ((dot64(&swiglu_forward(&gp, &up).unwrap(), &dsw) - dot64(&swiglu_forward(&gm, &up).unwrap(), &dsw)) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - dg[i]).abs() < 2e-3, "swiglu dg[{i}]: {fd} vs {}", dg[i]);
+        gp[i] += eps;
+        gm[i] -= eps;
+        let fd = ((dot64(&swiglu_forward(&gp, &up).unwrap(), &dsw)
+            - dot64(&swiglu_forward(&gm, &up).unwrap(), &dsw))
+            / (2.0 * f64::from(eps))) as f32;
+        assert!(
+            (fd - dg[i]).abs() < 2e-3,
+            "swiglu dg[{i}]: {fd} vs {}",
+            dg[i]
+        );
         let (mut up_p, mut up_m) = (up.clone(), up.clone());
-        up_p[i] += eps; up_m[i] -= eps;
-        let fdu = ((dot64(&swiglu_forward(&gate, &up_p).unwrap(), &dsw) - dot64(&swiglu_forward(&gate, &up_m).unwrap(), &dsw)) / (2.0 * f64::from(eps))) as f32;
-        assert!((fdu - du[i]).abs() < 2e-3, "swiglu du[{i}]: {fdu} vs {}", du[i]);
+        up_p[i] += eps;
+        up_m[i] -= eps;
+        let fdu = ((dot64(&swiglu_forward(&gate, &up_p).unwrap(), &dsw)
+            - dot64(&swiglu_forward(&gate, &up_m).unwrap(), &dsw))
+            / (2.0 * f64::from(eps))) as f32;
+        assert!(
+            (fdu - du[i]).abs() < 2e-3,
+            "swiglu du[{i}]: {fdu} vs {}",
+            du[i]
+        );
     }
 
     // 6. Fused Cross-Entropy backward
@@ -216,11 +335,20 @@ fn all_six_backward_kernels_match_f64_finite_diff() {
     let (_loss, dlogits) = fused_cross_entropy_forward_backward(&logits, &targets, 4).unwrap();
     for i in 0..logits.len() {
         let (mut lp, mut lm) = (logits.clone(), logits.clone());
-        lp[i] += eps; lm[i] -= eps;
-        let l1 = fused_cross_entropy_forward_backward(&lp, &targets, 4).unwrap().0 as f64;
-        let l0 = fused_cross_entropy_forward_backward(&lm, &targets, 4).unwrap().0 as f64;
+        lp[i] += eps;
+        lm[i] -= eps;
+        let l1 = fused_cross_entropy_forward_backward(&lp, &targets, 4)
+            .unwrap()
+            .0 as f64;
+        let l0 = fused_cross_entropy_forward_backward(&lm, &targets, 4)
+            .unwrap()
+            .0 as f64;
         let fd = ((l1 - l0) / (2.0 * f64::from(eps))) as f32;
-        assert!((fd - dlogits[i]).abs() < 2e-3, "ce dlogits[{i}]: {fd} vs {}", dlogits[i]);
+        assert!(
+            (fd - dlogits[i]).abs() < 2e-3,
+            "ce dlogits[{i}]: {fd} vs {}",
+            dlogits[i]
+        );
     }
     let _ = max_err;
 }
@@ -240,7 +368,11 @@ fn fused_adamw_mask_clip_and_accumulation() {
     // Zero gradient with wd_mask=[true, false] proves decay applies ONLY to index 0.
     let mut m = vec![0.0f32; 2];
     let mut v = vec![0.0f32; 2];
-    let cfg = AdamWConfig { lr: 0.1, weight_decay: 0.5, ..Default::default() };
+    let cfg = AdamWConfig {
+        lr: 0.1,
+        weight_decay: 0.5,
+        ..Default::default()
+    };
     fused_adamw_step(&mut w, &[0.0, 0.0], &mut m, &mut v, &[true, false], 1, &cfg).unwrap();
     assert!((w[0] - 0.95).abs() < 1e-5);
     assert!((w[1] - 1.0).abs() < 1e-6);
@@ -256,7 +388,8 @@ fn backends_conformance_shaders_and_capability_negotiation() {
 
     for be in [&cuda as &dyn GpuBackend, &vk, &wg] {
         let shader = be.emit_matmul_shader(Precision::Bf16).unwrap();
-        be.verify_shader(&shader).unwrap_or_else(|e| panic!("{} shader invalid: {e}", be.name()));
+        be.verify_shader(&shader)
+            .unwrap_or_else(|e| panic!("{} shader invalid: {e}", be.name()));
     }
     verify_ptx(&emit_bitnet158_ptx()).unwrap();
 
@@ -267,23 +400,54 @@ fn backends_conformance_shaders_and_capability_negotiation() {
     assert_eq!(out_vk, out_wg);
 
     // Epilogue verification
-    let tc = gemm_tensor_core(&a, &b, 16, 16, 16, TcPrecision::Tf32, Epilogue::BiasSilu, Some(&[0.1; 16]), None).unwrap();
+    let tc = gemm_tensor_core(
+        &a,
+        &b,
+        16,
+        16,
+        16,
+        TcPrecision::Tf32,
+        Epilogue::BiasSilu,
+        Some(&[0.1; 16]),
+        None,
+    )
+    .unwrap();
     assert_eq!(tc.len(), 256);
 
     // Negotiation fallback rules
     let weak = GpuCapabilities {
-        hardware_present: false, bf16: false, fp16: false, tensor_cores: false,
-        subgroups: false, shared_mem_bytes: 4096, async_copy: false, persistent_mem: true,
-        int8_dp4a: false, ternary_unpack: true,
+        hardware_present: false,
+        bf16: false,
+        fp16: false,
+        tensor_cores: false,
+        subgroups: false,
+        shared_mem_bytes: 4096,
+        async_copy: false,
+        persistent_mem: true,
+        int8_dp4a: false,
+        ternary_unpack: true,
     };
-    assert_eq!(negotiate_precision_and_kernel(&weak, Precision::Bf16), (Precision::Fp32, KernelPath::PortableSimdFallback));
+    assert_eq!(
+        negotiate_precision_and_kernel(&weak, Precision::Bf16),
+        (Precision::Fp32, KernelPath::PortableSimdFallback)
+    );
 
     let strong = GpuCapabilities {
-        hardware_present: true, bf16: true, fp16: true, tensor_cores: true,
-        subgroups: true, shared_mem_bytes: 49152, async_copy: true, persistent_mem: true,
-        int8_dp4a: true, ternary_unpack: true,
+        hardware_present: true,
+        bf16: true,
+        fp16: true,
+        tensor_cores: true,
+        subgroups: true,
+        shared_mem_bytes: 49152,
+        async_copy: true,
+        persistent_mem: true,
+        int8_dp4a: true,
+        ternary_unpack: true,
     };
-    assert_eq!(negotiate_precision_and_kernel(&strong, Precision::Bf16), (Precision::Bf16, KernelPath::TensorCoreMma));
+    assert_eq!(
+        negotiate_precision_and_kernel(&strong, Precision::Bf16),
+        (Precision::Bf16, KernelPath::TensorCoreMma)
+    );
 }
 
 #[test]
@@ -292,7 +456,11 @@ fn emit_real_gpu_profile_artifacts() {
     assert_eq!(metrics.allocs_after_step1, 0);
     assert!(metrics.slab_reuses >= 10);
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent().unwrap().parent().unwrap().join("benchmarks/gpu");
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("benchmarks/gpu");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("gpu_profile_metrics.json"), metrics.to_json()).unwrap();
     std::fs::write(root.join("GPU_BENCHMARK_REPORT.md"), metrics.to_markdown()).unwrap();

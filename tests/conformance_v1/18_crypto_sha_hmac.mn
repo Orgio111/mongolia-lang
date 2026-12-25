@@ -1,0 +1,5 @@
+import std::crypto as c;
+fn main() {
+    print(c::hash_sha256("abc"));
+    print(c::mac_sha256("Jefe", "what do ya want for nothing?"));
+}

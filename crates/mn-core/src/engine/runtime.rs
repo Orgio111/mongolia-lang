@@ -906,16 +906,13 @@ impl<'ast> Machine<'_, 'ast> {
                 if let Some(v) = matched_val {
                     Ok(v)
                 } else {
-                    let wild = arms
-                        .iter()
-                        .find(|a| a.segments.is_none())
-                        .ok_or_else(|| {
-                            error(
-                                &expr.span,
-                                "E_EXHAUSTIVE",
-                                "match_bits requires a wildcard '_' fallback arm",
-                            )
-                        })?;
+                    let wild = arms.iter().find(|a| a.segments.is_none()).ok_or_else(|| {
+                        error(
+                            &expr.span,
+                            "E_EXHAUSTIVE",
+                            "match_bits requires a wildcard '_' fallback arm",
+                        )
+                    })?;
                     self.eval(&wild.body, env, depth + 1)
                 }
             }

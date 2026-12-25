@@ -181,7 +181,9 @@ fn write_canonical_stmts(out: &mut String, stmts: &[Statement], indent: usize) {
         }
         match &stmt.end {
             End::Each(id) => writeln!(out, "{pad}each {id}").expect("String writer"),
-            End::Bind(slot, ann) => writeln!(out, "{pad}bind {slot} {ann:?}").expect("String writer"),
+            End::Bind(slot, ann) => {
+                writeln!(out, "{pad}bind {slot} {ann:?}").expect("String writer")
+            }
             End::AssignTo(slot) => writeln!(out, "{pad}assign {slot}").expect("String writer"),
             End::TryBind(slot, ann) => {
                 writeln!(out, "{pad}trybind {slot} {ann:?}").expect("String writer")

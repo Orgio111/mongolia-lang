@@ -70,7 +70,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mn-ai"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-cache",
  "mn-core",
@@ -80,18 +80,18 @@ dependencies = [
 
 [[package]]
 name = "mn-backend-openvino"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 
 [[package]]
 name = "mn-cache"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-core",
 ]
 
 [[package]]
 name = "mn-cli"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-ai",
  "mn-cache",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "mn-core"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "unicode-ident",
@@ -115,14 +115,14 @@ dependencies = [
 
 [[package]]
 name = "mn-ffi"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-core",
 ]
 
 [[package]]
 name = "mn-gpu"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-core",
  "mn-ir",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "mn-ir"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-cache",
  "mn-core",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "mn-lsp"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "crossbeam-channel",
  "lsp-server",
@@ -148,21 +148,21 @@ dependencies = [
 
 [[package]]
 name = "mn-pkg"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-core",
 ]
 
 [[package]]
 name = "mn-train"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-core",
 ]
 
 [[package]]
 name = "mn-verify"
-version = "0.4.0-dev.3"
+version = "1.0.0"
 dependencies = [
  "mn-core",
 ]

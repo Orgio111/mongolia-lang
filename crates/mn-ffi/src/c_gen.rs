@@ -53,8 +53,14 @@ pub fn generate_header(module: &FfiModule) -> Result<String, String> {
     let _ = writeln!(out, "#ifdef __cplusplus");
     let _ = writeln!(out, "extern \"C\" {{");
     let _ = writeln!(out, "#endif\n");
-    let _ = writeln!(out, "typedef struct {{ const uint8_t* ptr; int64_t len; }} mn_slice_u8_t;");
-    let _ = writeln!(out, "typedef struct {{ const int64_t* ptr; int64_t len; }} mn_slice_i64_t;\n");
+    let _ = writeln!(
+        out,
+        "typedef struct {{ const uint8_t* ptr; int64_t len; }} mn_slice_u8_t;"
+    );
+    let _ = writeln!(
+        out,
+        "typedef struct {{ const int64_t* ptr; int64_t len; }} mn_slice_i64_t;\n"
+    );
     for st in &module.repr_c_structs {
         let _ = writeln!(out, "typedef struct {{");
         for (fname, fty) in &st.fields {

@@ -57,7 +57,12 @@ pub fn unpack_5trit(packed: &[u8], count: usize) -> Result<Vec<i8>, String> {
 }
 
 /// Quantize FP32 row-major matrix `[rows, cols]` to BitNet 1.58-bit 5-trit/byte packed format.
-pub fn quantize_bitnet_5trit(w: &[f32], rows: usize, cols: usize, eps: f32) -> Result<PackedBitNet5, String> {
+pub fn quantize_bitnet_5trit(
+    w: &[f32],
+    rows: usize,
+    cols: usize,
+    eps: f32,
+) -> Result<PackedBitNet5, String> {
     if w.len() != rows * cols {
         return Err("bitnet shape mismatch".into());
     }
@@ -167,13 +172,20 @@ pub struct BitNetBenchReport {
     pub ternary_avx2_ms: f64,
 }
 
-pub fn benchmark_bitnet_vs_bf16(rows: usize, cols: usize, iters: usize) -> Result<BitNetBenchReport, String> {
-    let w: Vec<f32> = (0..rows * cols).map(|i| ((i * 29) % 19) as f32 * 0.1 - 0.9).collect();
+pub fn benchmark_bitnet_vs_bf16(
+    rows: usize,
+    cols: usize,
+    iters: usize,
+) -> Result<BitNetBenchReport, String> {
+    let w: Vec<f32> = (0..rows * cols)
+        .map(|i| ((i * 29) % 19) as f32 * 0.1 - 0.9)
+        .collect();
     let x: Vec<f32> = (0..cols).map(|i| (i as f32 * 0.07).sin()).collect();
     let feats = detect(Duration::from_secs(1)).features;
 
     let w_bf16 = quantize_bf16(&w);
-    let (p4, s4) = mn_core::simd::quantize_ternary_packed(&w, rows, cols).map_err(|e| e.to_string())?;
+    let (p4, s4) =
+        mn_core::simd::quantize_ternary_packed(&w, rows, cols).map_err(|e| e.to_string())?;
     let p5 = quantize_bitnet_5trit(&w, rows, cols, 1e-6)?;
 
     let t0 = Instant::now();

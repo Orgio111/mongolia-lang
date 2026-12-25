@@ -18,7 +18,12 @@ pub struct AffineInt8 {
     pub block_size: usize,
 }
 
-pub fn quant_metrics(orig: &[f32], deq: &[f32], orig_bytes: usize, quant_bytes: usize) -> QuantMetrics {
+pub fn quant_metrics(
+    orig: &[f32],
+    deq: &[f32],
+    orig_bytes: usize,
+    quant_bytes: usize,
+) -> QuantMetrics {
     let mut sig = 0.0f64;
     let mut err = 0.0f64;
     let mut max_abs = 0.0f64;
@@ -29,7 +34,11 @@ pub fn quant_metrics(orig: &[f32], deq: &[f32], orig_bytes: usize, quant_bytes: 
         max_abs = max_abs.max(diff.abs());
     }
     let mse = err / orig.len().max(1) as f64;
-    let sqnr_db = if err > 0.0 { 10.0 * (sig / err).log10() } else { 120.0 };
+    let sqnr_db = if err > 0.0 {
+        10.0 * (sig / err).log10()
+    } else {
+        120.0
+    };
     QuantMetrics {
         mse,
         max_abs_err: max_abs,
@@ -55,7 +64,12 @@ pub fn quantize_affine_i8(x: &[f32], block_size: usize) -> AffineInt8 {
             codes.push(q);
         }
     }
-    AffineInt8 { codes, scales, zero_points, block_size: bs }
+    AffineInt8 {
+        codes,
+        scales,
+        zero_points,
+        block_size: bs,
+    }
 }
 
 pub fn dequantize_affine_i8(q: &AffineInt8) -> Vec<f32> {

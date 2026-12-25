@@ -27,7 +27,12 @@ impl CheckpointState {
         buf.extend_from_slice(&self.rng_state.to_le_bytes());
         buf.extend_from_slice(&self.lr.to_le_bytes());
         buf.extend_from_slice(&(self.weights.len() as u64).to_le_bytes());
-        for &x in self.weights.iter().chain(self.m.iter()).chain(self.v.iter()) {
+        for &x in self
+            .weights
+            .iter()
+            .chain(self.m.iter())
+            .chain(self.v.iter())
+        {
             buf.extend_from_slice(&x.to_le_bytes());
         }
         let digest = mn_cache::sha256::sha256_bytes(&buf);
@@ -64,7 +69,14 @@ impl CheckpointState {
         let weights = read_vec();
         let m = read_vec();
         let v = read_vec();
-        Ok(Self { step, rng_state, lr, weights, m, v })
+        Ok(Self {
+            step,
+            rng_state,
+            lr,
+            weights,
+            m,
+            v,
+        })
     }
 
     pub fn save_atomic(&self, path: &Path) -> Result<(), String> {

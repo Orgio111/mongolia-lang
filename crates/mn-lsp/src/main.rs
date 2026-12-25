@@ -286,7 +286,10 @@ fn parse_type_text(ttext: &str) -> frontend::Type {
                 }
             }
         }
-        let (r, c) = (dims.first().copied().unwrap_or(0), dims.get(1).copied().unwrap_or(0));
+        let (r, c) = (
+            dims.first().copied().unwrap_or(0),
+            dims.get(1).copied().unwrap_or(0),
+        );
         if inner.starts_with("bf16") || inner.starts_with("бф16") {
             return frontend::Type::TensorBF16(r, c);
         } else if inner.starts_with("f16") || inner.starts_with("бодит16") {
@@ -434,12 +437,18 @@ fn local_binding_type(s: &str, tokens: &[frontend::Token], target: &str) -> Opti
                 j += 1;
             }
             if matches!(tokens.get(j).map(|t| &t.kind), Some(TokenKind::Word(n)) if n == target)
-                && matches!(tokens.get(j + 1).map(|t| &t.kind), Some(TokenKind::Symbol(':')))
+                && matches!(
+                    tokens.get(j + 1).map(|t| &t.kind),
+                    Some(TokenKind::Symbol(':'))
+                )
             {
                 let mut k = j + 2;
                 let mut ttext = String::new();
                 while k < tokens.len()
-                    && !matches!(tokens[k].kind, TokenKind::Symbol('=') | TokenKind::Symbol(';'))
+                    && !matches!(
+                        tokens[k].kind,
+                        TokenKind::Symbol('=') | TokenKind::Symbol(';')
+                    )
                 {
                     ttext.push_str(&s[tokens[k].span.start..tokens[k].span.end]);
                     k += 1;
@@ -503,10 +512,40 @@ fn query(method: &str, s: &str, p: &Value, u: bool) -> Option<Value> {
             .map(|t| json!({"label":&s[t.span.start..t.span.end],"kind":3}))
             .collect();
         for kw in [
-            "fn", "функц", "let", "хувьсагч", "mut", "өөрчлөгдөх", "return", "буцаах",
-            "if", "хэрэв", "else", "үгүйбол", "while", "зуур", "for", "бүр", "loop", "давтах",
-            "struct", "бүтэц", "enum", "тоочилт", "trait", "шинж", "impl", "хэрэгжүүлэх",
-            "import", "импорт", "Tensor", "Тензор", "print", "хэвлэх", "grad", "уламжлал",
+            "fn",
+            "функц",
+            "let",
+            "хувьсагч",
+            "mut",
+            "өөрчлөгдөх",
+            "return",
+            "буцаах",
+            "if",
+            "хэрэв",
+            "else",
+            "үгүйбол",
+            "while",
+            "зуур",
+            "for",
+            "бүр",
+            "loop",
+            "давтах",
+            "struct",
+            "бүтэц",
+            "enum",
+            "тоочилт",
+            "trait",
+            "шинж",
+            "impl",
+            "хэрэгжүүлэх",
+            "import",
+            "импорт",
+            "Tensor",
+            "Тензор",
+            "print",
+            "хэвлэх",
+            "grad",
+            "уламжлал",
         ] {
             items.push(json!({"label": kw, "kind": 14}));
         }

@@ -29,9 +29,20 @@ pub enum SsaOp {
     Copy(ValId),
     Neg(ValId),
     Not(ValId),
-    Binary { op: char, lhs: ValId, rhs: ValId },
-    Call { callee: String, args: Vec<ValId> },
-    TensorNew { rows: usize, cols: usize, elems: Vec<ValId> },
+    Binary {
+        op: char,
+        lhs: ValId,
+        rhs: ValId,
+    },
+    Call {
+        callee: String,
+        args: Vec<ValId>,
+    },
+    TensorNew {
+        rows: usize,
+        cols: usize,
+        elems: Vec<ValId>,
+    },
     Print(ValId),
 }
 
@@ -53,7 +64,11 @@ pub struct SsaInst {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Terminator {
     Jump(BlockId),
-    Branch { cond: ValId, then_bb: BlockId, else_bb: BlockId },
+    Branch {
+        cond: ValId,
+        then_bb: BlockId,
+        else_bb: BlockId,
+    },
     Return(Option<ValId>),
     Unreachable,
 }
@@ -140,15 +155,30 @@ impl Builder {
 
     fn lower_expr(&mut self, expr: &HirExpr) -> (ValId, HirType) {
         match expr {
-            HirExpr::Int(v) => (self.emit(HirType::I64, Effect::Pure, SsaOp::ConstInt(*v)), HirType::I64),
-            HirExpr::FloatBits(b) => (self.emit(HirType::F64, Effect::Pure, SsaOp::ConstFloatBits(*b)), HirType::F64),
-            HirExpr::Bool(b) => (self.emit(HirType::Bool, Effect::Pure, SsaOp::ConstBool(*b)), HirType::Bool),
-            HirExpr::Str(s) => (self.emit(HirType::Str, Effect::Pure, SsaOp::ConstStr(s.clone())), HirType::Str),
+            HirExpr::Int(v) => (
+                self.emit(HirType::I64, Effect::Pure, SsaOp::ConstInt(*v)),
+                HirType::I64,
+            ),
+            HirExpr::FloatBits(b) => (
+                self.emit(HirType::F64, Effect::Pure, SsaOp::ConstFloatBits(*b)),
+                HirType::F64,
+            ),
+            HirExpr::Bool(b) => (
+                self.emit(HirType::Bool, Effect::Pure, SsaOp::ConstBool(*b)),
+                HirType::Bool,
+            ),
+            HirExpr::Str(s) => (
+                self.emit(HirType::Str, Effect::Pure, SsaOp::ConstStr(s.clone())),
+                HirType::Str,
+            ),
             HirExpr::Var(n) => {
                 if let Some((v, ty)) = self.vars.get(n) {
                     (*v, ty.clone())
                 } else {
-                    (self.emit(HirType::I64, Effect::Memory, SsaOp::ConstInt(0)), HirType::I64)
+                    (
+                        self.emit(HirType::I64, Effect::Memory, SsaOp::ConstInt(0)),
+                        HirType::I64,
+                    )
                 }
             }
             HirExpr::Neg(x) => {
@@ -157,7 +187,10 @@ impl Builder {
             }
             HirExpr::Not(x) => {
                 let (v, _) = self.lower_expr(x);
-                (self.emit(HirType::Bool, Effect::Pure, SsaOp::Not(v)), HirType::Bool)
+                (
+                    self.emit(HirType::Bool, Effect::Pure, SsaOp::Not(v)),
+                    HirType::Bool,
+                )
             }
             HirExpr::Binary(op, l, r) => {
                 let (lv, lt) = self.lower_expr(l);
@@ -166,17 +199,42 @@ impl Builder {
                     '<' | '>' | '=' | '!' | '&' | '|' => HirType::Bool,
                     '@' => match (&lt, &rt) {
                         (HirType::Tensor { rows, .. }, HirType::Tensor { cols, dtype, .. }) => {
-                            HirType::Tensor { rows: *rows, cols: *cols, dtype: dtype.clone() }
+                            HirType::Tensor {
+                                rows: *rows,
+                                cols: *cols,
+                                dtype: dtype.clone(),
+                            }
                         }
                         _ => HirType::TensorDyn,
                     },
                     _ => lt,
                 };
-                (self.emit(ty.clone(), Effect::Pure, SsaOp::Binary { op: *op, lhs: lv, rhs: rv }), ty)
+                (
+                    self.emit(
+                        ty.clone(),
+                        Effect::Pure,
+                        SsaOp::Binary {
+                            op: *op,
+                            lhs: lv,
+                            rhs: rv,
+                        },
+                    ),
+                    ty,
+                )
             }
             HirExpr::Call(callee, args) => {
                 let vals = args.iter().map(|a| self.lower_expr(a).0).collect();
-                (self.emit(HirType::I64, Effect::Call, SsaOp::Call { callee: callee.clone(), args: vals }), HirType::I64)
+                (
+                    self.emit(
+                        HirType::I64,
+                        Effect::Call,
+                        SsaOp::Call {
+                            callee: callee.clone(),
+                            args: vals,
+                        },
+                    ),
+                    HirType::I64,
+                )
             }
             HirExpr::TensorLit(rows) => {
                 let r = rows.len();
@@ -187,8 +245,23 @@ impl Builder {
                         elems.push(self.lower_expr(e).0);
                     }
                 }
-                let ty = HirType::Tensor { rows: r, cols: c, dtype: "f64".into() };
-                (self.emit(ty.clone(), Effect::Pure, SsaOp::TensorNew { rows: r, cols: c, elems }), ty)
+                let ty = HirType::Tensor {
+                    rows: r,
+                    cols: c,
+                    dtype: "f64".into(),
+                };
+                (
+                    self.emit(
+                        ty.clone(),
+                        Effect::Pure,
+                        SsaOp::TensorNew {
+                            rows: r,
+                            cols: c,
+                            elems,
+                        },
+                    ),
+                    ty,
+                )
             }
         }
     }
@@ -219,14 +292,22 @@ impl Builder {
                 HirStmt::Expr(e) => {
                     let _ = self.lower_expr(e);
                 }
-                HirStmt::If { cond, then_body, else_body } => {
+                HirStmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
                     let (cv, _) = self.lower_expr(cond);
                     let entry_bb = BlockId(self.current);
                     let saved = self.vars.clone();
                     let then_bb = self.new_block();
                     let else_bb = self.new_block();
                     let merge_bb = self.new_block();
-                    self.blocks[entry_bb.0].term = Terminator::Branch { cond: cv, then_bb, else_bb };
+                    self.blocks[entry_bb.0].term = Terminator::Branch {
+                        cond: cv,
+                        then_bb,
+                        else_bb,
+                    };
                     self.add_edge(entry_bb, then_bb);
                     self.add_edge(entry_bb, else_bb);
 
@@ -284,7 +365,11 @@ impl Builder {
 
                     self.current = hdr_bb.0;
                     let (cv, _) = self.lower_expr(cond);
-                    self.blocks[hdr_bb.0].term = Terminator::Branch { cond: cv, then_bb: body_bb, else_bb: exit_bb };
+                    self.blocks[hdr_bb.0].term = Terminator::Branch {
+                        cond: cv,
+                        then_bb: body_bb,
+                        else_bb: exit_bb,
+                    };
                     self.add_edge(hdr_bb, body_bb);
                     self.add_edge(hdr_bb, exit_bb);
 
@@ -366,7 +451,9 @@ pub fn compute_dominators(f: &SsaFn) -> Vec<Option<usize>> {
         stack.push((bb, true));
         match f.blocks[bb].term {
             Terminator::Jump(t) => stack.push((t.0, false)),
-            Terminator::Branch { then_bb, else_bb, .. } => {
+            Terminator::Branch {
+                then_bb, else_bb, ..
+            } => {
                 stack.push((else_bb.0, false));
                 stack.push((then_bb.0, false));
             }
@@ -381,17 +468,18 @@ pub fn compute_dominators(f: &SsaFn) -> Vec<Option<usize>> {
     let mut idom: Vec<Option<usize>> = vec![None; n];
     idom[0] = Some(0);
 
-    let intersect = |mut b1: usize, mut b2: usize, idom: &[Option<usize>], rpo: &[usize]| -> usize {
-        while b1 != b2 {
-            while rpo[b1] > rpo[b2] {
-                b1 = idom[b1].unwrap_or(0);
+    let intersect =
+        |mut b1: usize, mut b2: usize, idom: &[Option<usize>], rpo: &[usize]| -> usize {
+            while b1 != b2 {
+                while rpo[b1] > rpo[b2] {
+                    b1 = idom[b1].unwrap_or(0);
+                }
+                while rpo[b2] > rpo[b1] {
+                    b2 = idom[b2].unwrap_or(0);
+                }
             }
-            while rpo[b2] > rpo[b1] {
-                b2 = idom[b2].unwrap_or(0);
-            }
-        }
-        b1
-    };
+            b1
+        };
 
     let mut changed = true;
     while changed {
@@ -432,11 +520,24 @@ pub fn emit_ssa(module: &SsaModule) -> String {
             .map(|(v, n, t)| format!("%{}:{} /*{n}*/", v.0, t.format_canon()))
             .collect::<Vec<_>>()
             .join(", ");
-        let _ = writeln!(out, "func @{}({params}) -> {} {{", f.name, f.result.format_canon());
+        let _ = writeln!(
+            out,
+            "func @{}({params}) -> {} {{",
+            f.name,
+            f.result.format_canon()
+        );
         let idom = compute_dominators(f);
         for bb in &f.blocks {
-            let preds = bb.preds.iter().map(|p| format!("bb{}", p.0)).collect::<Vec<_>>().join(",");
-            let dom = idom.get(bb.id.0).and_then(|d| *d).map_or("unreach".into(), |d| format!("bb{d}"));
+            let preds = bb
+                .preds
+                .iter()
+                .map(|p| format!("bb{}", p.0))
+                .collect::<Vec<_>>()
+                .join(",");
+            let dom = idom
+                .get(bb.id.0)
+                .and_then(|d| *d)
+                .map_or("unreach".into(), |d| format!("bb{d}"));
             let _ = writeln!(out, "  bb{}: ; preds=[{preds}] idom={dom}", bb.id.0);
             for phi in &bb.phis {
                 let inc = phi
@@ -445,11 +546,22 @@ pub fn emit_ssa(module: &SsaModule) -> String {
                     .map(|(p, v)| format!("[bb{}, %{}]", p.0, v.0))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let _ = writeln!(out, "    %{} = phi {} {inc}", phi.dst.0, phi.ty.format_canon());
+                let _ = writeln!(
+                    out,
+                    "    %{} = phi {} {inc}",
+                    phi.dst.0,
+                    phi.ty.format_canon()
+                );
             }
             for inst in &bb.insts {
                 let lhs = inst.dst.map_or(String::new(), |d| format!("%{} = ", d.0));
-                let _ = writeln!(out, "    {lhs}{:?} : {} [{:?}]", inst.op, inst.ty.format_canon(), inst.effect);
+                let _ = writeln!(
+                    out,
+                    "    {lhs}{:?} : {} [{:?}]",
+                    inst.op,
+                    inst.ty.format_canon(),
+                    inst.effect
+                );
             }
             let _ = writeln!(out, "    {:?}", bb.term);
         }

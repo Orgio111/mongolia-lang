@@ -7,7 +7,8 @@ use mn_core::{
 
 fn run_both(src: &str) -> String {
     let mut sources = Sources::default();
-    let program = sources.parse(src.to_owned(), |_| Err("unexpected file read".into()))
+    let program = sources
+        .parse(src.to_owned(), |_| Err("unexpected file read".into()))
         .unwrap_or_else(|e| panic!("parse failed: {} {}\n{}", e.code, e.detail, src));
     let interp_out = engine::run(&program)
         .unwrap_or_else(|e| panic!("interpret failed: {} {}", e.code, e.detail));
@@ -16,7 +17,8 @@ fn run_both(src: &str) -> String {
         .unwrap_or_else(|e| panic!("compile failed: {} {}", e.code, e.detail));
     let bytes = image.encode().expect("encode mnbc 18");
     let decoded = Executable::decode(&bytes).expect("decode mnbc 18");
-    let (vm_out, _) = decoded.execute(Default::default())
+    let (vm_out, _) = decoded
+        .execute(Default::default())
         .unwrap_or_else(|e| panic!("vm failed: {} {}", e.error.code, e.error.detail));
     assert_eq!(interp_out, vm_out, "AST interpreter != MNBC VM output");
     interp_out

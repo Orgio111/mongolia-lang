@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "source_date_epoch": 1700000000,
+  "entry_count": 49,
+  "tar_gz_name": "mn-1.0.0-x86_64-unknown-linux-gnu.tar.gz",
+  "tar_gz_bytes": 4715515,
+  "tar_gz_sha256": "b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b",
+  "zip_name": "mn-1.0.0-x86_64-unknown-linux-gnu.zip",
+  "zip_bytes": 4759271,
+  "zip_sha256": "cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d",
+  "sha256sums_sha256": "92fa3f9ac010da650d09d0a93aa4e1bf2689ef2b3a77c84984aa1513b5c662b1",
+  "pubkey_hex": "cea268e0b5ecf06c6efc8d8406ffcae681268041c6ac4c98791657959cb12140",
+  "signature_verified": true,
+  "provenance_sha256": "9c06f13da2983cc2618ea74eedaf0e52cb2769c5d58419031923bf1be04fa0ee",
+  "build_a_tar_gz_sha256": "b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b",
+  "build_b_tar_gz_sha256": "b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b",
+  "build_a_zip_sha256": "cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d",
+  "build_b_zip_sha256": "cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d",
+  "equal": true
+}

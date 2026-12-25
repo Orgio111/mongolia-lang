@@ -53,9 +53,10 @@
 - [VERIFIED] `mn release keygen/sign/verify/sbom` (SPDX 2.3, CycloneDX 1.5, SLSA v1.0), `inventory.py --root-only && check_sbom.py` exit 0 (`32` production packages, `44` notices), `clippy -D warnings` 0 warnings, `cargo test --workspace --offline` 100% pass
 
 ### Phase 6 — Mongolia v1.0 Release Qualification & Final Mongolian Report
-- [NEXT] Coordinated `v1.0.0` version bump + SBOM regeneration + v1.0.0 self-host fixed-point rebuild
-- [NEXT] `docs/SPEC_v1.0.md`, `docs/COMPATIBILITY.md`, `tests/conformance_v1/` (25+ bilingual tests)
-- [NEXT] `.github/workflows/release.yml` + `scripts/release/build_v1_release.py` (double-build SHA-256 match + Ed25519 signature check)
-- [NEXT] `scripts/qualify_v1.sh` -> `benchmarks/v1_qualification.json` + `benchmarks/V1_QUALIFICATION.md`
-- [NEXT] Complete docs (`README.md`, `GETTING_STARTED.md`, `COMPILER_ARCHITECTURE.md`, `GPU_GUIDE.md`, `AI_ENGINE_GUIDE.md`, `ECOSYSTEM_GUIDE.md`, `RELEASE_NOTES_v1.0.md`) + `scripts/verify_doc_snippets.py`
-- [NEXT] Final full verification sweep, `MORNING_REPORT.md` (100% Mongolian), final commit on `feat/mn-v1-overnight`
+- [VERIFIED] Coordinated `v1.0.0` version bump (`Cargo.toml`, `Cargo.lock`, `selfhost/`, `wit_gen.rs`, `selfhost_qualification.rs`, `VERSIONING.md`, `SPEC.md`) + `release/SBOM.spdx.json` & `release/SBOM.cdx.json` (`check_sbom.py` exit 0)
+- [VERIFIED] `v1.0.0` self-hosting fixed-point rebuild (`Stage-1 == Stage-2 == Stage-3 == Build B == 3718d372ddf67bc54747f94c2f9c6b086dcdf3961e10f7bb59abc75326fd1305`, `1347560` bytes, static zero-libc ELF64) + `verify_independence.sh` + `test_no_cargo_env.sh` (`mn 1.0.0 (self-hosted)`)
+- [VERIFIED] `docs/SPEC_v1.0.md`, `docs/COMPATIBILITY.md`, `docs/DECISIONS.md` (`D-010`), `tests/conformance_v1/` (`20` positive + `6` negative passed on both interpreter & VM in `0.36s`)
+- [VERIFIED] `.github/workflows/release.yml` + `scripts/release/build_v1_release.py --verify-reproducible` (`build_A == build_B`, Ed25519 verified, `tar.gz` `4715515` B `b15d3f1f...`, `zip` `4759271` B `cd6eefef...`)
+- [VERIFIED] `scripts/qualify_v1.sh` -> `benchmarks/v1_qualification.json` + `benchmarks/V1_QUALIFICATION.md` (SIMD `1.53x`, BitNet `9.14x` / `0.185ms` vs `0.433ms`, Transformer `3.5445 -> 0.0006`, QLoRA `7.74x`, SQNR `50.53dB`)
+- [VERIFIED] Production docs (`README.md`, `CHANGELOG.md`, `docs/{GETTING_STARTED,COMPILER_ARCHITECTURE,GPU_GUIDE,AI_ENGINE_GUIDE,ECOSYSTEM_GUIDE,RELEASE_NOTES_v1.0}.md`) + `scripts/verify_doc_snippets.py` (`11/11` fenced `mn` blocks verified)
+- [VERIFIED] Final Gate 6 sweep & strictly Mongolian `MORNING_REPORT.md` committed cleanly on `feat/mn-v1-overnight`

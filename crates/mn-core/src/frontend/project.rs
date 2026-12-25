@@ -152,8 +152,11 @@ impl Sources {
                     "std::ai::structured" => {
                         include_str!("../../../../std/ai/structured.mn").into()
                     }
-                    "std::ai::baml" => include_str!("../../../../std/ai/structured.mn")
-                        .replacen("module std::ai::structured;", "module std::ai::baml;", 1),
+                    "std::ai::baml" => include_str!("../../../../std/ai/structured.mn").replacen(
+                        "module std::ai::structured;",
+                        "module std::ai::baml;",
+                        1,
+                    ),
                     "std::ai::transformer" => {
                         include_str!("../../../../std/ai/transformer.mn").into()
                     }
@@ -338,9 +341,7 @@ fn resolve_statements(
                     },
                 );
             }
-            Stmt::PlacedLet {
-                name, ty, expr, ..
-            } => {
+            Stmt::PlacedLet { name, ty, expr, .. } => {
                 if let Some(ann) = ty {
                     names.resolve(ann, module, expr.span)?;
                 }

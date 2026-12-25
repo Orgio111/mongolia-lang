@@ -1,0 +1,61 @@
+{
+  "version": "1.0.0",
+  "compiler_profile": {
+    "file": "/tmp/mn-qualify-hSgDFm.mn",
+    "functions": 2,
+    "mnbc_bytes": 519,
+    "lex_us": 98,
+    "parse_us": 123,
+    "typecheck_us": 22,
+    "ir_lower_us": 22,
+    "compile_mnbc_us": 54,
+    "exec_vm_us": 724
+  },
+  "compiler_bench": {
+    "file": "/tmp/mn-qualify-hSgDFm.mn",
+    "iters": 20,
+    "min_ms": 0.5469,
+    "mean_ms": 0.5909,
+    "ops_per_sec": 1692.43
+  },
+  "selfhost": {
+    "stage2_sha256": "3718d372ddf67bc54747f94c2f9c6b086dcdf3961e10f7bb59abc75326fd1305",
+    "stage3_sha256": "3718d372ddf67bc54747f94c2f9c6b086dcdf3961e10f7bb59abc75326fd1305",
+    "stage3_bytes": 1347560,
+    "equal": true
+  },
+  "simd_release": "SIMD GEMM 128x128x128: scalar=0.453ms avx2+fma=0.296ms speedup=1.53x",
+  "gpu_suite_note": "test resident_training_zero_realloc_and_minimal_syncs ... ok",
+  "ai_cli": {
+    "bitnet_bench": "rows=128 cols=256 bf16_bytes=65536 ternary_4trit_bytes=8704 ternary_5trit_bytes=7168 compression=9.14x bf16_ms=0.433 avx2_ternary_ms=0.185",
+    "train_demo_40": "steps=40 initial_loss=3.5445 final_loss=0.0006",
+    "ddp_verify": "ranks=4 tcp_ring_allreduce_equal=true mean=[2.5, 5.0, 7.5, 10.0]"
+  },
+  "ai_release_suite": {
+    "bitnet": "BitNet 1.58 (128x256): BF16=65536B 5-trit=7168B (9.14x smaller) bf16=0.412ms avx2_ternary=0.174ms",
+    "transformer": "Transformer convergence (12 tokens, 60 steps): 3.6434 -> 0.0002 (ckpt bytes: 15104 -> 1024)",
+    "qlora": "QLoRA NF4 compression=7.74x loss: 1.0725 -> 0.9911",
+    "quant_distill": "Quant SQNR=50.53dB | Distillation KL vs teacher: CE-only=0.8375 KD=0.2274"
+  },
+  "release_reproducibility": {
+    "version": "1.0.0",
+    "target": "x86_64-unknown-linux-gnu",
+    "source_date_epoch": 1700000000,
+    "entry_count": 49,
+    "tar_gz_name": "mn-1.0.0-x86_64-unknown-linux-gnu.tar.gz",
+    "tar_gz_bytes": 4715515,
+    "tar_gz_sha256": "b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b",
+    "zip_name": "mn-1.0.0-x86_64-unknown-linux-gnu.zip",
+    "zip_bytes": 4759271,
+    "zip_sha256": "cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d",
+    "sha256sums_sha256": "92fa3f9ac010da650d09d0a93aa4e1bf2689ef2b3a77c84984aa1513b5c662b1",
+    "pubkey_hex": "cea268e0b5ecf06c6efc8d8406ffcae681268041c6ac4c98791657959cb12140",
+    "signature_verified": true,
+    "provenance_sha256": "9c06f13da2983cc2618ea74eedaf0e52cb2769c5d58419031923bf1be04fa0ee",
+    "build_a_tar_gz_sha256": "b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b",
+    "build_b_tar_gz_sha256": "b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b",
+    "build_a_zip_sha256": "cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d",
+    "build_b_zip_sha256": "cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d",
+    "equal": true
+  }
+}

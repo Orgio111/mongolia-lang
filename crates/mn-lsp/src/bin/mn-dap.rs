@@ -56,7 +56,13 @@ impl DapState {
         out.flush()
     }
 
-    fn reply(&mut self, out: &mut impl Write, req_seq: i64, cmd: &str, body: Value) -> io::Result<()> {
+    fn reply(
+        &mut self,
+        out: &mut impl Write,
+        req_seq: i64,
+        cmd: &str,
+        body: Value,
+    ) -> io::Result<()> {
         self.send(
             out,
             json!({
@@ -69,7 +75,13 @@ impl DapState {
         )
     }
 
-    fn reply_err(&mut self, out: &mut impl Write, req_seq: i64, cmd: &str, message: &str) -> io::Result<()> {
+    fn reply_err(
+        &mut self,
+        out: &mut impl Write,
+        req_seq: i64,
+        cmd: &str,
+        message: &str,
+    ) -> io::Result<()> {
         self.send(
             out,
             json!({
@@ -96,7 +108,11 @@ impl DapState {
     fn finish_program(&mut self, out: &mut impl Write) -> io::Result<()> {
         if !self.output.is_empty() {
             let text = std::mem::take(&mut self.output);
-            self.event(out, "output", json!({ "category": "stdout", "output": text }))?;
+            self.event(
+                out,
+                "output",
+                json!({ "category": "stdout", "output": text }),
+            )?;
         }
         self.cursor = None;
         self.event(out, "terminated", json!({}))?;
@@ -126,11 +142,13 @@ fn read_dap_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
             }
         }
     }
-    let len = content_length.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing Content-Length"))?;
+    let len = content_length
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing Content-Length"))?;
     let mut body = vec![0u8; len];
     input.read_exact(&mut body)?;
-    let val = serde_json::from_slice(&body)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid DAP JSON: {e}")))?;
+    let val = serde_json::from_slice(&body).map_err(|e| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("invalid DAP JSON: {e}"))
+    })?;
     Ok(Some(val))
 }
 
@@ -170,7 +188,12 @@ fn main() -> io::Result<()> {
                         }
                     }
                 }
-                state.reply(&mut writer, req_seq, &cmd, json!({ "breakpoints": verified }))?;
+                state.reply(
+                    &mut writer,
+                    req_seq,
+                    &cmd,
+                    json!({ "breakpoints": verified }),
+                )?;
             }
             "launch" => {
                 let Some(path) = args["program"].as_str() else {
@@ -182,7 +205,12 @@ fn main() -> io::Result<()> {
                 let src = match std::fs::read_to_string(path) {
                     Ok(s) => s,
                     Err(e) => {
-                        state.reply_err(&mut writer, req_seq, &cmd, &format!("cannot read {path}: {e}"))?;
+                        state.reply_err(
+                            &mut writer,
+                            req_seq,
+                            &cmd,
+                            &format!("cannot read {path}: {e}"),
+                        )?;
                         continue;
                     }
                 };
@@ -191,7 +219,12 @@ fn main() -> io::Result<()> {
                 {
                     Ok(img) => img,
                     Err(e) => {
-                        state.reply_err(&mut writer, req_seq, &cmd, &format!("{}: {}", e.code, e.detail))?;
+                        state.reply_err(
+                            &mut writer,
+                            req_seq,
+                            &cmd,
+                            &format!("{}: {}", e.code, e.detail),
+                        )?;
                         continue;
                     }
                 };
@@ -219,7 +252,12 @@ fn main() -> io::Result<()> {
                         state.reply(&mut writer, req_seq, &cmd, json!({}))?;
                     }
                     Err(e) => {
-                        state.reply_err(&mut writer, req_seq, &cmd, &format!("{}: {}", e.error.code, e.error.detail))?;
+                        state.reply_err(
+                            &mut writer,
+                            req_seq,
+                            &cmd,
+                            &format!("{}: {}", e.error.code, e.error.detail),
+                        )?;
                     }
                 }
             }
@@ -247,7 +285,12 @@ fn main() -> io::Result<()> {
                 }
             }
             "threads" => {
-                state.reply(&mut writer, req_seq, &cmd, json!({ "threads": [{ "id": 1, "name": "main" }] }))?;
+                state.reply(
+                    &mut writer,
+                    req_seq,
+                    &cmd,
+                    json!({ "threads": [{ "id": 1, "name": "main" }] }),
+                )?;
             }
             "stackTrace" => {
                 let mut frames = Vec::new();
@@ -263,7 +306,12 @@ fn main() -> io::Result<()> {
                     }
                 }
                 let total = frames.len();
-                state.reply(&mut writer, req_seq, &cmd, json!({ "stackFrames": frames, "totalFrames": total }))?;
+                state.reply(
+                    &mut writer,
+                    req_seq,
+                    &cmd,
+                    json!({ "stackFrames": frames, "totalFrames": total }),
+                )?;
             }
             "scopes" => {
                 state.reply(
@@ -310,7 +358,12 @@ fn main() -> io::Result<()> {
                 }
             }
             "continue" => {
-                state.reply(&mut writer, req_seq, &cmd, json!({ "allThreadsContinued": true }))?;
+                state.reply(
+                    &mut writer,
+                    req_seq,
+                    &cmd,
+                    json!({ "allThreadsContinued": true }),
+                )?;
                 let next_start = state.cursor.map_or(0, |i| i + 1);
                 if let Some(bp_idx) = state.find_next_bp(next_start) {
                     state.cursor = Some(bp_idx);
@@ -328,7 +381,12 @@ fn main() -> io::Result<()> {
                 break;
             }
             _ => {
-                state.reply_err(&mut writer, req_seq, &cmd, &format!("unsupported DAP command: {cmd}"))?;
+                state.reply_err(
+                    &mut writer,
+                    req_seq,
+                    &cmd,
+                    &format!("unsupported DAP command: {cmd}"),
+                )?;
             }
         }
     }

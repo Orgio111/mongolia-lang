@@ -17,8 +17,12 @@ fn simd_gemm_f32_and_f64_match_scalar() {
     let f = detect(Duration::from_secs(2)).features;
     let scalar_f = CpuFeatures::default();
     for (m, k, n) in [(1, 1, 1), (3, 7, 5), (17, 23, 19), (32, 64, 32)] {
-        let a: Vec<f32> = (0..m * k).map(|i| ((i * 17) % 13) as f32 * 0.25 - 1.5).collect();
-        let b: Vec<f32> = (0..k * n).map(|i| ((i * 11) % 17) as f32 * 0.2 - 1.2).collect();
+        let a: Vec<f32> = (0..m * k)
+            .map(|i| ((i * 17) % 13) as f32 * 0.25 - 1.5)
+            .collect();
+        let b: Vec<f32> = (0..k * n)
+            .map(|i| ((i * 11) % 17) as f32 * 0.2 - 1.2)
+            .collect();
         let ref_c = gemm_f32_scalar(&a, &b, m, k, n).unwrap();
         let simd_c = gemm_f32_simd(&a, &b, m, k, n, &f).unwrap();
         assert!(
@@ -48,8 +52,18 @@ fn simd_elementwise_rmsnorm_softmax_and_ternary_match_scalar() {
     let b: Vec<f32> = (0..n).map(|i| (i as f32 * 0.07).cos()).collect();
     let gamma: Vec<f32> = (0..n).map(|i| 0.5 + (i % 7) as f32 * 0.1).collect();
 
-    assert!(max_err(&add_f32(&a, &b, &f).unwrap(), &add_f32(&a, &b, &sc).unwrap()) < 1e-6);
-    assert!(max_err(&mul_f32(&a, &b, &f).unwrap(), &mul_f32(&a, &b, &sc).unwrap()) < 1e-6);
+    assert!(
+        max_err(
+            &add_f32(&a, &b, &f).unwrap(),
+            &add_f32(&a, &b, &sc).unwrap()
+        ) < 1e-6
+    );
+    assert!(
+        max_err(
+            &mul_f32(&a, &b, &f).unwrap(),
+            &mul_f32(&a, &b, &sc).unwrap()
+        ) < 1e-6
+    );
     assert_eq!(silu_f32(&a, &f).len(), n);
     assert_eq!(gelu_f32(&a, &f).len(), n);
 
@@ -64,7 +78,9 @@ fn simd_elementwise_rmsnorm_softmax_and_ternary_match_scalar() {
 
     // BitNet 1.58 ternary AVX2 GEMV/GEMM parity
     let (rows, cols) = (32, 64);
-    let w: Vec<f32> = (0..rows * cols).map(|i| ((i * 29) % 19) as f32 - 9.0).collect();
+    let w: Vec<f32> = (0..rows * cols)
+        .map(|i| ((i * 29) % 19) as f32 - 9.0)
+        .collect();
     let (packed, scales) = quantize_ternary_packed(&w, rows, cols).unwrap();
     let x: Vec<f32> = (0..cols).map(|i| (i as f32 * 0.11).sin()).collect();
     let y_ref = matvec_ternary(&packed, &scales, rows, cols, &x).unwrap();

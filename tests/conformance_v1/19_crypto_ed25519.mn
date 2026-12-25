@@ -1,0 +1,9 @@
+import std::crypto as c;
+fn main() {
+    let sk = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    let pk = c::public_key(sk);
+    let sig = c::sign(sk, "");
+    print(pk);
+    print(c::verify(pk, "", sig));
+    print(c::verify(pk, "bad", sig));
+}

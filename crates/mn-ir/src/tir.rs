@@ -57,11 +57,32 @@ pub struct TensorDesc {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TirOp {
-    MatMul { lhs: String, rhs: String, out: String },
-    Elementwise { op: char, lhs: String, rhs: String, out: String },
-    Transfer { src: String, dst: String, from: Device, to: Device },
-    Alloc { tensor: TensorDesc },
-    TileKernel { name: String, tile: (usize, usize), device: Device, grad: GradMode },
+    MatMul {
+        lhs: String,
+        rhs: String,
+        out: String,
+    },
+    Elementwise {
+        op: char,
+        lhs: String,
+        rhs: String,
+        out: String,
+    },
+    Transfer {
+        src: String,
+        dst: String,
+        from: Device,
+        to: Device,
+    },
+    Alloc {
+        tensor: TensorDesc,
+    },
+    TileKernel {
+        name: String,
+        tile: (usize, usize),
+        device: Device,
+        grad: GradMode,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +112,10 @@ fn shape_of(ty: &HirType) -> Option<(Vec<Dim>, String)> {
         HirType::Tensor { rows, cols, dtype } => {
             Some((vec![Dim::Static(*rows), Dim::Static(*cols)], dtype.clone()))
         }
-        HirType::TensorDyn => Some((vec![Dim::Sym("M".into()), Dim::Sym("N".into())], "f64".into())),
+        HirType::TensorDyn => Some((
+            vec![Dim::Sym("M".into()), Dim::Sym("N".into())],
+            "f64".into(),
+        )),
         _ => None,
     }
 }
@@ -104,7 +128,11 @@ pub fn lower_tir(hir: &HirModule) -> TirModule {
 
     for f in &hir.functions {
         let grad = grad_for_attr(&f.ad_mode);
-        let default_dev = if f.tile.is_some() { Device::Cuda(0) } else { Device::Cpu };
+        let default_dev = if f.tile.is_some() {
+            Device::Cuda(0)
+        } else {
+            Device::Cpu
+        };
         if let Some((tm, tn)) = f.tile {
             ops.push(TirOp::TileKernel {
                 name: f.name.clone(),
@@ -119,7 +147,9 @@ pub fn lower_tir(hir: &HirModule) -> TirModule {
                     name: format!("{}::{pn}", f.name),
                     shape,
                     dtype,
-                    layout: f.tile.map_or(Layout::RowMajor, |(m, n)| Layout::Tiled(m, n)),
+                    layout: f
+                        .tile
+                        .map_or(Layout::RowMajor, |(m, n)| Layout::Tiled(m, n)),
                     device: default_dev,
                     grad,
                 };
@@ -130,7 +160,13 @@ pub fn lower_tir(hir: &HirModule) -> TirModule {
         let mut stack: Vec<&HirStmt> = f.body.iter().collect();
         while let Some(s) = stack.pop() {
             match s {
-                HirStmt::Let { name, ty, placement, expr, .. } => {
+                HirStmt::Let {
+                    name,
+                    ty,
+                    placement,
+                    expr,
+                    ..
+                } => {
                     let dev = device_for_placement(placement);
                     if let Some((shape, dtype)) = ty.as_ref().and_then(shape_of) {
                         let desc = TensorDesc {
@@ -164,7 +200,11 @@ pub fn lower_tir(hir: &HirModule) -> TirModule {
                     visit_expr(expr, &f.name, &mut ops, &mut matmul_idx);
                 }
                 HirStmt::Return(Some(expr)) => visit_expr(expr, &f.name, &mut ops, &mut matmul_idx),
-                HirStmt::If { cond, then_body, else_body } => {
+                HirStmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
                     visit_expr(cond, &f.name, &mut ops, &mut matmul_idx);
                     for st in then_body.iter().chain(else_body.iter()) {
                         stack.push(st);
@@ -195,14 +235,23 @@ fn visit_expr(e: &HirExpr, fn_name: &str, ops: &mut Vec<TirOp>, matmul_idx: &mut
         };
         let out = format!("{fn_name}::mm{matmul_idx}");
         *matmul_idx += 1;
-        ops.push(TirOp::MatMul { lhs: ln, rhs: rn, out });
+        ops.push(TirOp::MatMul {
+            lhs: ln,
+            rhs: rn,
+            out,
+        });
     }
 }
 
 pub fn emit_tir(tir: &TirModule) -> String {
     let mut out = String::from("mn.tir v1\n");
     for t in &tir.tensors {
-        let dims = t.shape.iter().map(Dim::format).collect::<Vec<_>>().join("x");
+        let dims = t
+            .shape
+            .iter()
+            .map(Dim::format)
+            .collect::<Vec<_>>()
+            .join("x");
         let _ = writeln!(
             out,
             "tensor %{} : {}[{}] layout={:?} device={:?} grad={:?}",
@@ -215,13 +264,23 @@ pub fn emit_tir(tir: &TirModule) -> String {
             TirOp::MatMul { lhs, rhs, out: o } => {
                 let _ = writeln!(out, "  %{o} = tir.matmul %{lhs}, %{rhs}");
             }
-            TirOp::Elementwise { op, lhs, rhs, out: o } => {
+            TirOp::Elementwise {
+                op,
+                lhs,
+                rhs,
+                out: o,
+            } => {
                 let _ = writeln!(out, "  %{o} = tir.elem({op}) %{lhs}, %{rhs}");
             }
             TirOp::Transfer { src, dst, from, to } => {
                 let _ = writeln!(out, "  %{dst} = tir.transfer %{src} {from:?} -> {to:?}");
             }
-            TirOp::TileKernel { name, tile, device, grad } => {
+            TirOp::TileKernel {
+                name,
+                tile,
+                device,
+                grad,
+            } => {
                 let _ = writeln!(
                     out,
                     "  tir.kernel @{name} tile=({}, {}) device={device:?} grad={grad:?}",

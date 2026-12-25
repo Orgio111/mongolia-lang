@@ -4,7 +4,10 @@ use mn_core::frontend;
 use mn_ir::{
     aot::{build_aot, compile_object_for_target, AotOptions, ArtifactKind},
     lower_hir,
-    pal::{detect_simd_dispatch, normalize_path, spawn_scoped, trap_mechanism, AbiLayout, MonotonicTimer},
+    pal::{
+        detect_simd_dispatch, normalize_path, spawn_scoped, trap_mechanism, AbiLayout,
+        MonotonicTimer,
+    },
     TargetTriple,
 };
 use std::path::Path;
@@ -54,7 +57,16 @@ fn native_linux_pal_qualification() {
         let src = "extern \"C\" fn mn_magic(x: i64) -> i64 { return x + 7; }\nfn main() {}";
         let hir = lower_hir(&frontend::parse(src).unwrap());
         let so = tmp.join("libpal_test.so");
-        build_aot(&hir, "pal.mn", &so, &AotOptions { kind: ArtifactKind::SharedLib, ..Default::default() }).unwrap();
+        build_aot(
+            &hir,
+            "pal.mn",
+            &so,
+            &AotOptions {
+                kind: ArtifactKind::SharedLib,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let lib = mn_ir::pal::DynLib::open(so.to_str().unwrap()).expect("dlopen AOT .so");
         let sym = lib.symbol("mn_magic").expect("dlsym mn_magic");
         let f: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(sym) };
@@ -91,12 +103,24 @@ fn cross_target_object_qualification_all_five_triples() {
                 assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 0x8664); // IMAGE_FILE_MACHINE_AMD64
             }
             TargetTriple::X86_64AppleDarwin => {
-                assert_eq!(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]), 0xFEEDFACF);
-                assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 0x01000007); // CPU_TYPE_X86_64
+                assert_eq!(
+                    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+                    0xFEEDFACF
+                );
+                assert_eq!(
+                    u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+                    0x01000007
+                ); // CPU_TYPE_X86_64
             }
             TargetTriple::Aarch64AppleDarwin => {
-                assert_eq!(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]), 0xFEEDFACF);
-                assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 0x0100000C); // CPU_TYPE_ARM64
+                assert_eq!(
+                    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+                    0xFEEDFACF
+                );
+                assert_eq!(
+                    u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+                    0x0100000C
+                ); // CPU_TYPE_ARM64
             }
         }
     }

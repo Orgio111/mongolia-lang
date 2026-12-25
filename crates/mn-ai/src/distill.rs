@@ -20,7 +20,8 @@ pub fn distill_loss_and_grad(
     alpha: f32,
 ) -> Result<(f32, Vec<f32>), String> {
     let steps = targets.len();
-    if steps == 0 || student_logits.len() != steps * vocab || teacher_logits.len() != steps * vocab {
+    if steps == 0 || student_logits.len() != steps * vocab || teacher_logits.len() != steps * vocab
+    {
         return Err("distill shape mismatch".into());
     }
     let t = f64::from(temperature.max(1e-3));

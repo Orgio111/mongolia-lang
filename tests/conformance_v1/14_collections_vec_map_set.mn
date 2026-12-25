@@ -1,0 +1,13 @@
+import std::collections as c;
+import std::error as e;
+fn main() {
+    let mut v = c::vector([1, 2]);
+    v = c::push(v, 3);
+    print(c::sum(v));
+    let mut m = c::map();
+    m = c::put(m, 7, 42);
+    print(e::unwrap_or(c::lookup(m, 7), 0));
+    let mut s = c::set();
+    s = c::insert(s, 5);
+    print(c::contains(s, 5));
+}

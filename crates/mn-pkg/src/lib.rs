@@ -10,6 +10,8 @@ pub mod semver;
 
 pub use lockfile::{hash_package_dir, LockedPackage, Lockfile};
 pub use manifest::{DepSpec, Manifest, PackageMeta};
-pub use ops::{pkg_add, pkg_build, pkg_init, pkg_publish_local, pkg_remove, pkg_update, pkg_verify};
+pub use ops::{
+    pkg_add, pkg_build, pkg_init, pkg_publish_local, pkg_remove, pkg_update, pkg_verify,
+};
 pub use registry::RegistryEntry;
 pub use semver::{resolve_all, resolve_best, Version, VersionReq};

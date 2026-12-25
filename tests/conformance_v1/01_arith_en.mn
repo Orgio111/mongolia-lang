@@ -1,0 +1,8 @@
+fn main() {
+    let a: i64 = 19;
+    let b: i64 = 23;
+    print(a + b);
+    print(b - a);
+    print(a * 2);
+    print(42 / 6);
+}

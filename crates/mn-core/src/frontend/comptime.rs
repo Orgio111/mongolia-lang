@@ -272,6 +272,9 @@ fn eval_binary(op: char, l: ComptimeVal, r: ComptimeVal, span: Span) -> Result<C
             'n' => Ok(ComptimeVal::Bool(a != b)),
             _ => Err(c_err(span, format!("unsupported comptime bool op '{op}'"))),
         },
-        _ => Err(c_err(span, "mismatched operand types in comptime expression")),
+        _ => Err(c_err(
+            span,
+            "mismatched operand types in comptime expression",
+        )),
     }
 }

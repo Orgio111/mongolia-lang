@@ -5,8 +5,7 @@ use super::checker::{infer, require_type};
 use super::hir::{Block, End, Node, Op, Statement};
 use super::{error, Signatures};
 use crate::frontend::{
-    BitMatchArm, BitSegment, Builtin, Error, Expr, MatchValueArm, Span, Type,
-    ValuePattern,
+    BitMatchArm, BitSegment, Builtin, Error, Expr, MatchValueArm, Span, Type, ValuePattern,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -65,7 +64,13 @@ pub(super) fn lower_match_value<'a>(
 ) -> Result<(Op, Type), Error> {
     let mut s_ops = Vec::new();
     let s_ty = infer(
-        scrutinee, env, signatures, requests, moved, &mut s_ops, depth + 1,
+        scrutinee,
+        env,
+        signatures,
+        requests,
+        moved,
+        &mut s_ops,
+        depth + 1,
     )?;
     if !matches!(s_ty, Type::OptionI64 | Type::ResultI64) {
         return Err(error(
@@ -316,7 +321,13 @@ pub(super) fn lower_match_bits<'a>(
 ) -> Result<(Op, Type), Error> {
     let mut s_ops = Vec::new();
     let s_ty = infer(
-        scrutinee, env, signatures, requests, moved, &mut s_ops, depth + 1,
+        scrutinee,
+        env,
+        signatures,
+        requests,
+        moved,
+        &mut s_ops,
+        depth + 1,
     )?;
     if s_ty != Type::VectorU8 {
         return Err(error(
@@ -333,10 +344,7 @@ pub(super) fn lower_match_bits<'a>(
         ));
     };
     let wildcard_arm = &arms[wildcard_idx];
-    let pattern_arms: Vec<&BitMatchArm> = arms
-        .iter()
-        .filter(|a| a.segments.is_some())
-        .collect();
+    let pattern_arms: Vec<&BitMatchArm> = arms.iter().filter(|a| a.segments.is_some()).collect();
 
     let scrut_slot = push_bind(preamble, next_slot, s_ops, scrutinee.span)?;
 

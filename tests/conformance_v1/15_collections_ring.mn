@@ -1,0 +1,10 @@
+import std::collections::ring as r;
+fn main() {
+    let mut rb = r::new_ring(2);
+    rb = r::ring_push(rb, 10);
+    rb = r::ring_push(rb, 20);
+    rb = r::ring_push(rb, 30);
+    print(r::ring_len(rb));
+    print(r::ring_get(rb, 0));
+    print(r::ring_get(rb, 1));
+}

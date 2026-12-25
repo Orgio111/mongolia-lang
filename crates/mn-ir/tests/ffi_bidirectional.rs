@@ -65,7 +65,11 @@ int main(void) {
         ])
         .output()
         .unwrap();
-    assert!(st.status.success(), "gcc caller failed: {}", String::from_utf8_lossy(&st.stderr));
+    assert!(
+        st.status.success(),
+        "gcc caller failed: {}",
+        String::from_utf8_lossy(&st.stderr)
+    );
     let out1 = Command::new(&caller_bin).output().unwrap();
     assert!(out1.status.success());
     assert_eq!(String::from_utf8_lossy(&out1.stdout), "C_CALLS_MN=49\n");
@@ -79,10 +83,20 @@ int main(void) {
     .unwrap();
     let c_so = dir.join("libchost.so");
     let st2 = Command::new("gcc")
-        .args(["-shared", "-fPIC", c_lib.to_str().unwrap(), "-o", c_so.to_str().unwrap()])
+        .args([
+            "-shared",
+            "-fPIC",
+            c_lib.to_str().unwrap(),
+            "-o",
+            c_so.to_str().unwrap(),
+        ])
         .output()
         .unwrap();
-    assert!(st2.status.success(), "gcc libchost failed: {}", String::from_utf8_lossy(&st2.stderr));
+    assert!(
+        st2.status.success(),
+        "gcc libchost failed: {}",
+        String::from_utf8_lossy(&st2.stderr)
+    );
 
     let mn_app_src = r#"
 extern "C" fn c_scale_add(x: i64, y: i64) -> i64;
@@ -107,7 +121,11 @@ fn main() {
     )
     .expect("build mn_calls_c");
     let out2 = Command::new(&mn_bin).output().unwrap();
-    assert!(out2.status.success(), "mn_calls_c failed: {}", String::from_utf8_lossy(&out2.stderr));
+    assert!(
+        out2.status.success(),
+        "mn_calls_c failed: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&out2.stdout), "42\n");
 
     let _ = fs::remove_dir_all(&dir);

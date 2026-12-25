@@ -85,8 +85,14 @@ pub fn gemm_tensor_core(
         return Err(GpuError::ShapeMismatch("residual length != M*N".into()));
     }
 
-    let aq: Vec<f32> = a.iter().map(|&v| round_tc_precision(v, precision)).collect();
-    let bq: Vec<f32> = b.iter().map(|&v| round_tc_precision(v, precision)).collect();
+    let aq: Vec<f32> = a
+        .iter()
+        .map(|&v| round_tc_precision(v, precision))
+        .collect();
+    let bq: Vec<f32> = b
+        .iter()
+        .map(|&v| round_tc_precision(v, precision))
+        .collect();
     let feats = detect(Duration::from_secs(1)).features;
     let mut c = gemm_f32_simd(&aq, &bq, m, k, n, &feats)
         .map_err(|e| GpuError::ShapeMismatch(e.to_string()))?;

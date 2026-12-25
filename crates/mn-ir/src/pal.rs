@@ -100,9 +100,7 @@ pub fn temp_artifact_path(name: &str) -> PathBuf {
 }
 
 /// Execute `N` scoped worker closures concurrently and collect results in order.
-pub fn spawn_scoped<T: Send>(
-    jobs: Vec<Box<dyn FnOnce() -> T + Send>>,
-) -> Vec<T> {
+pub fn spawn_scoped<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send>>) -> Vec<T> {
     std::thread::scope(|s| {
         let handles: Vec<_> = jobs.into_iter().map(|job| s.spawn(job)).collect();
         handles
@@ -144,8 +142,12 @@ pub fn detect_simd_dispatch() -> SimdDispatch {
 /// Signal / trap boundary contract description per target.
 pub fn trap_mechanism(t: TargetTriple) -> &'static str {
     match t {
-        TargetTriple::X86_64LinuxGnu | TargetTriple::Aarch64LinuxGnu => "POSIX sigaction (SIGFPE/SIGILL/SIGSEGV)",
-        TargetTriple::X86_64AppleDarwin | TargetTriple::Aarch64AppleDarwin => "Mach/POSIX sigaction (SIGTRAP/SIGILL)",
+        TargetTriple::X86_64LinuxGnu | TargetTriple::Aarch64LinuxGnu => {
+            "POSIX sigaction (SIGFPE/SIGILL/SIGSEGV)"
+        }
+        TargetTriple::X86_64AppleDarwin | TargetTriple::Aarch64AppleDarwin => {
+            "Mach/POSIX sigaction (SIGTRAP/SIGILL)"
+        }
         TargetTriple::X86_64WindowsMsvc => "Win32 Structured Exception Handling (SEH)",
     }
 }
@@ -226,16 +228,18 @@ impl WwxBuffer {
             ptr::copy_nonoverlapping(code.as_ptr(), ptr as *mut u8, code.len());
         }
         // SAFETY: transition strictly from RW to RX (W^X).
-        let rc = unsafe {
-            unix_sys::mprotect(ptr, len, unix_sys::PROT_READ | unix_sys::PROT_EXEC)
-        };
+        let rc = unsafe { unix_sys::mprotect(ptr, len, unix_sys::PROT_READ | unix_sys::PROT_EXEC) };
         if rc != 0 {
             unsafe {
                 unix_sys::munmap(ptr, len);
             }
             return Err("mprotect RX transition failed".into());
         }
-        Ok(Self { ptr, len, executable: true })
+        Ok(Self {
+            ptr,
+            len,
+            executable: true,
+        })
     }
 
     pub fn as_ptr(&self) -> *const u8 {

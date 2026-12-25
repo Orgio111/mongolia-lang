@@ -117,8 +117,7 @@ pub(super) fn lower_body(
         0,
         function.span,
     )?;
-    if function.meta.ad_attr == Some(crate::frontend::AdAttr::NoGrad)
-        && requests.len() > req_before
+    if function.meta.ad_attr == Some(crate::frontend::AdAttr::NoGrad) && requests.len() > req_before
     {
         return Err(error(
             &function.span,
@@ -948,8 +947,9 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
         }
         (LitVal::Int(v), Type::I4) => {
             let val = if neg {
-                v.checked_neg()
-                    .ok_or_else(|| error(span, "E_CAST_RANGE", format!("literal {v} out of range")))?
+                v.checked_neg().ok_or_else(|| {
+                    error(span, "E_CAST_RANGE", format!("literal {v} out of range"))
+                })?
             } else {
                 v
             };
@@ -963,8 +963,9 @@ fn validate_literal_range(expr: &Expr, expected: &Type, span: &Span) -> Result<(
         }
         (LitVal::Int(v), Type::Trit) => {
             let val = if neg {
-                v.checked_neg()
-                    .ok_or_else(|| error(span, "E_CAST_RANGE", format!("literal {v} out of range")))?
+                v.checked_neg().ok_or_else(|| {
+                    error(span, "E_CAST_RANGE", format!("literal {v} out of range"))
+                })?
             } else {
                 v
             };

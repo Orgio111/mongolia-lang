@@ -1,0 +1,8 @@
+import std::tensor as t;
+fn main() {
+    let a: Tensor<f64, [2, 2]> = [[1.0, 2.0], [3.0, 4.0]];
+    let d = t::dyn(a);
+    print(t::rank(d));
+    print(t::numel(d));
+    print(t::get(d, 3));
+}

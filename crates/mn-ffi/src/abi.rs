@@ -49,7 +49,8 @@ fn extract_repr_c_structs(source: &str) -> Result<(Vec<ReprCStruct>, String), St
             pending_repr_c = true;
             continue;
         }
-        if pending_repr_c && (trimmed.starts_with("struct ") || trimmed.starts_with("бүтэц ")) {
+        if pending_repr_c && (trimmed.starts_with("struct ") || trimmed.starts_with("бүтэц "))
+        {
             pending_repr_c = false;
             let rest = trimmed
                 .strip_prefix("struct ")

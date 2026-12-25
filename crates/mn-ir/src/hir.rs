@@ -19,7 +19,11 @@ pub enum HirType {
     Bool,
     Str,
     Unit,
-    Tensor { rows: usize, cols: usize, dtype: String },
+    Tensor {
+        rows: usize,
+        cols: usize,
+        dtype: String,
+    },
     TensorDyn,
     Simd(usize),
     Named(String),
@@ -28,7 +32,14 @@ pub enum HirType {
 impl HirType {
     pub fn from_ast(ty: &Type) -> Self {
         match ty {
-            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64 => Self::I64,
+            Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64 => Self::I64,
             Type::F64 => Self::F64,
             Type::F32 => Self::F32,
             Type::BF16 => Self::BF16,
@@ -39,9 +50,21 @@ impl HirType {
             Type::Bool => Self::Bool,
             Type::String => Self::Str,
             Type::Unit => Self::Unit,
-            Type::Tensor(r, c) => Self::Tensor { rows: *r, cols: *c, dtype: "f64".into() },
-            Type::TensorBF16(r, c) => Self::Tensor { rows: *r, cols: *c, dtype: "bf16".into() },
-            Type::TensorFP16(r, c) => Self::Tensor { rows: *r, cols: *c, dtype: "f16".into() },
+            Type::Tensor(r, c) => Self::Tensor {
+                rows: *r,
+                cols: *c,
+                dtype: "f64".into(),
+            },
+            Type::TensorBF16(r, c) => Self::Tensor {
+                rows: *r,
+                cols: *c,
+                dtype: "bf16".into(),
+            },
+            Type::TensorFP16(r, c) => Self::Tensor {
+                rows: *r,
+                cols: *c,
+                dtype: "f16".into(),
+            },
             Type::TensorDyn => Self::TensorDyn,
             Type::Simd(n) => Self::Simd(*n),
             other => Self::Named(format!("{other:?}")),
@@ -126,12 +149,28 @@ pub enum HirExpr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HirStmt {
-    Let { name: String, mutable: bool, ty: Option<HirType>, placement: String, expr: HirExpr },
-    Assign { name: String, expr: HirExpr },
+    Let {
+        name: String,
+        mutable: bool,
+        ty: Option<HirType>,
+        placement: String,
+        expr: HirExpr,
+    },
+    Assign {
+        name: String,
+        expr: HirExpr,
+    },
     Print(HirExpr),
     Return(Option<HirExpr>),
-    If { cond: HirExpr, then_body: Vec<HirStmt>, else_body: Vec<HirStmt> },
-    While { cond: HirExpr, body: Vec<HirStmt> },
+    If {
+        cond: HirExpr,
+        then_body: Vec<HirStmt>,
+        else_body: Vec<HirStmt>,
+    },
+    While {
+        cond: HirExpr,
+        body: Vec<HirStmt>,
+    },
     Expr(HirExpr),
 }
 
@@ -190,12 +229,15 @@ fn lower_expr(expr: &Expr) -> HirExpr {
             HirExpr::Call(name.clone(), args.iter().map(lower_expr).collect())
         }
         ExprKind::Cast(_, inner) => lower_expr(inner),
-        ExprKind::Tensor(rows) => {
-            HirExpr::TensorLit(rows.iter().map(|r| r.iter().map(lower_expr).collect()).collect())
-        }
-        ExprKind::Builtin(b, args) => {
-            HirExpr::Call(format!("__builtin_{b:?}"), args.iter().map(lower_expr).collect())
-        }
+        ExprKind::Tensor(rows) => HirExpr::TensorLit(
+            rows.iter()
+                .map(|r| r.iter().map(lower_expr).collect())
+                .collect(),
+        ),
+        ExprKind::Builtin(b, args) => HirExpr::Call(
+            format!("__builtin_{b:?}"),
+            args.iter().map(lower_expr).collect(),
+        ),
         other => HirExpr::Str(format!("{other:?}")),
     }
 }
@@ -216,7 +258,14 @@ fn lower_stmt(stmt: &Stmt) -> HirStmt {
             placement: "default".into(),
             expr: lower_expr(e),
         },
-        Stmt::PlacedLet { mutable, placement, name, ty, expr, .. } => HirStmt::Let {
+        Stmt::PlacedLet {
+            mutable,
+            placement,
+            name,
+            ty,
+            expr,
+            ..
+        } => HirStmt::Let {
             name: name.clone(),
             mutable: *mutable,
             ty: ty.as_ref().map(HirType::from_ast),
@@ -230,10 +279,18 @@ fn lower_stmt(stmt: &Stmt) -> HirStmt {
             placement: "default".into(),
             expr: lower_expr(e),
         },
-        Stmt::Assign(n, e, _) => HirStmt::Assign { name: n.clone(), expr: lower_expr(e) },
+        Stmt::Assign(n, e, _) => HirStmt::Assign {
+            name: n.clone(),
+            expr: lower_expr(e),
+        },
         Stmt::Print(e) => HirStmt::Print(lower_expr(e)),
         Stmt::Return(e) => HirStmt::Return(e.as_ref().map(lower_expr)),
-        Stmt::If { condition, then_body, else_body, .. } => HirStmt::If {
+        Stmt::If {
+            condition,
+            then_body,
+            else_body,
+            ..
+        } => HirStmt::If {
             cond: lower_expr(condition),
             then_body: then_body.iter().map(lower_stmt).collect(),
             else_body: else_body
@@ -241,7 +298,9 @@ fn lower_stmt(stmt: &Stmt) -> HirStmt {
                 .map(|b| b.iter().map(lower_stmt).collect())
                 .unwrap_or_default(),
         },
-        Stmt::While { condition, body, .. } => HirStmt::While {
+        Stmt::While {
+            condition, body, ..
+        } => HirStmt::While {
             cond: lower_expr(condition),
             body: body.iter().map(lower_stmt).collect(),
         },
@@ -319,10 +378,20 @@ fn fmt_expr(e: &HirExpr) -> String {
 fn fmt_stmt(out: &mut String, s: &HirStmt, indent: usize) {
     let pad = "  ".repeat(indent);
     match s {
-        HirStmt::Let { name, mutable, ty, placement, expr } => {
+        HirStmt::Let {
+            name,
+            mutable,
+            ty,
+            placement,
+            expr,
+        } => {
             let t = ty.as_ref().map_or("_".into(), HirType::format_canon);
             let m = if *mutable { "mut" } else { "imm" };
-            let _ = writeln!(out, "{pad}let {m} {name} : {t} @{placement} = {}", fmt_expr(expr));
+            let _ = writeln!(
+                out,
+                "{pad}let {m} {name} : {t} @{placement} = {}",
+                fmt_expr(expr)
+            );
         }
         HirStmt::Assign { name, expr } => {
             let _ = writeln!(out, "{pad}assign {name} = {}", fmt_expr(expr));
@@ -339,7 +408,11 @@ fn fmt_stmt(out: &mut String, s: &HirStmt, indent: usize) {
         HirStmt::Expr(e) => {
             let _ = writeln!(out, "{pad}expr {}", fmt_expr(e));
         }
-        HirStmt::If { cond, then_body, else_body } => {
+        HirStmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
             let _ = writeln!(out, "{pad}if {} {{", fmt_expr(cond));
             for st in then_body {
                 fmt_stmt(out, st, indent + 1);
@@ -373,9 +446,7 @@ pub fn emit_hir(module: &HirModule) -> String {
             .map(|(n, t)| format!("{n}:{}", t.format_canon()))
             .collect::<Vec<_>>()
             .join(",");
-        let tile = f
-            .tile
-            .map_or("none".into(), |(m, n)| format!("{m}x{n}"));
+        let tile = f.tile.map_or("none".into(), |(m, n)| format!("{m}x{n}"));
         let _ = writeln!(
             out,
             "fn {} ({params}) -> {} extern={} tile={tile} ad={} {{",
@@ -419,7 +490,9 @@ fn split_top_level(s: &str, sep: char) -> Vec<&str> {
 fn parse_expr(s: &str) -> Result<HirExpr, String> {
     let s = s.trim();
     if let Some(v) = s.strip_prefix("int(").and_then(|x| x.strip_suffix(')')) {
-        return Ok(HirExpr::Int(v.parse().map_err(|_| format!("bad int: {s}"))?));
+        return Ok(HirExpr::Int(
+            v.parse().map_err(|_| format!("bad int: {s}"))?,
+        ));
     }
     if let Some(v) = s.strip_prefix("f64(").and_then(|x| x.strip_suffix(')')) {
         return Ok(HirExpr::FloatBits(
@@ -439,7 +512,9 @@ fn parse_expr(s: &str) -> Result<HirExpr, String> {
         }
         let mut bytes = Vec::with_capacity(v.len() / 2);
         for i in (0..v.len()).step_by(2) {
-            bytes.push(u8::from_str_radix(&v[i..i + 2], 16).map_err(|_| format!("bad str hex: {s}"))?);
+            bytes.push(
+                u8::from_str_radix(&v[i..i + 2], 16).map_err(|_| format!("bad str hex: {s}"))?,
+            );
         }
         let text = String::from_utf8(bytes).map_err(|_| format!("bad utf8 str: {s}"))?;
         return Ok(HirExpr::Str(text));
@@ -463,12 +538,14 @@ fn parse_expr(s: &str) -> Result<HirExpr, String> {
         if parts.len() != 2 {
             return Err(format!("bin expects 2 operands: {s}"));
         }
-        return Ok(HirExpr::Binary(op, Box::new(parse_expr(parts[0])?), Box::new(parse_expr(parts[1])?)));
+        return Ok(HirExpr::Binary(
+            op,
+            Box::new(parse_expr(parts[0])?),
+            Box::new(parse_expr(parts[1])?),
+        ));
     }
     if let Some(v) = s.strip_prefix("call(").and_then(|x| x.strip_suffix(')')) {
-        let (name, rest) = v
-            .split_once(";[")
-            .ok_or_else(|| format!("bad call: {s}"))?;
+        let (name, rest) = v.split_once(";[").ok_or_else(|| format!("bad call: {s}"))?;
         let inner = rest
             .strip_suffix(']')
             .ok_or_else(|| format!("bad call args: {s}"))?;
@@ -534,7 +611,10 @@ fn parse_block(lines: &[&str], idx: &mut usize) -> Result<Vec<HirStmt>, String> 
             let (n, rhs) = rest
                 .split_once(" = ")
                 .ok_or_else(|| format!("bad assign: {line}"))?;
-            stmts.push(HirStmt::Assign { name: n.trim().into(), expr: parse_expr(rhs)? });
+            stmts.push(HirStmt::Assign {
+                name: n.trim().into(),
+                expr: parse_expr(rhs)?,
+            });
         } else if let Some(rest) = line.strip_prefix("print ") {
             stmts.push(HirStmt::Print(parse_expr(rest)?));
         } else if line == "return" {
@@ -555,8 +635,15 @@ fn parse_block(lines: &[&str], idx: &mut usize) -> Result<Vec<HirStmt>, String> 
                 return Err("unclosed if block".into());
             }
             *idx += 1;
-            stmts.push(HirStmt::If { cond, then_body, else_body });
-        } else if let Some(rest) = line.strip_prefix("while ").and_then(|x| x.strip_suffix(" {")) {
+            stmts.push(HirStmt::If {
+                cond,
+                then_body,
+                else_body,
+            });
+        } else if let Some(rest) = line
+            .strip_prefix("while ")
+            .and_then(|x| x.strip_suffix(" {"))
+        {
             let cond = parse_expr(rest)?;
             let body = parse_block(lines, idx)?;
             if *idx >= lines.len() || lines[*idx].trim() != "}" {
@@ -618,7 +705,10 @@ pub fn parse_hir(text: &str) -> Result<HirModule, String> {
             Some("none") => None,
             Some(d) => {
                 let (m, n) = d.split_once('x').ok_or_else(|| format!("bad tile: {d}"))?;
-                Some((m.parse().map_err(|_| "bad tile m")?, n.parse().map_err(|_| "bad tile n")?))
+                Some((
+                    m.parse().map_err(|_| "bad tile m")?,
+                    n.parse().map_err(|_| "bad tile n")?,
+                ))
             }
             None => return Err(format!("missing tile attr: {line}")),
         };
@@ -632,7 +722,15 @@ pub fn parse_hir(text: &str) -> Result<HirModule, String> {
             return Err(format!("unclosed fn {name}"));
         }
         idx += 1;
-        functions.push(HirFn { name: name.into(), params, result, is_extern, tile, ad_mode, body });
+        functions.push(HirFn {
+            name: name.into(),
+            params,
+            result,
+            is_extern,
+            tile,
+            ad_mode,
+            body,
+        });
     }
     Ok(HirModule { version, functions })
 }

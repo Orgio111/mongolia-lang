@@ -46,13 +46,22 @@ fn error_format_json_via_cli() {
     let bad = "fn main() {\n    print(does_not_exist);\n}\n";
     let p = temp_file("bad.mn", bad);
     let out = Command::new(env!("CARGO_BIN_EXE_mn"))
-        .args(["check", p.to_str().unwrap(), "--error-format=json", "--lang", "mn"])
+        .args([
+            "check",
+            p.to_str().unwrap(),
+            "--error-format=json",
+            "--lang",
+            "mn",
+        ])
         .output()
         .unwrap();
     let _ = fs::remove_file(p);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.trim().starts_with('{') && stderr.trim().ends_with('}'), "{stderr}");
+    assert!(
+        stderr.trim().starts_with('{') && stderr.trim().ends_with('}'),
+        "{stderr}"
+    );
     assert!(stderr.contains("\"code\":\"E_NAME\""), "{stderr}");
     assert!(stderr.contains("\"line\":2"), "{stderr}");
 }
@@ -93,4 +102,3 @@ fn main() { print(safe_div(20, 4)); }
     let stderr = String::from_utf8(out_bad.stderr).unwrap();
     assert!(stderr.contains("E_CONTRACT_DIV_ZERO"), "{stderr}");
 }
-

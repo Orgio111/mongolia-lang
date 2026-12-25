@@ -1,0 +1,2 @@
+// EXPECT_ERR: E_PARSE
+fn main( {

@@ -1,0 +1,58 @@
+name: Release v1.0
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            archive: zip
+          - target: x86_64-apple-darwin
+            os: macos-13
+            archive: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      SOURCE_DATE_EPOCH: "1700000000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify release tag matches workspace version
+        shell: bash
+        run: python3 scripts/release/version.py
+      - name: Build release binaries
+        run: cargo build --release --workspace --locked --target ${{ matrix.target }}
+      - name: Run unit & conformance tests
+        run: cargo test --workspace --locked --target ${{ matrix.target }}
+      - name: Package & sign Linux x86_64 deterministic release
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          bash selfhost/verify_independence.sh
+          python3 scripts/release/build_v1_release.py --verify-reproducible
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mn-${{ matrix.target }}
+          path: |
+            dist/v1.0.0/*
+            target/${{ matrix.target }}/release/mn*

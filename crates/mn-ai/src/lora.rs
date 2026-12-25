@@ -38,7 +38,14 @@ pub struct LoRaLayer {
 }
 
 impl LoRaLayer {
-    pub fn new(base: Vec<f32>, out_dim: usize, in_dim: usize, rank: usize, alpha: f32, rslora: bool) -> Result<Self, String> {
+    pub fn new(
+        base: Vec<f32>,
+        out_dim: usize,
+        in_dim: usize,
+        rank: usize,
+        alpha: f32,
+        rslora: bool,
+    ) -> Result<Self, String> {
         if base.len() != out_dim * in_dim || rank == 0 {
             return Err("invalid LoRA dimensions".into());
         }
@@ -67,8 +74,12 @@ impl LoRaLayer {
         }
     }
 
-    pub fn freeze_base(&mut self) { self.base_frozen = true; }
-    pub fn unfreeze_base(&mut self) { self.base_frozen = false; }
+    pub fn freeze_base(&mut self) {
+        self.base_frozen = true;
+    }
+    pub fn unfreeze_base(&mut self) {
+        self.base_frozen = false;
+    }
 
     /// Forward: `y[batch, out] = x @ W0^T + scale * (x @ A^T) @ B^T`.
     pub fn forward(&self, x: &[f32], batch: usize) -> Vec<f32> {
@@ -162,8 +173,8 @@ impl LoRaLayer {
 /// NF4 4-bit block-quantized frozen weights with double-quantized scales.
 #[derive(Clone, Debug)]
 pub struct Nf4DoubleQuant {
-    pub codes: Vec<u8>,       // 2 values per byte
-    pub q_scales: Vec<u8>,    // quantized block absmax
+    pub codes: Vec<u8>,    // 2 values per byte
+    pub q_scales: Vec<u8>, // quantized block absmax
     pub super_scales: Vec<f32>,
     pub block_size: usize,
     pub group_size: usize,
@@ -203,7 +214,14 @@ impl Nf4DoubleQuant {
                 q_scales.push(((s / smax) * 255.0).round().clamp(0.0, 255.0) as u8);
             }
         }
-        Self { codes, q_scales, super_scales, block_size: bs, group_size: gs, len: weights.len() }
+        Self {
+            codes,
+            q_scales,
+            super_scales,
+            block_size: bs,
+            group_size: gs,
+            len: weights.len(),
+        }
     }
 
     pub fn dequantize(&self) -> Vec<f32> {
@@ -235,7 +253,13 @@ pub struct QLoRaLayer {
 }
 
 impl QLoRaLayer {
-    pub fn new(base: &[f32], out_dim: usize, in_dim: usize, rank: usize, alpha: f32) -> Result<Self, String> {
+    pub fn new(
+        base: &[f32],
+        out_dim: usize,
+        in_dim: usize,
+        rank: usize,
+        alpha: f32,
+    ) -> Result<Self, String> {
         if base.len() != out_dim * in_dim || rank == 0 {
             return Err("invalid QLoRA dimensions".into());
         }
@@ -244,7 +268,15 @@ impl QLoRaLayer {
             .map(|i| (((i * 13 + 7) % 17) as f32 - 8.0) * 0.05)
             .collect();
         let b_master = vec![0.0f32; out_dim * rank];
-        Ok(Self { in_dim, out_dim, rank, scale: alpha / rank as f32, base_nf4, a_master, b_master })
+        Ok(Self {
+            in_dim,
+            out_dim,
+            rank,
+            scale: alpha / rank as f32,
+            base_nf4,
+            a_master,
+            b_master,
+        })
     }
 
     /// Forward + analytic backward through dequantized NF4 base (`dX`, `dA`, `dB`).

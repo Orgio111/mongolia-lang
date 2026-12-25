@@ -84,10 +84,9 @@ pub fn list_versions(registry: &Path, name: &str) -> Result<Vec<Version>, String
 }
 
 pub fn copy_package_sources(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst)
-        .map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
-    for entry in std::fs::read_dir(src)
-        .map_err(|e| format!("cannot read {}: {e}", src.display()))?
+    std::fs::create_dir_all(dst).map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
+    for entry in
+        std::fs::read_dir(src).map_err(|e| format!("cannot read {}: {e}", src.display()))?
     {
         let entry = entry.map_err(|e| format!("dir read error: {e}"))?;
         let p = entry.path();
@@ -99,8 +98,7 @@ pub fn copy_package_sources(src: &Path, dst: &Path) -> Result<(), String> {
         if p.is_dir() {
             copy_package_sources(&p, &target)?;
         } else if name == "mn.toml" || name.ends_with(".mn") {
-            std::fs::copy(&p, &target)
-                .map_err(|e| format!("cannot copy {}: {e}", p.display()))?;
+            std::fs::copy(&p, &target).map_err(|e| format!("cannot copy {}: {e}", p.display()))?;
         }
     }
     Ok(())
@@ -148,7 +146,11 @@ pub fn publish(
     Ok(entry)
 }
 
-pub fn verify_entry(entry: &RegistryEntry, pkg_path: &Path, required_pubkey: Option<&str>) -> Result<(), String> {
+pub fn verify_entry(
+    entry: &RegistryEntry,
+    pkg_path: &Path,
+    required_pubkey: Option<&str>,
+) -> Result<(), String> {
     let actual = hash_package_dir(pkg_path)?;
     if actual != entry.sha256 {
         return Err(format!(
@@ -167,7 +169,11 @@ pub fn verify_entry(entry: &RegistryEntry, pkg_path: &Path, required_pubkey: Opt
         let sig: [u8; 64] = hex_decode(sig_hex)?
             .try_into()
             .map_err(|_| "Ed25519 signature must be 64 bytes".to_owned())?;
-        if !ed25519_verify(&pk, &signing_message(&entry.name, &entry.version, &entry.sha256), &sig) {
+        if !ed25519_verify(
+            &pk,
+            &signing_message(&entry.name, &entry.version, &entry.sha256),
+            &sig,
+        ) {
             return Err(format!(
                 "invalid Ed25519 signature for {}@{}",
                 entry.name, entry.version

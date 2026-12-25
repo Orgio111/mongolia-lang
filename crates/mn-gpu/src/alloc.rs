@@ -50,7 +50,10 @@ impl PinnedHostBuffer {
     }
 
     pub fn stage(&mut self, src: &[f32]) -> Result<Vec<f32>, GpuError> {
-        let mut buf = self.slots.pop_front().unwrap_or_else(|| vec![0.0f32; src.len()]);
+        let mut buf = self
+            .slots
+            .pop_front()
+            .unwrap_or_else(|| vec![0.0f32; src.len()]);
         if buf.len() < src.len() {
             buf.resize(src.len(), 0.0);
         }
@@ -90,7 +93,11 @@ impl DeviceMemoryPool {
         self.telemetry
     }
 
-    pub fn alloc_on_stream(&mut self, bytes: usize, stream: u32) -> Result<DeviceBufferHandle, GpuError> {
+    pub fn alloc_on_stream(
+        &mut self,
+        bytes: usize,
+        stream: u32,
+    ) -> Result<DeviceBufferHandle, GpuError> {
         let slab_bytes = round_slab(bytes);
         if let Some(list) = self.free_lists.get_mut(&(stream, slab_bytes)) {
             if let Some(id) = list.pop() {

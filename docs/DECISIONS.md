@@ -36,3 +36,8 @@
 - **Decision:** All new v1.0 workspace crates (`mn-ir`, `mn-gpu`, `mn-ai`, `mn-pkg`) depend strictly on Rust `std` and local workspace path crates (`mn-core`, `mn-verify`, `mn-ffi`, `mn-cache`). Low-level OS/ISA operations (`mmap`/`mprotect`, `dlopen`, SIMD intrinsics) stay confined to audited `#[allow(unsafe_code)]` submodules while pure logic crates enforce `#![forbid(unsafe_code)]`.
 - **Rationale:** Keeps `Cargo.lock` 100% offline-reproducible (`--offline`), satisfies the existing SPDX dependency inventory policy without new external supply-chain risk, and speeds up builds dramatically.
 
+## D-010: v1.0.0 Release Freeze, Offline Root SBOM & Pure-Rust Ed25519 Signing
+- **Decision:** Freeze `mongolia-lang` `1.0.0` (Edition `2026`) with `mn-core::crypto` (FIPS 180-4 SHA-256/512, RFC 2104 HMAC-SHA256, RFC 8032 Ed25519) as the built-in package and release signer/verifier. Add `--root-only` to `scripts/release/inventory.py` so offline environments without the `fuzz/` `libfuzzer-sys` cache can regenerate and verify `release/SBOM.spdx.json` strictly from root `Cargo.lock`.
+- **Rationale:** Eliminates external `minisign`/`cosign` hard dependencies while supporting optional external hooks, preserves byte-for-byte deterministic release archives under `SOURCE_DATE_EPOCH=1700000000`, and passes `check_sbom.py` 100% offline.
+
+

@@ -1,0 +1,5 @@
+fn cube(x: f64) -> f64 { return x * x * x; }
+fn main() {
+    print(jvp(cube)(2.0, 1.0));
+    print(vjp(cube)(2.0, 1.0));
+}

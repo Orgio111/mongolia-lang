@@ -101,10 +101,14 @@ DONE:
 
 pub fn verify_ptx(ptx: &str) -> Result<(), GpuError> {
     if !ptx.contains(".version 8.0") || !ptx.contains(".target sm_80") {
-        return Err(GpuError::ShaderInvalid("PTX missing .version 8.0 / .target sm_80".into()));
+        return Err(GpuError::ShaderInvalid(
+            "PTX missing .version 8.0 / .target sm_80".into(),
+        ));
     }
     if !ptx.contains(".visible .entry") || !ptx.contains("ret;") {
-        return Err(GpuError::ShaderInvalid("PTX missing kernel entry or ret".into()));
+        return Err(GpuError::ShaderInvalid(
+            "PTX missing kernel entry or ret".into(),
+        ));
     }
     let opens = ptx.chars().filter(|&c| c == '{').count();
     let closes = ptx.chars().filter(|&c| c == '}').count();

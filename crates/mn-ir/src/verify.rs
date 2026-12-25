@@ -66,7 +66,10 @@ pub fn verify_ssa(ssa: &SsaModule, report: &mut IrVerifyReport) {
         if !f.blocks[0].preds.is_empty() {
             report.errors.push(VerifyError {
                 pass: "dominance",
-                message: format!("entry block bb0 of `{}` must have zero predecessors", f.name),
+                message: format!(
+                    "entry block bb0 of `{}` must have zero predecessors",
+                    f.name
+                ),
             });
         }
         let idom = compute_dominators(f);
@@ -165,7 +168,10 @@ pub fn verify_ssa(ssa: &SsaModule, report: &mut IrVerifyReport) {
                         if rows.checked_mul(*cols) != Some(elems.len()) {
                             report.errors.push(VerifyError {
                                 pass: "shapes",
-                                message: format!("tensor literal {rows}x{cols} has {} elems", elems.len()),
+                                message: format!(
+                                    "tensor literal {rows}x{cols} has {} elems",
+                                    elems.len()
+                                ),
                             });
                         }
                         for e in elems {
@@ -179,7 +185,11 @@ pub fn verify_ssa(ssa: &SsaModule, report: &mut IrVerifyReport) {
                 }
             }
             match bb.term {
-                Terminator::Branch { cond, then_bb, else_bb } => {
+                Terminator::Branch {
+                    cond,
+                    then_bb,
+                    else_bb,
+                } => {
                     check_use(cond.0, bb.id.0, "branch.cond", &mut report.errors);
                     if then_bb.0 >= f.blocks.len() || else_bb.0 >= f.blocks.len() {
                         report.errors.push(VerifyError {
@@ -250,7 +260,11 @@ pub fn verify_tir(tir: &TirModule, report: &mut IrVerifyReport) {
                     }
                 }
             }
-            TirOp::TileKernel { name, tile: (tm, tn), .. } => {
+            TirOp::TileKernel {
+                name,
+                tile: (tm, tn),
+                ..
+            } => {
                 if *tm == 0 || *tn == 0 {
                     report.errors.push(VerifyError {
                         pass: "shapes",

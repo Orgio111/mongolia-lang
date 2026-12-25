@@ -49,11 +49,22 @@ pub fn run_gpu_profile_suite() -> Result<ProfileMetrics, GpuError> {
     let scalar_gemm_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     let t1 = Instant::now();
-    let _ = gemm_f32_simd(&a, &b, n, n, n, &f).map_err(|e| GpuError::ShapeMismatch(e.to_string()))?;
+    let _ =
+        gemm_f32_simd(&a, &b, n, n, n, &f).map_err(|e| GpuError::ShapeMismatch(e.to_string()))?;
     let simd_gemm_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
     let t2 = Instant::now();
-    let _ = gemm_tensor_core(&a, &b, n, n, n, TcPrecision::Bf16, Epilogue::BiasSilu, None, None)?;
+    let _ = gemm_tensor_core(
+        &a,
+        &b,
+        n,
+        n,
+        n,
+        TcPrecision::Bf16,
+        Epilogue::BiasSilu,
+        None,
+        None,
+    )?;
     let bf16_tc_ms = t2.elapsed().as_secs_f64() * 1000.0;
 
     let flops = 2.0 * (n as f64).powi(3);

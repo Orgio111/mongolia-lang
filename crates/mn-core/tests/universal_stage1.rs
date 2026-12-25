@@ -8,7 +8,9 @@ use mn_core::{
 
 fn run_both(src: &str) -> String {
     let mut sources = Sources::default();
-    let prog = sources.parse(src.to_owned(), |_| Err("no module".into())).unwrap();
+    let prog = sources
+        .parse(src.to_owned(), |_| Err("no module".into()))
+        .unwrap();
     let checked = engine::validate(&prog).unwrap();
     let interp = checked.run().unwrap();
     let image = checked.mir().unwrap().compile(true).unwrap();
@@ -17,7 +19,10 @@ fn run_both(src: &str) -> String {
     // Verify MNBC round-trip encode/decode preserves execution!
     let encoded = image.encode().unwrap();
     let decoded = engine::machine::Executable::decode(&encoded).unwrap();
-    let vm_dec = decoded.execute(engine::machine::Limits::default()).unwrap().0;
+    let vm_dec = decoded
+        .execute(engine::machine::Limits::default())
+        .unwrap()
+        .0;
     assert_eq!(vm, vm_dec, "MNBC round-trip diverged");
     interp
 }

@@ -130,7 +130,10 @@ pub fn resolve_best(
         format!(
             "no version of '{name}' satisfies requirements [{}] (available: {:?})",
             req_str.join(", "),
-            available.iter().map(ToString::to_string).collect::<Vec<_>>()
+            available
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
         )
     })
 }

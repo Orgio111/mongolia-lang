@@ -1297,14 +1297,7 @@ pub fn gemm_f32_simd(
 
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_code)]
-unsafe fn gemm_f32_avx2_fma(
-    a: &[f32],
-    b: &[f32],
-    c: &mut [f32],
-    m: usize,
-    k: usize,
-    n: usize,
-) {
+unsafe fn gemm_f32_avx2_fma(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
     #[target_feature(enable = "avx2,fma")]
     unsafe fn inner(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
         use std::arch::x86_64::*;
@@ -1324,7 +1317,10 @@ unsafe fn gemm_f32_avx2_fma(
                         while j + 16 <= n {
                             let vb0 = _mm256_loadu_ps(brow.as_ptr().add(j));
                             let vc0 = _mm256_loadu_ps(crow.as_ptr().add(j));
-                            _mm256_storeu_ps(crow.as_mut_ptr().add(j), _mm256_fmadd_ps(va, vb0, vc0));
+                            _mm256_storeu_ps(
+                                crow.as_mut_ptr().add(j),
+                                _mm256_fmadd_ps(va, vb0, vc0),
+                            );
                             let vb1 = _mm256_loadu_ps(brow.as_ptr().add(j + 8));
                             let vc1 = _mm256_loadu_ps(crow.as_ptr().add(j + 8));
                             _mm256_storeu_ps(
@@ -1425,14 +1421,7 @@ pub fn gemm_f64_simd(
 
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_code)]
-unsafe fn gemm_f64_avx2_fma(
-    a: &[f64],
-    b: &[f64],
-    c: &mut [f64],
-    m: usize,
-    k: usize,
-    n: usize,
-) {
+unsafe fn gemm_f64_avx2_fma(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
     #[target_feature(enable = "avx2,fma")]
     unsafe fn inner(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
         use std::arch::x86_64::*;
@@ -1567,10 +1556,7 @@ pub fn rmsnorm_f32_scalar(x: &[f32], gamma: &[f32], eps: f32) -> Result<Vec<f32>
     }
     let ss: f32 = x.iter().map(|&v| v * v).sum();
     let inv = 1.0 / (ss / x.len() as f32 + eps).sqrt();
-    Ok(x.iter()
-        .zip(gamma)
-        .map(|(&v, &g)| v * inv * g)
-        .collect())
+    Ok(x.iter().zip(gamma).map(|(&v, &g)| v * inv * g).collect())
 }
 
 /// SIMD RMSNorm with runtime AVX2+FMA dispatch.

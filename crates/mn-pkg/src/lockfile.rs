@@ -26,8 +26,8 @@ pub fn hash_package_dir(dir: &Path) -> Result<String, String> {
     files.sort();
     let mut buf = Vec::new();
     for rel in files {
-        let data = std::fs::read(dir.join(&rel))
-            .map_err(|e| format!("cannot read {}: {e}", rel))?;
+        let data =
+            std::fs::read(dir.join(&rel)).map_err(|e| format!("cannot read {}: {e}", rel))?;
         buf.extend_from_slice(rel.as_bytes());
         buf.push(0);
         buf.extend_from_slice(&(data.len() as u64).to_le_bytes());
@@ -38,8 +38,8 @@ pub fn hash_package_dir(dir: &Path) -> Result<String, String> {
 }
 
 fn collect_files(root: &Path, cur: &Path, out: &mut Vec<String>) -> Result<(), String> {
-    let entries = std::fs::read_dir(cur)
-        .map_err(|e| format!("cannot read dir {}: {e}", cur.display()))?;
+    let entries =
+        std::fs::read_dir(cur).map_err(|e| format!("cannot read dir {}: {e}", cur.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
         let p = entry.path();

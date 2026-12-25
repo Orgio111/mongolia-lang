@@ -20,7 +20,9 @@ pub fn matmul_backward(
     n: usize,
 ) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>), GpuError> {
     if a.len() != m * k || b.len() != k * n || dc.len() != m * n {
-        return Err(GpuError::ShapeMismatch("matmul_backward shape mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "matmul_backward shape mismatch".into(),
+        ));
     }
     let mut da = vec![0.0f32; m * k];
     let mut db = vec![0.0f32; k * n];
@@ -39,9 +41,17 @@ pub fn matmul_backward(
 }
 
 /// Forward RMSNorm for a `[rows, dim]` matrix.
-pub fn rmsnorm_forward(x: &[f32], gamma: &[f32], rows: usize, dim: usize, eps: f32) -> Result<Vec<f32>, GpuError> {
+pub fn rmsnorm_forward(
+    x: &[f32],
+    gamma: &[f32],
+    rows: usize,
+    dim: usize,
+    eps: f32,
+) -> Result<Vec<f32>, GpuError> {
     if x.len() != rows * dim || gamma.len() != dim {
-        return Err(GpuError::ShapeMismatch("rmsnorm_forward shape mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "rmsnorm_forward shape mismatch".into(),
+        ));
     }
     let mut y = vec![0.0f32; rows * dim];
     for r in 0..rows {
@@ -65,7 +75,9 @@ pub fn rmsnorm_backward(
     eps: f32,
 ) -> Result<(Vec<f32>, Vec<f32>), GpuError> {
     if x.len() != rows * dim || dy.len() != rows * dim || gamma.len() != dim {
-        return Err(GpuError::ShapeMismatch("rmsnorm_backward shape mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "rmsnorm_backward shape mismatch".into(),
+        ));
     }
     let mut dx = vec![0.0f32; rows * dim];
     let mut dgamma = vec![0.0f32; dim];
@@ -84,8 +96,8 @@ pub fn rmsnorm_backward(
         }
         let coeff = dot_xg * inv3 / d_f;
         for c in 0..dim {
-            dx[r * dim + c] = (f64::from(grow[c]) * f64::from(gamma[c]) * inv
-                - f64::from(row[c]) * coeff) as f32;
+            dx[r * dim + c] =
+                (f64::from(grow[c]) * f64::from(gamma[c]) * inv - f64::from(row[c]) * coeff) as f32;
         }
     }
     Ok((dx, dgamma))
@@ -144,8 +156,26 @@ pub fn rope_backward(
     base_theta: f32,
     context_scale: f32,
 ) -> Result<(Vec<f32>, Vec<f32>), GpuError> {
-    let dq = rope_apply(dq_out, seq, q_heads, head_dim, pos_offset, base_theta, context_scale, true)?;
-    let dk = rope_apply(dk_out, seq, kv_heads, head_dim, pos_offset, base_theta, context_scale, true)?;
+    let dq = rope_apply(
+        dq_out,
+        seq,
+        q_heads,
+        head_dim,
+        pos_offset,
+        base_theta,
+        context_scale,
+        true,
+    )?;
+    let dk = rope_apply(
+        dk_out,
+        seq,
+        kv_heads,
+        head_dim,
+        pos_offset,
+        base_theta,
+        context_scale,
+        true,
+    )?;
     Ok((dq, dk))
 }
 
@@ -166,7 +196,9 @@ pub fn flash_causal_attention_forward(
     let q_dim = n_heads * head_dim;
     let kv_dim = n_kv_heads * head_dim;
     if q.len() != seq * q_dim || k.len() != seq * kv_dim || v.len() != seq * kv_dim {
-        return Err(GpuError::ShapeMismatch("flash attention shape mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "flash attention shape mismatch".into(),
+        ));
     }
     let scale = 1.0 / (head_dim as f64).sqrt();
     let group_size = n_heads / n_kv_heads;
@@ -221,8 +253,14 @@ pub fn flash_causal_attention_backward(
 ) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>), GpuError> {
     let q_dim = n_heads * head_dim;
     let kv_dim = n_kv_heads * head_dim;
-    if q.len() != seq * q_dim || o.len() != seq * q_dim || dout.len() != seq * q_dim || lse.len() != seq * n_heads {
-        return Err(GpuError::ShapeMismatch("flash attention backward shape mismatch".into()));
+    if q.len() != seq * q_dim
+        || o.len() != seq * q_dim
+        || dout.len() != seq * q_dim
+        || lse.len() != seq * n_heads
+    {
+        return Err(GpuError::ShapeMismatch(
+            "flash attention backward shape mismatch".into(),
+        ));
     }
     let scale = 1.0 / (head_dim as f64).sqrt();
     let group_size = n_heads / n_kv_heads;
@@ -265,7 +303,9 @@ pub fn flash_causal_attention_backward(
 /// Forward SwiGLU: `silu(gate) * up`.
 pub fn swiglu_forward(gate: &[f32], up: &[f32]) -> Result<Vec<f32>, GpuError> {
     if gate.len() != up.len() {
-        return Err(GpuError::ShapeMismatch("swiglu_forward length mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "swiglu_forward length mismatch".into(),
+        ));
     }
     Ok(gate
         .iter()
@@ -281,7 +321,9 @@ pub fn swiglu_backward(
     dout: &[f32],
 ) -> Result<(Vec<f32>, Vec<f32>), GpuError> {
     if gate.len() != up.len() || gate.len() != dout.len() {
-        return Err(GpuError::ShapeMismatch("swiglu_backward length mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "swiglu_backward length mismatch".into(),
+        ));
     }
     let mut dg = vec![0.0f32; gate.len()];
     let mut du = vec![0.0f32; up.len()];
@@ -306,7 +348,9 @@ pub fn fused_cross_entropy_forward_backward(
 ) -> Result<(f32, Vec<f32>), GpuError> {
     let steps = targets.len();
     if steps == 0 || vocab == 0 || logits.len() != steps * vocab {
-        return Err(GpuError::ShapeMismatch("cross entropy shape mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "cross entropy shape mismatch".into(),
+        ));
     }
     let mut dlogits = vec![0.0f32; logits.len()];
     let mut loss_sum = 0.0f64;

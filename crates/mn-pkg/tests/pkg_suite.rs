@@ -24,10 +24,21 @@ fn semver_matching_and_conflict_detection() {
     ];
     let r1 = VersionReq::parse("^1.2.0").unwrap();
     let r2 = VersionReq::parse("~1.2.1").unwrap();
-    assert_eq!(resolve_best("mathx", &avail, std::slice::from_ref(&r1)).unwrap(), Version::parse("1.5.0").unwrap());
-    assert_eq!(resolve_best("mathx", &avail, &[r1, r2]).unwrap(), Version::parse("1.2.3").unwrap());
+    assert_eq!(
+        resolve_best("mathx", &avail, std::slice::from_ref(&r1)).unwrap(),
+        Version::parse("1.5.0").unwrap()
+    );
+    assert_eq!(
+        resolve_best("mathx", &avail, &[r1, r2]).unwrap(),
+        Version::parse("1.2.3").unwrap()
+    );
     let conflict = VersionReq::parse(">=2.0.0").unwrap();
-    assert!(resolve_best("mathx", &avail, &[VersionReq::parse("^1.0.0").unwrap(), conflict]).is_err());
+    assert!(resolve_best(
+        "mathx",
+        &avail,
+        &[VersionReq::parse("^1.0.0").unwrap(), conflict]
+    )
+    .is_err());
 }
 
 #[test]
@@ -41,11 +52,7 @@ fn registry_publish_ed25519_verify_tamper_and_workspace_build() {
         "module util;\npub fn answer() -> i64 { return 42; }\n",
     )
     .unwrap();
-    fs::write(
-        lib_dir.join("src/main.mn"),
-        "fn main() { print(42); }\n",
-    )
-    .unwrap();
+    fs::write(lib_dir.join("src/main.mn"), "fn main() { print(42); }\n").unwrap();
 
     // RFC 8032 test seed 1
     let seed_hex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
@@ -95,12 +102,41 @@ fn registry_publish_ed25519_verify_tamper_and_workspace_build() {
     // Local git dependency
     let git_dep = root.join("gitlib");
     pkg_init(&git_dep, "gitlib").unwrap();
-    fs::write(git_dep.join("src/lib.mn"), "module gitlib;\npub fn seven() -> i64 { return 7; }\n").unwrap();
-    assert!(Command::new("git").args(["init", "-q"]).current_dir(&git_dep).status().unwrap().success());
-    assert!(Command::new("git").args(["config", "user.email", "t@mn.local"]).current_dir(&git_dep).status().unwrap().success());
-    assert!(Command::new("git").args(["config", "user.name", "Test"]).current_dir(&git_dep).status().unwrap().success());
-    assert!(Command::new("git").args(["add", "."]).current_dir(&git_dep).status().unwrap().success());
-    assert!(Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(&git_dep).status().unwrap().success());
+    fs::write(
+        git_dep.join("src/lib.mn"),
+        "module gitlib;\npub fn seven() -> i64 { return 7; }\n",
+    )
+    .unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&git_dep)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("git")
+        .args(["config", "user.email", "t@mn.local"])
+        .current_dir(&git_dep)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("git")
+        .args(["config", "user.name", "Test"])
+        .current_dir(&git_dep)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("git")
+        .args(["add", "."])
+        .current_dir(&git_dep)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("git")
+        .args(["commit", "-q", "-m", "init"])
+        .current_dir(&git_dep)
+        .status()
+        .unwrap()
+        .success());
     pkg_add(
         &app,
         "gitlib",
@@ -116,7 +152,11 @@ fn registry_publish_ed25519_verify_tamper_and_workspace_build() {
 
     // Tamper detection on published registry file
     let reg_file = reg.join("util/0.1.0/pkg/src/lib.mn");
-    fs::write(&reg_file, "module util;\npub fn answer() -> i64 { return 999; }\n").unwrap();
+    fs::write(
+        &reg_file,
+        "module util;\npub fn answer() -> i64 { return 999; }\n",
+    )
+    .unwrap();
     assert!(pkg_verify(&app, Some(&reg), Some(&pub_hex)).is_err());
 
     let _ = fs::remove_dir_all(&root);

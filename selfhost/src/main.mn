@@ -204,7 +204,7 @@ fn default_out_name(entry: Vec<u8>, target: string) -> Vec<u8> {
 }
 
 fn usage() {
-    print("Mongolia 0.4.0-dev.3 (self-hosted)");
+    print("Mongolia 1.0.0 (self-hosted)");
     print("Usage:");
     print("  mn build <FILE|DIR> [-o OUT] [--target x86_64-linux|aarch64-linux|wasm32|obj|mnbc] [--no-opt] [--rebuild]");
     print("  mn run <FILE|DIR> [--backend vm] [--no-opt] [-- ARGS...]");
@@ -233,7 +233,7 @@ fn main() {
         return;
     }
     if cmd_s == "--version" || cmd_s == "-V" {
-        print("mn 0.4.0-dev.3 (self-hosted)");
+        print("mn 1.0.0 (self-hosted)");
         return;
     }
 

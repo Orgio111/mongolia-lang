@@ -271,7 +271,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 let val = i64::from_str_radix(&raw, 16)
                     .or_else(|_| u64::from_str_radix(&raw, 16).map(|u| u as i64))
                     .map_err(|_| {
-                        error(Span { start, end: i }, "E_NUMBER", "hex literal out of range")
+                        error(
+                            Span { start, end: i },
+                            "E_NUMBER",
+                            "hex literal out of range",
+                        )
                     })?;
                 TokenKind::Number(val.to_string())
             } else if c == '0' && source[i..].starts_with("0b") {

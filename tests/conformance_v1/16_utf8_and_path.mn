@@ -1,0 +1,7 @@
+import std::utf8 as u;
+import std::path as p;
+fn main() {
+    print(u::char_count("Монгол"));
+    print(u::is_ascii("abc"));
+    print(p::join("/opt", "mn"));
+}

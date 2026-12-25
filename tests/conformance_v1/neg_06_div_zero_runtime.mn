@@ -1,0 +1,5 @@
+// EXPECT_ERR: E_
+fn main() {
+    let z: i64 = 0;
+    print(10 / z);
+}

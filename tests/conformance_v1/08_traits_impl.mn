@@ -1,0 +1,10 @@
+trait Double { fn apply(x: Self) -> Self; }
+impl Double for i64 {
+    fn apply(x: i64) -> i64 { return x + x; }
+}
+fn twice<T: Double>(x: T) -> T {
+    return Double::apply(x);
+}
+fn main() {
+    print(twice(21));
+}

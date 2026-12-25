@@ -1,0 +1,21 @@
+# Mongolia v1.0.0 Qualification Report
+
+- **Version:** `1.0.0`
+- **Self-Hosting Fixed-Point (`Stage-2 == Stage-3`):** `True` (`1347560` bytes)
+  - SHA-256: `3718d372ddf67bc54747f94c2f9c6b086dcdf3961e10f7bb59abc75326fd1305`
+- **Compiler Profile (`fib(15)`):** lex `98 us`, parse `123 us`, check `22 us`, IR `22 us`, compile `54 us`, VM `724 us`, MNBC `519 B`
+- **Compiler Bench (`fib(15)`, 20 iters):** min `0.5469 ms`, mean `0.5909 ms`, `1692.43 ops/s`
+- **CPU SIMD (`phase2_simd` release):** `SIMD GEMM 128x128x128: scalar=0.453ms avx2+fma=0.296ms speedup=1.53x`
+- **BitNet 1.58 CLI:** `rows=128 cols=256 bf16_bytes=65536 ternary_4trit_bytes=8704 ternary_5trit_bytes=7168 compression=9.14x bf16_ms=0.433 avx2_ternary_ms=0.185`
+- **Transformer Convergence (40 steps):** `steps=40 initial_loss=3.5445 final_loss=0.0006`
+- **4-Rank TCP Ring-AllReduce DDP:** `ranks=4 tcp_ring_allreduce_equal=true mean=[2.5, 5.0, 7.5, 10.0]`
+- **AI Suite Metrics:**
+  - `Transformer convergence (12 tokens, 60 steps): 3.6434 -> 0.0002 (ckpt bytes: 15104 -> 1024)`
+  - `QLoRA NF4 compression=7.74x loss: 1.0725 -> 0.9911`
+  - `BitNet 1.58 (128x256): BF16=65536B 5-trit=7168B (9.14x smaller) bf16=0.412ms avx2_ternary=0.174ms`
+  - `Quant SQNR=50.53dB | Distillation KL vs teacher: CE-only=0.8375 KD=0.2274`
+- **Release Double-Build Reproducibility (`SOURCE_DATE_EPOCH=1700000000`):**
+  - Equal (`build_A == build_B`): `True`
+  - Ed25519 Signature Verified: `True`
+  - `tar.gz`: `4715515` B, SHA-256 `b15d3f1f5f43b541a1a9a1a4eb797695460a0a08445df4b5eafaf49b08f7c35b`
+  - `zip`: `4759271` B, SHA-256 `cd6eefef04a36ecacd890ca1932173f78b32e0e9b3ed22deb4dba3889ba0992d`

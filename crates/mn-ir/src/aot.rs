@@ -66,7 +66,11 @@ int main(void) {
 
 fn find_clang() -> Option<String> {
     for c in ["clang", "clang-18", "clang-19"] {
-        if Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        if Command::new(c)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
             return Some(c.into());
         }
     }
@@ -95,7 +99,11 @@ pub fn build_aot(
         let mod_obj = tmp.join("mod.o");
         let shim_obj = tmp.join("shim.o");
 
-        let dbg = if opts.debug_info { Some(source_name) } else { None };
+        let dbg = if opts.debug_info {
+            Some(source_name)
+        } else {
+            None
+        };
         let ll = emit_llvm(hir, opts.target, dbg);
         fs::write(&ll_path, &ll).map_err(|e| format!("write mod.ll: {e}"))?;
         fs::write(&shim_path, RT_SHIM_C).map_err(|e| format!("write shim.c: {e}"))?;
@@ -113,7 +121,10 @@ pub fn build_aot(
         c1.arg(&ll_path).arg("-o").arg(&mod_obj);
         let o1 = c1.output().map_err(|e| format!("clang mod.ll: {e}"))?;
         if !o1.status.success() {
-            return Err(format!("clang failed on LLVM IR: {}", String::from_utf8_lossy(&o1.stderr)));
+            return Err(format!(
+                "clang failed on LLVM IR: {}",
+                String::from_utf8_lossy(&o1.stderr)
+            ));
         }
 
         if let Some(parent) = out_path.parent() {
@@ -129,7 +140,10 @@ pub fn build_aot(
                 c2.arg(&shim_path).arg("-o").arg(&shim_obj);
                 let o2 = c2.output().map_err(|e| format!("clang shim.c: {e}"))?;
                 if !o2.status.success() {
-                    return Err(format!("clang shim failed: {}", String::from_utf8_lossy(&o2.stderr)));
+                    return Err(format!(
+                        "clang shim failed: {}",
+                        String::from_utf8_lossy(&o2.stderr)
+                    ));
                 }
                 let ar = Command::new("ar")
                     .args(["rcs"])
@@ -139,7 +153,10 @@ pub fn build_aot(
                     .output()
                     .map_err(|e| format!("ar: {e}"))?;
                 if !ar.status.success() {
-                    return Err(format!("ar failed: {}", String::from_utf8_lossy(&ar.stderr)));
+                    return Err(format!(
+                        "ar failed: {}",
+                        String::from_utf8_lossy(&ar.stderr)
+                    ));
                 }
             }
             ArtifactKind::SharedLib => {
@@ -154,7 +171,10 @@ pub fn build_aot(
                 }
                 let o2 = c2.output().map_err(|e| format!("clang shared: {e}"))?;
                 if !o2.status.success() {
-                    return Err(format!("clang -shared failed: {}", String::from_utf8_lossy(&o2.stderr)));
+                    return Err(format!(
+                        "clang -shared failed: {}",
+                        String::from_utf8_lossy(&o2.stderr)
+                    ));
                 }
             }
             ArtifactKind::Executable => {
@@ -174,7 +194,10 @@ pub fn build_aot(
                 c2.arg("-o").arg(out_path);
                 let o2 = c2.output().map_err(|e| format!("clang link: {e}"))?;
                 if !o2.status.success() {
-                    return Err(format!("clang link failed: {}", String::from_utf8_lossy(&o2.stderr)));
+                    return Err(format!(
+                        "clang link failed: {}",
+                        String::from_utf8_lossy(&o2.stderr)
+                    ));
                 }
             }
         }
@@ -192,7 +215,11 @@ pub fn compile_object_for_target(
 ) -> Result<Vec<u8>, String> {
     let clang = find_clang().ok_or_else(|| "clang not found".to_owned())?;
     let ll = emit_llvm(hir, target, None);
-    let tmp = std::env::temp_dir().join(format!("mn-xobj-{}-{}.ll", std::process::id(), target.triple()));
+    let tmp = std::env::temp_dir().join(format!(
+        "mn-xobj-{}-{}.ll",
+        std::process::id(),
+        target.triple()
+    ));
     fs::write(&tmp, &ll).map_err(|e| e.to_string())?;
     let target_flag = format!("--target={}", target.triple());
     let out = Command::new(clang)

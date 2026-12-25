@@ -51,7 +51,14 @@ impl TrainingGraph {
         checkpoint: bool,
     ) -> usize {
         let id = self.nodes.len();
-        self.nodes.push(GraphNode { id, op, inputs, output_bytes, device, checkpoint });
+        self.nodes.push(GraphNode {
+            id,
+            op,
+            inputs,
+            output_bytes,
+            device,
+            checkpoint,
+        });
         id
     }
 
@@ -75,7 +82,11 @@ impl TrainingGraph {
                 && self.nodes[i + 1].inputs == [self.nodes[i].id]
                 && self.nodes[i + 2].inputs == [self.nodes[i + 1].id]
             {
-                let inputs = self.nodes[i].inputs.iter().map(|&x| remap.get(x).copied().unwrap_or(x)).collect();
+                let inputs = self.nodes[i]
+                    .inputs
+                    .iter()
+                    .map(|&x| remap.get(x).copied().unwrap_or(x))
+                    .collect();
                 let nid = out.add_node(
                     GraphOp::FusedLinearBiasSilu,
                     inputs,
@@ -117,7 +128,11 @@ impl TrainingGraph {
                 i += 2;
                 continue;
             }
-            let inputs = self.nodes[i].inputs.iter().map(|&x| remap.get(x).copied().unwrap_or(x)).collect();
+            let inputs = self.nodes[i]
+                .inputs
+                .iter()
+                .map(|&x| remap.get(x).copied().unwrap_or(x))
+                .collect();
             let nid = out.add_node(
                 self.nodes[i].op.clone(),
                 inputs,

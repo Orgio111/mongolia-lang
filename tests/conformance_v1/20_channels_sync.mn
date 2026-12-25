@@ -1,0 +1,7 @@
+import std::channel as ch;
+fn main() {
+    let c = ch::open();
+    print(ch::send_i64(c, 99));
+    print(ch::recv_i64(c, 0));
+    ch::close_chan(c);
+}

@@ -71,7 +71,9 @@ pub fn fused_adamw_step(
 ) -> Result<(), GpuError> {
     let n = weights.len();
     if grads.len() != n || m.len() != n || v.len() != n || wd_mask.len() != n {
-        return Err(GpuError::ShapeMismatch("fused_adamw_step length mismatch".into()));
+        return Err(GpuError::ShapeMismatch(
+            "fused_adamw_step length mismatch".into(),
+        ));
     }
     let t = step.max(1) as f64;
     let b1 = f64::from(cfg.beta1);

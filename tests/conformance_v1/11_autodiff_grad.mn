@@ -1,0 +1,4 @@
+fn sq(x: f64) -> f64 { return x * x; }
+fn main() {
+    print(grad(sq)(3.0));
+}

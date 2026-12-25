@@ -14,7 +14,11 @@ pub mod tensor_core;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GpuError {
-    OutOfMemory { requested: usize, live: usize, limit: usize },
+    OutOfMemory {
+        requested: usize,
+        live: usize,
+        limit: usize,
+    },
     InvalidBuffer(u64),
     ShapeMismatch(String),
     BackendUnavailable(String),
@@ -24,8 +28,15 @@ pub enum GpuError {
 impl std::fmt::Display for GpuError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::OutOfMemory { requested, live, limit } => {
-                write!(f, "VRAM OOM: requested {requested}B, live {live}B, limit {limit}B")
+            Self::OutOfMemory {
+                requested,
+                live,
+                limit,
+            } => {
+                write!(
+                    f,
+                    "VRAM OOM: requested {requested}B, live {live}B, limit {limit}B"
+                )
             }
             Self::InvalidBuffer(id) => write!(f, "invalid or freed device buffer #{id}"),
             Self::ShapeMismatch(s) => write!(f, "shape mismatch: {s}"),

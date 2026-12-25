@@ -7,7 +7,9 @@ use mn_core::{
     engine,
     frontend::{self, Expr, ExprKind, Stmt},
 };
-use mn_pkg::{pkg_add, pkg_build, pkg_init, pkg_publish_local, pkg_remove, pkg_update, pkg_verify, DepSpec};
+use mn_pkg::{
+    pkg_add, pkg_build, pkg_init, pkg_publish_local, pkg_remove, pkg_update, pkg_verify, DepSpec,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -22,7 +24,12 @@ fn arg_str(args: &[OsString], idx: usize) -> Result<String, (u8, String)> {
     args.get(idx)
         .and_then(|s| s.to_str())
         .map(ToOwned::to_owned)
-        .ok_or_else(|| (2, format!("missing or non-UTF-8 argument at position {idx}")))
+        .ok_or_else(|| {
+            (
+                2,
+                format!("missing or non-UTF-8 argument at position {idx}"),
+            )
+        })
 }
 
 fn flag_val(args: &[OsString], flag: &str) -> Option<String> {
@@ -168,8 +175,7 @@ pub fn run_pkg(args: &[OsString]) -> Result<(), (u8, String)> {
                 Some(v) => Some(load_hex_or_file(&v)?),
                 None => None,
             };
-            let entry =
-                pkg_publish_local(&dir, &reg_dir, seed.as_deref()).map_err(|e| (1, e))?;
+            let entry = pkg_publish_local(&dir, &reg_dir, seed.as_deref()).map_err(|e| (1, e))?;
             println!(
                 "published {}@{} sha256={} signed={}",
                 entry.name,
@@ -266,7 +272,11 @@ fn lint_stmts(
             break;
         }
         match s {
-            Stmt::Let(n, _, e) | Stmt::MutLet(n, _, e) | Stmt::PlacedLet { name: n, expr: e, .. } => {
+            Stmt::Let(n, _, e)
+            | Stmt::MutLet(n, _, e)
+            | Stmt::PlacedLet {
+                name: n, expr: e, ..
+            } => {
                 collect_used_vars(e, used);
                 declared.push(n.clone());
             }
@@ -302,7 +312,9 @@ fn lint_stmts(
                     lint_stmts(eb, file, declared, used, items);
                 }
             }
-            Stmt::While { condition, body, .. } => {
+            Stmt::While {
+                condition, body, ..
+            } => {
                 collect_used_vars(condition, used);
                 if body.is_empty() {
                     items.push(LintItem {
@@ -444,7 +456,12 @@ pub fn run_doc(args: &[OsString]) -> Result<(), (u8, String)> {
         .get(1)
         .filter(|a| !a.to_str().is_some_and(|s| s.starts_with('-')))
         .map(PathBuf::from)
-        .ok_or_else(|| (2, "usage: mn doc FILE_OR_DIR [--format md|html] [-o OUT]".into()))?;
+        .ok_or_else(|| {
+            (
+                2,
+                "usage: mn doc FILE_OR_DIR [--format md|html] [-o OUT]".into(),
+            )
+        })?;
     let format = flag_val(args, "--format").unwrap_or_else(|| "md".into());
     let out_opt = flag_val(args, "-o").map(PathBuf::from);
     let files = collect_mn_files(&target)?;
@@ -527,7 +544,11 @@ pub fn run_doc(args: &[OsString]) -> Result<(), (u8, String)> {
     if let Some(out) = out_opt {
         if out.is_dir() || out.to_string_lossy().ends_with('/') {
             fs::create_dir_all(&out).map_err(|e| (2, e.to_string()))?;
-            let fname = if format == "html" { "index.html" } else { "API.md" };
+            let fname = if format == "html" {
+                "index.html"
+            } else {
+                "API.md"
+            };
             fs::write(out.join(fname), rendered).map_err(|e| (2, e.to_string()))?;
         } else {
             if let Some(parent) = out.parent() {
@@ -568,12 +589,16 @@ pub fn run_bench(args: &[OsString]) -> Result<(), (u8, String)> {
             .and_then(|v| v.mir()?.compile(true))
             .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
         for _ in 0..2 {
-            let _ = img.run().map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+            let _ = img
+                .run()
+                .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
         }
         let mut samples = Vec::with_capacity(iters);
         for _ in 0..iters {
             let t0 = Instant::now();
-            let _ = img.run().map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+            let _ = img
+                .run()
+                .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
             samples.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
         let min_ms = samples.iter().copied().fold(f64::INFINITY, f64::min);
@@ -646,7 +671,9 @@ pub fn run_profile(args: &[OsString]) -> Result<(), (u8, String)> {
     let compile_us = t4.elapsed().as_micros();
 
     let t5 = Instant::now();
-    let _ = img.run().map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+    let _ = img
+        .run()
+        .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
     let exec_us = t5.elapsed().as_micros();
 
     if json_mode {
@@ -732,17 +759,24 @@ pub fn run_release(args: &[OsString]) -> Result<(), (u8, String)> {
             let out = flag_val(args, "--out")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(format!("{}.sig", file.display())));
-            fs::write(&out, format!("{}\n", hex_encode(&sig)))
-                .map_err(|e| (2, e.to_string()))?;
+            fs::write(&out, format!("{}\n", hex_encode(&sig))).map_err(|e| (2, e.to_string()))?;
             println!("signed {}", out.display());
             Ok(())
         }
         "verify" => {
             let file = PathBuf::from(arg_str(args, 2)?);
-            let sig_arg = flag_val(args, "--sig")
-                .ok_or_else(|| (2, "mn release verify FILE --sig SIG_FILE --pubkey PUB".into()))?;
-            let pk_arg = flag_val(args, "--pubkey")
-                .ok_or_else(|| (2, "mn release verify FILE --sig SIG_FILE --pubkey PUB".into()))?;
+            let sig_arg = flag_val(args, "--sig").ok_or_else(|| {
+                (
+                    2,
+                    "mn release verify FILE --sig SIG_FILE --pubkey PUB".into(),
+                )
+            })?;
+            let pk_arg = flag_val(args, "--pubkey").ok_or_else(|| {
+                (
+                    2,
+                    "mn release verify FILE --sig SIG_FILE --pubkey PUB".into(),
+                )
+            })?;
             let data = fs::read(&file).map_err(|e| (2, e.to_string()))?;
             let sig_hex = load_hex_or_file(&sig_arg)?;
             let pk_hex = load_hex_or_file(&pk_arg)?;
@@ -792,7 +826,9 @@ pub fn run_release(args: &[OsString]) -> Result<(), (u8, String)> {
                         let name = p.get("name").cloned().unwrap_or_default();
                         let version = p.get("version").cloned().unwrap_or_default();
                         let hash_part = match p.get("checksum") {
-                            Some(h) => format!(",\"hashes\":[{{\"alg\":\"SHA-256\",\"content\":\"{h}\"}}]"),
+                            Some(h) => {
+                                format!(",\"hashes\":[{{\"alg\":\"SHA-256\",\"content\":\"{h}\"}}]")
+                            }
                             None => String::new(),
                         };
                         comps.push(format!(
@@ -841,9 +877,6 @@ pub fn run_release(args: &[OsString]) -> Result<(), (u8, String)> {
             }
             Ok(())
         }
-        _ => Err((
-            2,
-            "usage: mn release keygen|sign|verify|sbom".into(),
-        )),
+        _ => Err((2, "usage: mn release keygen|sign|verify|sbom".into())),
     }
 }

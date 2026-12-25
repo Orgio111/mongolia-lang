@@ -1,0 +1,8 @@
+enum Side<T> { Left(T), Right(T) }
+fn id<T>(x: T) -> T { return x; }
+fn pick<T>(s: Side<T>) -> T {
+    return match s { Left(v) => id(v), Right(v) => id(v) };
+}
+fn main() {
+    print(pick(Side::Right(3)));
+}

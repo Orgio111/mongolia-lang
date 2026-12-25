@@ -993,13 +993,11 @@ pub(super) fn binary_on<'a>(
         (Value::Trit(x), Value::Trit(y)) => {
             narrow_signed(op, x as i64, y as i64, -1, 1, span).map(|v| Value::Trit(v as i8))
         }
-        (Value::F8E4M3(x), Value::F8E4M3(y)) => {
-            Ok(Value::F8E4M3(f8_e4m3_from_f64(float_op(
-                op,
-                f64_from_f8_e4m3(x),
-                f64_from_f8_e4m3(y),
-            ))))
-        }
+        (Value::F8E4M3(x), Value::F8E4M3(y)) => Ok(Value::F8E4M3(f8_e4m3_from_f64(float_op(
+            op,
+            f64_from_f8_e4m3(x),
+            f64_from_f8_e4m3(y),
+        )))),
         (Value::Simd(x), Value::Simd(y)) => {
             if x.len() != y.len() {
                 return Err(error(span, "E_SHAPE", "SIMD lane mismatch"));

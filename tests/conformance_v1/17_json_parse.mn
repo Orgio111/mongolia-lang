@@ -1,0 +1,8 @@
+import std::json as j;
+import std::error as e;
+fn main() {
+    let raw = "{\"n\":42,\"name\":\"mn\"}";
+    print(j::validate(raw));
+    print(e::unwrap_or(j::get_i64(raw, "n"), 0));
+    print(j::get_str(raw, "name"));
+}

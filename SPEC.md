@@ -1,6 +1,6 @@
 # Mongolia v0.1 language specification
 
-> This is the normative supported-subset specification, not the workspace release version. The current workspace is `0.4.0-dev.3`; see [`CURRENT_STATUS.md`](CURRENT_STATUS.md) for current implementation and qualification status.
+> This is the historical v0.1 supported-subset specification. The current workspace release is `1.0.0`; see [`docs/SPEC_v1.0.md`](docs/SPEC_v1.0.md) for the normative v1.0.0 specification and [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) for compatibility guarantees.
 
 For the historical compiler 0.2.0-dev.1, `LANGUAGE_SPECIFICATION_UPDATE.md` extended the foundation below. grammar.ebnf includes explicit numeric conversions.
 
