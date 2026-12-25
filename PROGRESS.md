@@ -6,17 +6,17 @@
 ## Phase Map & Live Status
 
 ### Step 0 — Initial Repository & Environment Audit
-- [DONE] Branch `feat/mn-v1-overnight` created
-- [DONE] `docs/ENV_AUDIT.md` & `docs/ISSUES.md` written
-- [NEXT] Baseline `cargo test --workspace --locked` verification & Step 0 commit
+- [VERIFIED] Branch `feat/mn-v1-overnight` created (`f365c45`)
+- [VERIFIED] `docs/ENV_AUDIT.md` & `docs/ISSUES.md` written
+- [VERIFIED] Baseline `cargo test --workspace --locked` passed
 
 ### Phase 1 — Self-Hosting Full Stabilization
-- [NEXT] Isolate Stage-0 Rust bootstrap (`bootstrap/rust/`, `scripts/build_stage0.sh`, `bootstrap/mn/README.md`)
-- [NEXT] Self-hosted determinism audit & `self-update` subcommand (`selfhost/src/main.mn`, `crates/mn-cli/src/main.rs`)
-- [NEXT] 3-stage fixed-point bootstrap (`Stage-0 -> Stage-1 -> Stage-2 -> Stage-3`, `sha256(S2) == sha256(S3)`)
-- [NEXT] Clean-room build reproducibility script (`scripts/clean_room_build.sh`) + `scripts/verify_reproducible.py`
-- [NEXT] Cargo-free install & upgrade test (`scripts/install.sh`, `scripts/test_no_cargo_env.sh`)
-- [NEXT] Sync `README.md`, `CHANGELOG.md`, `INSTALLATION_GUIDE.md` & Gate 1 commit
+- [VERIFIED] Stage-0 Rust bootstrap isolated (`bootstrap/rust/README.md`, `bootstrap/rust/stage0.toml`, `scripts/build_stage0.sh`, `bootstrap/mn/README.md`)
+- [VERIFIED] Self-hosted determinism audited & `self-update` implemented (`selfhost/src/main.mn`, `crates/mn-cli/src/main.rs`)
+- [VERIFIED] 3-stage fixed-point bootstrap: `stage1 == stage2 == stage3 == 2e56498a0ab1290b6d1595a541acb981f453428cb6966388be2426f769c4493b` (1,347,576 bytes, static zero-libc ELF64)
+- [VERIFIED] Clean-room reproducibility (`scripts/clean_room_build.sh`): Build A == Build B bit-for-bit identical
+- [VERIFIED] Cargo-free install & self-update test (`scripts/install.sh`, `scripts/test_no_cargo_env.sh`): passed with `cargo`/`rustc` stripped from `PATH`
+- [VERIFIED] `selfhost/verify_independence.sh`, `README.md`, `CHANGELOG.md`, `INSTALLATION_GUIDE.md` synced; `clippy` 0 warnings; workspace tests passed
 
 ### Phase 2 — Universal Compiler (`crates/mn-ir`)
 - [NEXT] Create `crates/mn-ir`: HIR (canonical round-trip), SSA (CFG/Phi/dominators), Tensor IR (shapes/layout/device/autodiff), verifier

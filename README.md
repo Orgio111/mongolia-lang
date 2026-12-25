@@ -6,7 +6,8 @@ Mongolia 0.4.0-dev.3 is a bilingual, statically checked language for CPU scalar 
 
 ## Build and run
 
-From the extracted repository, with rustup and a native linker available:
+### Stage-0 (Rust seed compiler)
+From the repository root, with `rustc`/`cargo` (`1.100.0`) and a native linker available:
 
 ```sh
 cargo build --workspace --release --locked
@@ -14,7 +15,23 @@ cargo run --locked -p mn-cli -- run examples/phase13/mongolian --backend vm
 cargo run --locked -p mn-cli -- test examples/phase13/english
 ```
 
-The first program prints 12 and a transposed matrix. The test project prints 42. Install the CLI using `cargo install --locked --path crates/mn-cli`.
+The first program prints `12` and a transposed matrix. The test project prints `42`.
+
+### Self-hosted bootstrap & Cargo-free install
+The zero-libc self-hosted compiler lives under `selfhost/src/`. Build and verify the `Stage-0 -> Stage-1 -> Stage-2 -> Stage-3` fixed point (`sha256(Stage-2) == sha256(Stage-3)`):
+
+```sh
+bash scripts/build_stage0.sh
+bash scripts/clean_room_build.sh
+bash selfhost/verify_independence.sh
+```
+
+Install and upgrade with zero Cargo/Rust dependency:
+
+```sh
+PREFIX="$HOME/.local" bash scripts/install.sh
+bash scripts/test_no_cargo_env.sh
+```
 
 ```mn
 функц main() {

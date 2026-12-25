@@ -214,6 +214,7 @@ fn usage() {
     print("  mn test <DIR> | clean [DIR] | package <DIR> [-o OUT.mnpkg]");
     print("  mn fmt <FILE> [--check] | doc <FILE> [-o OUT.md]");
     print("  mn debug <FILE> | prof <FILE> | lsp --check <FILE>");
+    print("  mn self-update <NEW_BINARY> [--dest <INSTALLED_MN>]");
     print("  mn --version | --help");
 }
 
@@ -544,6 +545,45 @@ fn main() {
             return;
         }
         print("PASS");
+        return;
+    }
+
+    if cmd_s == "self-update" && argc >= 2 {
+        let cand_p = get_arg(raw_args, idx_tab, 1);
+        let cand_s = s::from_bytes(cand_p);
+        if !fs::file_exists(cand_s) {
+            print("Error[E_IO]: candidate binary not found");
+            proc::exit(1);
+            return;
+        }
+        let mut dest_p = a::str_to_bytes("/usr/local/bin/mn");
+        let mut i = 2;
+        while i < argc {
+            if s::from_bytes(get_arg(raw_args, idx_tab, i)) == "--dest" && i + 1 < argc {
+                dest_p = get_arg(raw_args, idx_tab, i + 1);
+                i = i + 2;
+            } else {
+                i = i + 1;
+            }
+        }
+        let data = io::read_file(cand_s);
+        let dlen = c::len(data);
+        if dlen < 64 || a::gu(data, 0) != 127 || a::gu(data, 1) != 69 || a::gu(data, 2) != 76 || a::gu(data, 3) != 70 {
+            print("Error[E_UPDATE]: candidate is not a valid ELF64 binary");
+            proc::exit(1);
+            return;
+        }
+        ensure_parent(dest_p);
+        let dest_s = s::from_bytes(dest_p);
+        if fs::file_exists(dest_s) {
+            let _rm = fs::remove_file(dest_s);
+        }
+        if !io::write_file(dest_s, data) {
+            print("Error[E_IO]: failed to install updated binary");
+            proc::exit(1);
+            return;
+        }
+        print("UPDATED");
         return;
     }
 

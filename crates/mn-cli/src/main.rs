@@ -185,7 +185,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn self-update NEW_BINARY [--dest PATH]\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -749,6 +749,42 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 writeln!(std::io::stdout(), "no tile kernels declared")
                     .map_err(|e| (2, e.to_string()))?;
             }
+            Ok(())
+        }
+        "self-update" if args.len() >= 2 => {
+            let cand = Path::new(&args[1]);
+            let mut dest = std::env::current_exe().map_err(|e| (2, e.to_string()))?;
+            let mut idx = 2;
+            while idx < args.len() {
+                if args[idx] == "--dest" && idx + 1 < args.len() {
+                    dest = Path::new(&args[idx + 1]).to_path_buf();
+                    idx += 2;
+                } else {
+                    return Err((2, usage.to_owned()));
+                }
+            }
+            let bytes = fs::read(cand).map_err(|e| (1, format!("E_IO: {e}")))?;
+            if bytes.len() < 64 || !bytes.starts_with(b"\x7fELF") {
+                return Err((1, "E_UPDATE: candidate is not a valid ELF64 binary".into()));
+            }
+            if let Some(parent) = dest.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent).map_err(|e| (1, format!("E_IO: {e}")))?;
+                }
+            }
+            let tmp = dest.with_extension("mn_update_tmp");
+            fs::write(&tmp, &bytes).map_err(|e| (1, format!("E_IO: {e}")))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))
+                    .map_err(|e| (1, format!("E_IO: {e}")))?;
+            }
+            fs::rename(&tmp, &dest).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                (1, format!("E_IO: {e}"))
+            })?;
+            writeln!(std::io::stdout(), "UPDATED").map_err(|e| (2, e.to_string()))?;
             Ok(())
         }
         "repl" if args.len() == 1 => {

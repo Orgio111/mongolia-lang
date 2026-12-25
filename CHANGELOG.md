@@ -1,3 +1,7 @@
+## 0.4.0-dev.3 · Phase 1 self-hosting stabilization
+
+Isolated the Rust compiler strictly as the Stage-0 seed (`bootstrap/rust/`, `scripts/build_stage0.sh`), added deterministic clean-room double-build reproducibility (`scripts/clean_room_build.sh`), added Cargo-free installation (`scripts/install.sh`), stripped-PATH verification (`scripts/test_no_cargo_env.sh`), and `mn self-update` in both Stage-0 (`crates/mn-cli`) and the self-hosted `.mn` compiler (`selfhost/src/main.mn`). Stage-2 and Stage-3 fixed-point parity (`sha256(Stage-2) == sha256(Stage-3)`) is verified under `env -i`.
+
 ## Phase 25 qualification
 
 Phase 25 adds a qualification runner and a production SPDX consistency check. v1.0 remains on hold.

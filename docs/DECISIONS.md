@@ -27,3 +27,12 @@
 ## D-007: Structured Concurrency Semantics
 - **Decision:** `spawn { ... }` / `ажил { ... }` runs structured child work that completes before leaving the enclosing scope, and `Channel[i64]` wraps `Arc<(Mutex<VecDeque<i64>>, Condvar, AtomicBool)>`.
 - **Rationale:** Prevents orphan threads and guarantees deterministic, leak-free behavior across both interpreter and bytecode VM.
+
+## D-008: Strict Stage-0 Rust Isolation & Cargo-Free `self-update`
+- **Decision:** Isolate the Rust workspace compiler strictly under the Stage-0 bootstrap contract (`bootstrap/rust/` + `scripts/build_stage0.sh`) while advancing the zero-libc self-hosted `.mn` compiler (`selfhost/src/`) with native `mn self-update <NEW_BINARY> [--dest <PATH>]` validating `\x7fELF` before replacing the executable (unlinking first on POSIX to avoid `ETXTBSY`).
+- **Rationale:** Guarantees that Stage-2 and Stage-3 self-compilation, user installations, program builds, and upgrades require zero `cargo` or `rustc` presence.
+
+## D-009: Zero External Crates.io Dependencies for v1.0 Crates
+- **Decision:** All new v1.0 workspace crates (`mn-ir`, `mn-gpu`, `mn-ai`, `mn-pkg`) depend strictly on Rust `std` and local workspace path crates (`mn-core`, `mn-verify`, `mn-ffi`, `mn-cache`). Low-level OS/ISA operations (`mmap`/`mprotect`, `dlopen`, SIMD intrinsics) stay confined to audited `#[allow(unsafe_code)]` submodules while pure logic crates enforce `#![forbid(unsafe_code)]`.
+- **Rationale:** Keeps `Cargo.lock` 100% offline-reproducible (`--offline`), satisfies the existing SPDX dependency inventory policy without new external supply-chain risk, and speeds up builds dramatically.
+

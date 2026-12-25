@@ -1,10 +1,15 @@
-# Bootstrap `.mn` modules (MBP-1 subset)
+# Bootstrap `.mn` modules (historical S02 MBP-1 subset)
 
-Self-hosted compiler pieces written in Mongolia itself. These are **bounded
-demos qualified by host tests**, not a complete self-hosting compiler.
-Stage 1 / Stage 2 self-compilation is **NOT_EXECUTED**; the Rust compiler
-remains the production compiler. See `S02_EXECUTION_PLAN.md` at the repo root
-for the full S02 scope and `MN_LANGUAGE_BOOTSTRAP_GAPS.md` for what is missing.
+> **Note (v1.0):** These files are the **historical S02 expression-subset demos**
+> qualified by `crates/mn-core/tests/s02.rs`. The **full zero-libc self-hosted
+> Mongolia compiler** lives under `selfhost/src/` (`main.mn`, `lexer.mn`,
+> `parser.mn`, `sema.mn`, `mir_ssa.mn`, `opt.mn`, `bytecode.mn`, `mnvm.mn`,
+> `codegen_x86_64.mn`, `codegen_aarch64.mn`, `codegen_wasm.mn`, `elf_linker.mn`,
+> `runtime_native.mn`, `tools.mn`, `unicode.mn`, `arena.mn`).
+> The isolated Stage-0 Rust seed compiler contract lives in `bootstrap/rust/`.
+
+Below is the original S02 historical documentation:
+
 
 ## Modules
 

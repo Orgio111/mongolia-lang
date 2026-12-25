@@ -1,0 +1,11 @@
+[bootstrap]
+role = "stage0-seed-compiler"
+workspace_root = "../.."
+cli_package = "mn-cli"
+binary = "target/release/mn"
+selfhost_entry = "selfhost/src/main.mn"
+stage1_output = "target/selfhost/stage1_mn"
+stage2_output = "target/selfhost/stage2_mn"
+stage3_output = "target/selfhost/stage3_mn"
+source_date_epoch = 0
+requires_rust_after_stage1 = false

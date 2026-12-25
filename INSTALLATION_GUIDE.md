@@ -1,23 +1,40 @@
-# Install the Phase 13 development compiler
+# Install Mongolia (`.mn`)
 
-The archive filename and `mn --version` identify 0.2.0-dev.3. This build targets developers validating the proposed 0.2 language surface.
+Mongolia supports two installation paths:
 
-## From source
-Unpack the source ZIP into a fresh directory and enter mongolia-lang. Verify the file inventory with `sha256sum -c SHA256SUMS` on Linux. Install rustup and a native linker. Cargo reads rust-toolchain.toml and Cargo.lock. A fresh host needs network access or a prepared toolchain and dependency cache.
+1. **Cargo-free standalone install (self-hosted zero-libc `mn` binary):** requires zero `cargo` or `rustc`.
+2. **From source (Stage-0 Rust seed compiler):** requires Rust `1.100.0` (pinned in `rust-toolchain.toml`) and a native linker.
+
+## Cargo-Free Standalone Installation
+
+Given a built or released self-hosted binary (`target/selfhost/stage3_mn` on Linux `x86_64`):
 
 ```sh
-cargo build --release --workspace --locked
-cargo test --workspace --locked
-cargo install --locked --path crates/mn-cli
+PREFIX="$HOME/.local" bash scripts/install.sh
+export PATH="$HOME/.local/bin:$PATH"
 mn --version
-mn run examples/phase13/mongolian --backend vm
 ```
 
-## Linux x86-64 GNU package
-Check the ZIP checksum against the separately delivered SHA256SUMS. Extract into a fresh trusted directory. Verify the extracted SHA256SUMS, then execute bin/mn --version. The package includes the input hashes and target in BUILD.json plus license notices. Use on a compatible GNU/Linux host. To install into a chosen directory, invoke the source repository's installers/install.sh with the extracted binary path, its BUILD.json SHA-256 and that directory. The installer checks the staged bytes and refuses to overwrite an existing executable.
+Upgrade an installed binary atomically without Cargo or Rust:
 
-The verification evidence covers the Linux x86-64 host. See COMPATIBILITY_REPORT.md for compile-only targets and hosted CI status. The stable Phase 10 distribution remains separately versioned.
+```sh
+mn self-update /path/to/new/mn --dest "$HOME/.local/bin/mn"
+```
 
-For source builds of the Phase 15 trainer, run `cargo install --locked --path crates/mn-train` in the extracted source repository. Use `mn-train --help` to check the installation.
+Verify installation, compilation, execution, and upgrade in a stripped PATH without `cargo`/`rustc`:
 
-For the Phase 17 development compiler and creation of standalone Linux x86-64 GNU applications, follow LINKER_INTEGRATION.md. The optional CPU build requires the pinned external development toolchain.
+```sh
+bash scripts/test_no_cargo_env.sh
+```
+
+## Stage-0 Bootstrap & Fixed-Point Self-Hosting Build
+
+To rebuild from source and prove the `Stage-0 -> Stage-1 -> Stage-2 -> Stage-3` fixed point (`sha256(Stage-2) == sha256(Stage-3)`):
+
+```sh
+bash scripts/build_stage0.sh
+bash scripts/clean_room_build.sh
+bash selfhost/verify_independence.sh
+```
+
+See `bootstrap/rust/README.md` for the Stage-0 isolation contract and `scripts/verify_reproducible.py` for Stage-0 Rust binary reproducibility.
