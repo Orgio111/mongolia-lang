@@ -135,3 +135,47 @@ def test_browser_delta_interface_and_action_packets():
     tainted = TaggedPayload("bad web", ModalityID.UNTRUSTED_WEB, "http://evil.test")
     dec_b, pkt_b = agent.browser.emit_mouse(1, 1, 1, context=[tainted])
     assert dec_b.allowed is False and pkt_b is None
+
+
+def test_path_prefix_bypass_and_sensitive_paths_blocked():
+    agent = OmniAgentRuntime()
+    evil_sibling = f"{agent.sandbox_root}_evil/secret.txt"
+    for cmd in [
+        f"cat {evil_sibling}",
+        "cat /proc/self/environ",
+        "cat ~/secret",
+        "rm -r -f ./foo",
+    ]:
+        dec = agent.policy_gate.check_payload_for_action(cmd)
+        assert dec.allowed is False, f"Bypass leaked: {cmd}"
+
+
+def test_pty_timeout_does_not_hang_or_retry():
+    import time
+
+    agent = OmniAgentRuntime()
+    agent.terminal.timeout_s = 0.3
+    t0 = time.monotonic()
+    dec, _, rc, out = agent.terminal.run("sleep 5")
+    elapsed = time.monotonic() - t0
+    assert dec.allowed is True
+    assert rc == 124
+    assert "TIMEOUT" in out
+    assert elapsed < 2.0, f"PTY timeout took too long: {elapsed:.2f}s"
+
+
+def test_ssrf_redirect_to_loopback_blocked():
+    from omni_peb.agent_runtime import _SafeRedirectHandler, _is_private_or_metadata_host
+    import urllib.request
+
+    assert _is_private_or_metadata_host("127.0.0.1") is True
+    assert _is_private_or_metadata_host("::ffff:127.0.0.1") is True
+    assert _is_private_or_metadata_host("169.254.169.254") is True
+    assert _is_private_or_metadata_host("nonexistent.invalid.local") is True
+
+    handler = _SafeRedirectHandler(allow_local_test=False)
+    req = urllib.request.Request("https://public.example/start")
+    with pytest.raises(PermissionError, match="SSRF"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1:8080/secret")
+    with pytest.raises(PermissionError, match="SSRF"):
+        handler.redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")

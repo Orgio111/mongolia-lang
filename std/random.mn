@@ -1,10 +1,16 @@
 module std::random;
 
 pub fn next_seed(state: i64) -> i64 {
-    // Deterministic LCG step staying well within positive signed 63-bit bounds.
+    // Deterministic Lehmer/Park-Miller LCG step safe for all i64 inputs.
     let m = 2147483647;
     let mut s = state;
-    if s < 0 { s = 0 - s; }
+    if s == -9223372036854775807 - 1 {
+        s = 1;
+    } else if s < 0 {
+        s = 0 - s;
+    }
+    s = s - (s / m) * m;
+    if s <= 0 { s = 1; }
     let q = s / 44488;
     let r = s - q * 44488;
     let mut next = 48271 * r - 3399 * q;

@@ -22,6 +22,14 @@ pub extern "C" fn omni_has_avx2() -> i32 {
     0
 }
 
+fn max_elems<T>(len: usize) -> bool {
+    let sz = std::mem::size_of::<T>();
+    if sz == 0 {
+        return false;
+    }
+    len <= (isize::MAX as usize) / sz
+}
+
 /// Encodes `input[0..in_len]` into `[out_cap, 12]` u16 slots using SyncSlot (AVX2 or scalar).
 /// Returns number of slots written, or negative error code (`-1` null, `-2` buffer too small, `-3` panic).
 /// If `out_ptr` is null and `out_cap == 0`, returns the required slot count without writing.
@@ -44,6 +52,9 @@ pub unsafe extern "C" fn omni_syncslot_encode(
         if input_ptr.is_null() {
             return -1isize;
         }
+        if !max_elems::<u8>(in_len) {
+            return -2isize;
+        }
         let data = slice::from_raw_parts(input_ptr, in_len);
         let slots = if use_avx2 != 0 {
             encode_syncslot(data)
@@ -51,17 +62,23 @@ pub unsafe extern "C" fn omni_syncslot_encode(
             encode_syncslot_scalar(data)
         };
         if out_ptr.is_null() {
-            return slots.len() as isize;
+            return isize::try_from(slots.len()).unwrap_or(-2);
         }
         if slots.len() > out_cap {
-            return -(slots.len() as isize);
+            return isize::try_from(slots.len()).map(|n| -n).unwrap_or(-2);
         }
-        let out_slice = slice::from_raw_parts_mut(out_ptr, slots.len() * SLOT_SIZE);
+        let Some(out_elems) = slots.len().checked_mul(SLOT_SIZE) else {
+            return -2isize;
+        };
+        if !max_elems::<u16>(out_elems) {
+            return -2isize;
+        }
+        let out_slice = slice::from_raw_parts_mut(out_ptr, out_elems);
         for (i, slot) in slots.iter().enumerate() {
             let base = i * SLOT_SIZE;
             out_slice[base..base + SLOT_SIZE].copy_from_slice(slot);
         }
-        slots.len() as isize
+        isize::try_from(slots.len()).unwrap_or(-2)
     }));
     res.unwrap_or(-3)
 }
@@ -84,20 +101,29 @@ pub unsafe extern "C" fn omni_syncslot_encode_fixed(
         if input_ptr.is_null() {
             return -1isize;
         }
+        if !max_elems::<u8>(in_len) {
+            return -2isize;
+        }
         let data = slice::from_raw_parts(input_ptr, in_len);
         let slots = encode_fixed_patch(data);
         if out_ptr.is_null() {
-            return slots.len() as isize;
+            return isize::try_from(slots.len()).unwrap_or(-2);
         }
         if slots.len() > out_cap {
-            return -(slots.len() as isize);
+            return isize::try_from(slots.len()).map(|n| -n).unwrap_or(-2);
         }
-        let out_slice = slice::from_raw_parts_mut(out_ptr, slots.len() * SLOT_SIZE);
+        let Some(out_elems) = slots.len().checked_mul(SLOT_SIZE) else {
+            return -2isize;
+        };
+        if !max_elems::<u16>(out_elems) {
+            return -2isize;
+        }
+        let out_slice = slice::from_raw_parts_mut(out_ptr, out_elems);
         for (i, slot) in slots.iter().enumerate() {
             let base = i * SLOT_SIZE;
             out_slice[base..base + SLOT_SIZE].copy_from_slice(slot);
         }
-        slots.len() as isize
+        isize::try_from(slots.len()).unwrap_or(-2)
     }));
     res.unwrap_or(-3)
 }
@@ -122,21 +148,27 @@ pub unsafe extern "C" fn omni_syncslot_decode(
         if slots_ptr.is_null() {
             return -1isize;
         }
-        let raw = slice::from_raw_parts(slots_ptr, num_slots * SLOT_SIZE);
+        let Some(in_elems) = num_slots.checked_mul(SLOT_SIZE) else {
+            return -2isize;
+        };
+        if !max_elems::<u16>(in_elems) || !max_elems::<u8>(out_cap) {
+            return -2isize;
+        }
+        let raw = slice::from_raw_parts(slots_ptr, in_elems);
         let mut slots = Vec::with_capacity(num_slots);
         for &chunk in raw.as_chunks::<SLOT_SIZE>().0 {
             slots.push(chunk);
         }
         let decoded = decode_slots(&slots);
         if out_ptr.is_null() {
-            return decoded.len() as isize;
+            return isize::try_from(decoded.len()).unwrap_or(-2);
         }
         if decoded.len() > out_cap {
-            return -(decoded.len() as isize);
+            return isize::try_from(decoded.len()).map(|n| -n).unwrap_or(-2);
         }
         let out_slice = slice::from_raw_parts_mut(out_ptr, decoded.len());
         out_slice.copy_from_slice(&decoded);
-        decoded.len() as isize
+        isize::try_from(decoded.len()).unwrap_or(-2)
     }));
     res.unwrap_or(-3)
 }
@@ -171,25 +203,34 @@ pub unsafe extern "C" fn omni_delta_tile_diff(
         else {
             return -2isize;
         };
+        if !max_elems::<u8>(total) {
+            return -2isize;
+        }
         let prev = slice::from_raw_parts(prev_ptr, total);
         let curr = slice::from_raw_parts(curr_ptr, total);
         let Ok(tiles) = diff_frames(prev, curr, height, width, channels, tile_size, eps) else {
             return -2isize;
         };
         if out_coords.is_null() || out_rms.is_null() {
-            return tiles.len() as isize;
+            return isize::try_from(tiles.len()).unwrap_or(-2);
         }
         if tiles.len() > max_tiles {
-            return -(tiles.len() as isize);
+            return isize::try_from(tiles.len()).map(|n| -n).unwrap_or(-2);
         }
-        let coords = slice::from_raw_parts_mut(out_coords, tiles.len() * 2);
+        let Some(coord_elems) = tiles.len().checked_mul(2) else {
+            return -2isize;
+        };
+        if !max_elems::<u16>(coord_elems) || !max_elems::<f32>(tiles.len()) {
+            return -2isize;
+        }
+        let coords = slice::from_raw_parts_mut(out_coords, coord_elems);
         let rms = slice::from_raw_parts_mut(out_rms, tiles.len());
         for (i, t) in tiles.iter().enumerate() {
             coords[i * 2] = t.tile_x;
             coords[i * 2 + 1] = t.tile_y;
             rms[i] = t.rms_diff;
         }
-        tiles.len() as isize
+        isize::try_from(tiles.len()).unwrap_or(-2)
     }));
     res.unwrap_or(-3)
 }
@@ -212,10 +253,21 @@ pub unsafe extern "C" fn omni_ternary_matmul_f32(
         if x_ptr.is_null() || w_packed_ptr.is_null() || out_ptr.is_null() {
             return -1i32;
         }
+        if m == 0 || k == 0 || n == 0 {
+            return -2i32;
+        }
         let row_bytes = k.div_ceil(4);
-        let x = slice::from_raw_parts(x_ptr, m * k);
-        let w = slice::from_raw_parts(w_packed_ptr, n * row_bytes);
-        let out = slice::from_raw_parts_mut(out_ptr, m * n);
+        let (Some(x_len), Some(w_len), Some(out_len)) =
+            (m.checked_mul(k), n.checked_mul(row_bytes), m.checked_mul(n))
+        else {
+            return -2i32;
+        };
+        if !max_elems::<f32>(x_len) || !max_elems::<u8>(w_len) || !max_elems::<f32>(out_len) {
+            return -2i32;
+        }
+        let x = slice::from_raw_parts(x_ptr, x_len);
+        let w = slice::from_raw_parts(w_packed_ptr, w_len);
+        let out = slice::from_raw_parts_mut(out_ptr, out_len);
         match ternary_matmul_f32(x, w, gamma, m, k, n, out) {
             Ok(()) => 0,
             Err(_) => -2,

@@ -1,5 +1,7 @@
 module codegen_wasm;
 import std::collections as c;
+import std::error as e;
+import std::string as s;
 import arena as a;
 import mir_ssa as mr;
 
@@ -63,17 +65,41 @@ pub fn emit_wasm(mir: Vec<i64>) -> Vec<u8> {
     sec_mem = c::push(sec_mem, 0); // limits: min only
     sec_mem = push_uleb128(sec_mem, 16);
 
-    // Export section (7): export "memory" (mem 0) and "main" (func entry).
+    // Export section (7): export "memory" (mem 0), "main" (func entry), and named functions.
+    let mut exp_names: Map<string, i64> = c::str_map();
+    exp_names = c::put(exp_names, "memory", 1);
+    exp_names = c::put(exp_names, "main", 1);
+    let mut exp_cnt = 2;
+    let mut sec_exp_items: Vec<u8> = c::byte_vec();
+    sec_exp_items = emit_name(sec_exp_items, a::str_to_bytes("memory"));
+    sec_exp_items = c::push(sec_exp_items, 2); // memory
+    sec_exp_items = push_uleb128(sec_exp_items, 0);
+    sec_exp_items = emit_name(sec_exp_items, a::str_to_bytes("main"));
+    sec_exp_items = c::push(sec_exp_items, 0); // func
+    sec_exp_items = push_uleb128(sec_exp_items, entry);
+    fi = 0;
+    while fi < fcount {
+        if fi != entry {
+            let fb = fbase + fi * 8;
+            let fn_nb = mr::get_str_bytes(mir, a::gi(mir, fb));
+            if c::len(fn_nb) > 0 {
+                let fn_s = s::from_bytes(fn_nb);
+                if c::len(exp_names) >= 0 && e::unwrap_or(c::lookup(exp_names, fn_s), -1) < 0 {
+                    exp_names = c::put(exp_names, fn_s, 1);
+                    sec_exp_items = emit_name(sec_exp_items, fn_nb);
+                    sec_exp_items = c::push(sec_exp_items, 0);
+                    sec_exp_items = push_uleb128(sec_exp_items, fi);
+                    exp_cnt = exp_cnt + 1;
+                }
+            }
+        }
+        fi = fi + 1;
+    }
     let mut sec_exp: Vec<u8> = c::byte_vec();
-    sec_exp = push_uleb128(sec_exp, 2);
-    sec_exp = emit_name(sec_exp, a::str_to_bytes("memory"));
-    sec_exp = c::push(sec_exp, 2); // memory
-    sec_exp = push_uleb128(sec_exp, 0);
-    sec_exp = emit_name(sec_exp, a::str_to_bytes("main"));
-    sec_exp = c::push(sec_exp, 0); // func
-    sec_exp = push_uleb128(sec_exp, entry);
+    sec_exp = push_uleb128(sec_exp, exp_cnt);
+    sec_exp = c::append(sec_exp, sec_exp_items);
 
-    // Code section (10): emit each function body as valid structured WASM.
+    // Code section (10): structured MVP dispatcher (loop + nested blocks + br_table).
     let mut sec_code: Vec<u8> = c::byte_vec();
     sec_code = push_uleb128(sec_code, fcount);
     fi = 0;
@@ -84,84 +110,159 @@ pub fn emit_wasm(mir: Vec<i64>) -> Vec<u8> {
         let bb_start = a::gi(mir, fb + 5);
         let bb_cnt = a::gi(mir, fb + 6);
         let mut body: Vec<u8> = c::byte_vec();
-        let mut extra_locals = lcnt - pc;
-        if extra_locals < 0 { extra_locals = 0; }
-        // Local decls: 1 group of extra_locals i64s (or 0 groups).
+        let mut n_slots = lcnt;
+        if n_slots < pc { n_slots = pc; }
+        let extra_locals = n_slots - pc;
+        let pc_loc = n_slots;
+        // Local decls: optional group of extra i64 locals, then 1 i32 $bb_pc local.
         if extra_locals > 0 {
-            body = push_uleb128(body, 1);
+            body = push_uleb128(body, 2);
             body = push_uleb128(body, extra_locals);
             body = c::push(body, 126); // i64
+            body = push_uleb128(body, 1);
+            body = c::push(body, 127); // i32
         } else {
-            body = push_uleb128(body, 0);
+            body = push_uleb128(body, 1);
+            body = push_uleb128(body, 1);
+            body = c::push(body, 127); // i32
         }
 
-        let mut bi = 0;
-        while bi < bb_cnt {
-            let bo = bbase + (bb_start + bi) * 6;
-            let ist = a::gi(mir, bo);
-            let icn = a::gi(mir, bo + 1);
-            let top = a::gi(mir, bo + 2);
-            let ta = a::gi(mir, bo + 3);
-            let mut k = 0;
-            while k < icn {
-                let io = ibase + (ist + k) * 6;
-                let op = a::gi(mir, io);
-                let dst = a::gi(mir, io + 1);
-                let a0 = a::gi(mir, io + 2);
-                let a1 = a::gi(mir, io + 3);
-                let a2 = a::gi(mir, io + 4);
-                if op == 1 || op == 2 {
-                    body = c::push(body, 66); // i64.const
-                    body = push_sleb128(body, a0);
-                    body = c::push(body, 33); // local.set
-                    body = push_uleb128(body, dst);
-                } else if op == 5 || op == 6 {
-                    body = c::push(body, 32); // local.get
-                    body = push_uleb128(body, a0);
-                    body = c::push(body, 33);
-                    body = push_uleb128(body, dst);
-                } else if op >= 10 && op <= 13 {
-                    body = c::push(body, 32); body = push_uleb128(body, a0);
-                    body = c::push(body, 32); body = push_uleb128(body, a1);
-                    let mut wop = 124; // i64.add (0x7C)
-                    if op == 11 { wop = 125; }      // i64.sub
-                    else if op == 12 { wop = 126; } // i64.mul
-                    else if op == 13 { wop = 127; } // i64.div_s
-                    body = c::push(body, wop);
-                    body = c::push(body, 33); body = push_uleb128(body, dst);
-                } else if op >= 16 && op <= 21 {
-                    body = c::push(body, 32); body = push_uleb128(body, a0);
-                    body = c::push(body, 32); body = push_uleb128(body, a1);
-                    let mut wop = 81; // i64.eq (0x51)
-                    if op == 16 { wop = 83; }      // i64.lt_s
-                    else if op == 17 { wop = 87; } // i64.le_s
-                    else if op == 18 { wop = 85; } // i64.gt_s
-                    else if op == 19 { wop = 89; } // i64.ge_s
-                    else if op == 21 { wop = 82; } // i64.ne
-                    body = c::push(body, wop);
-                    body = c::push(body, 173); // i64.extend_i32_u (0xAD)
-                    body = c::push(body, 33); body = push_uleb128(body, dst);
-                } else if op == 30 {
-                    let mut ai = 0;
-                    while ai < a2 {
-                        body = c::push(body, 32);
-                        body = push_uleb128(body, a::gi(mir, exbase + a1 + ai));
-                        ai = ai + 1;
+        if bb_cnt > 0 {
+            // loop (void)
+            body = c::push(body, 3);
+            body = c::push(body, 64);
+            // bb_cnt nested blocks (void)
+            let mut bi = 0;
+            while bi < bb_cnt {
+                body = c::push(body, 2);
+                body = c::push(body, 64);
+                bi = bi + 1;
+            }
+            // Dispatch on $bb_pc via br_table
+            body = c::push(body, 32);
+            body = push_uleb128(body, pc_loc);
+            body = c::push(body, 14); // br_table
+            body = push_uleb128(body, bb_cnt);
+            bi = 0;
+            while bi < bb_cnt {
+                body = push_uleb128(body, bi);
+                bi = bi + 1;
+            }
+            body = push_uleb128(body, 0);
+
+            bi = 0;
+            while bi < bb_cnt {
+                body = c::push(body, 11); // end block bi
+                let bo = bbase + (bb_start + bi) * 6;
+                let ist = a::gi(mir, bo);
+                let icn = a::gi(mir, bo + 1);
+                let top = a::gi(mir, bo + 2);
+                let ta = a::gi(mir, bo + 3);
+                let tb = a::gi(mir, bo + 4);
+                let tc = a::gi(mir, bo + 5);
+                let mut k = 0;
+                while k < icn {
+                    let io = ibase + (ist + k) * 6;
+                    let op = a::gi(mir, io);
+                    let dst = a::gi(mir, io + 1);
+                    let a0 = a::gi(mir, io + 2);
+                    let a1 = a::gi(mir, io + 3);
+                    let a2 = a::gi(mir, io + 4);
+                    if op == 1 || op == 2 {
+                        body = c::push(body, 66); // i64.const
+                        body = push_sleb128(body, a0);
+                        body = c::push(body, 33); // local.set
+                        body = push_uleb128(body, dst);
+                    } else if op == 5 || op == 6 {
+                        body = c::push(body, 32); // local.get
+                        body = push_uleb128(body, a0);
+                        body = c::push(body, 33);
+                        body = push_uleb128(body, dst);
+                    } else if op >= 10 && op <= 13 {
+                        body = c::push(body, 32); body = push_uleb128(body, a0);
+                        body = c::push(body, 32); body = push_uleb128(body, a1);
+                        let mut wop = 124; // i64.add (0x7C)
+                        if op == 11 { wop = 125; }      // i64.sub
+                        else if op == 12 { wop = 126; } // i64.mul
+                        else if op == 13 { wop = 127; } // i64.div_s
+                        body = c::push(body, wop);
+                        body = c::push(body, 33); body = push_uleb128(body, dst);
+                    } else if op == 14 {
+                        body = c::push(body, 66); body = c::push(body, 0);
+                        body = c::push(body, 32); body = push_uleb128(body, a0);
+                        body = c::push(body, 125); // i64.sub
+                        body = c::push(body, 33); body = push_uleb128(body, dst);
+                    } else if op == 15 {
+                        body = c::push(body, 32); body = push_uleb128(body, a0);
+                        body = c::push(body, 80);  // i64.eqz (0x50)
+                        body = c::push(body, 173); // i64.extend_i32_u
+                        body = c::push(body, 33); body = push_uleb128(body, dst);
+                    } else if op >= 16 && op <= 21 {
+                        body = c::push(body, 32); body = push_uleb128(body, a0);
+                        body = c::push(body, 32); body = push_uleb128(body, a1);
+                        let mut wop = 81; // i64.eq (0x51)
+                        if op == 16 { wop = 83; }      // i64.lt_s
+                        else if op == 17 { wop = 87; } // i64.le_s
+                        else if op == 18 { wop = 85; } // i64.gt_s
+                        else if op == 19 { wop = 89; } // i64.ge_s
+                        else if op == 21 { wop = 82; } // i64.ne
+                        body = c::push(body, wop);
+                        body = c::push(body, 173); // i64.extend_i32_u (0xAD)
+                        body = c::push(body, 33); body = push_uleb128(body, dst);
+                    } else if op == 24 || op == 25 {
+                        body = c::push(body, 32); body = push_uleb128(body, a0);
+                        body = c::push(body, 66); body = c::push(body, 0);
+                        body = c::push(body, 82); // i64.ne
+                        body = c::push(body, 32); body = push_uleb128(body, a1);
+                        body = c::push(body, 66); body = c::push(body, 0);
+                        body = c::push(body, 82); // i64.ne
+                        if op == 24 { body = c::push(body, 113); } // i32.and
+                        else { body = c::push(body, 114); }        // i32.or
+                        body = c::push(body, 173);
+                        body = c::push(body, 33); body = push_uleb128(body, dst);
+                    } else if op == 30 {
+                        let mut ai = 0;
+                        while ai < a2 {
+                            body = c::push(body, 32);
+                            body = push_uleb128(body, a::gi(mir, exbase + a1 + ai));
+                            ai = ai + 1;
+                        }
+                        body = c::push(body, 16); // call (0x10)
+                        body = push_uleb128(body, a0);
+                        body = c::push(body, 33); body = push_uleb128(body, dst);
                     }
-                    body = c::push(body, 16); // call (0x10)
-                    body = push_uleb128(body, a0);
-                    body = c::push(body, 33); body = push_uleb128(body, dst);
+                    k = k + 1;
                 }
-                k = k + 1;
+                let loop_depth = bb_cnt - 1 - bi;
+                if top == 0 {
+                    body = c::push(body, 65); // i32.const
+                    body = push_sleb128(body, ta - bb_start);
+                    body = c::push(body, 33);
+                    body = push_uleb128(body, pc_loc);
+                    body = c::push(body, 12); // br
+                    body = push_uleb128(body, loop_depth);
+                } else if top == 1 {
+                    // select(else_bb, then_bb, cond == 0)
+                    body = c::push(body, 65); body = push_sleb128(body, tc - bb_start);
+                    body = c::push(body, 65); body = push_sleb128(body, tb - bb_start);
+                    body = c::push(body, 32); body = push_uleb128(body, ta);
+                    body = c::push(body, 80); // i64.eqz
+                    body = c::push(body, 27); // select
+                    body = c::push(body, 33); body = push_uleb128(body, pc_loc);
+                    body = c::push(body, 12); // br
+                    body = push_uleb128(body, loop_depth);
+                } else if top == 2 {
+                    body = c::push(body, 32); body = push_uleb128(body, ta);
+                    body = c::push(body, 15); // return
+                } else if top == 3 {
+                    body = c::push(body, 66); body = c::push(body, 0);
+                    body = c::push(body, 15);
+                } else {
+                    body = c::push(body, 0); // unreachable
+                }
+                bi = bi + 1;
             }
-            if top == 2 {
-                body = c::push(body, 32); body = push_uleb128(body, ta);
-                body = c::push(body, 15); // return
-            } else if top == 3 {
-                body = c::push(body, 66); body = c::push(body, 0);
-                body = c::push(body, 15);
-            }
-            bi = bi + 1;
+            body = c::push(body, 11); // end loop
         }
         // Implicit fallback i64 return + end (0x0B).
         body = c::push(body, 66); body = c::push(body, 0);

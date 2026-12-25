@@ -86,6 +86,46 @@ fn b_imm(out: Vec<u8>, words: i64) -> Vec<u8> {
 fn bl_imm(out: Vec<u8>, words: i64) -> Vec<u8> {
     return emit32(out, 2483027968 + a::imod(words, 67108864));
 }
+// sub sp, sp, #imm12 or register
+fn sub_sp_any(out: Vec<u8>, imm: i64) -> Vec<u8> {
+    if imm <= 0 { return out; }
+    if imm <= 4095 { return sub_sp(out, imm); }
+    let mut o = mov_imm64(out, 11, imm);
+    return emit32(o, 3407897599 + 11 * 65536); // sub sp, sp, x11, uxtx
+}
+// add sp, sp, #imm12 or register
+fn add_sp_any(out: Vec<u8>, imm: i64) -> Vec<u8> {
+    if imm <= 0 { return out; }
+    if imm <= 4095 { return add_sp(out, imm); }
+    let mut o = mov_imm64(out, 11, imm);
+    return emit32(o, 2334155775 + 11 * 65536); // add sp, sp, x11, uxtx
+}
+// Store/load frame slot [x29, -(slot+1)*8], supporting slots past simm9 (-256).
+fn store_slot_a64(out: Vec<u8>, rt: i64, slot: i64) -> Vec<u8> {
+    let dist = (slot + 1) * 8;
+    if dist <= 256 { return stur_fp(out, rt, 0 - dist); }
+    let mut o = mov_imm64(out, 11, dist);
+    o = emit32(o, 3405774848 + 11 * 65536 + 29 * 32 + 11); // sub x11, x29, x11
+    return emit32(o, 4177527136 + rt); // str xt, [x11, #0]
+}
+fn load_slot_a64(out: Vec<u8>, rt: i64, slot: i64) -> Vec<u8> {
+    let dist = (slot + 1) * 8;
+    if dist <= 256 { return ldur_fp(out, rt, 0 - dist); }
+    let mut o = mov_imm64(out, 11, dist);
+    o = emit32(o, 3405774848 + 11 * 65536 + 29 * 32 + 11); // sub x11, x29, x11
+    return emit32(o, 4181721440 + rt); // ldr xt, [x11, #0]
+}
+fn patch_u32_le(buf: Vec<u8>, off: i64, inst: i64) -> Vec<u8> {
+    let mut o = buf;
+    o = c::set_at(o, off, a::imod(inst, 256));
+    let v1 = a::idiv_floor(inst, 256);
+    o = c::set_at(o, off + 1, a::imod(v1, 256));
+    let v2 = a::idiv_floor(v1, 256);
+    o = c::set_at(o, off + 2, a::imod(v2, 256));
+    let v3 = a::idiv_floor(v2, 256);
+    o = c::set_at(o, off + 3, a::imod(v3, 256));
+    return o;
+}
 
 pub fn emit_aarch64_exec(mir: Vec<i64>) -> Vec<u8> {
     let fcount = mr::fn_count(mir);
@@ -135,19 +175,27 @@ pub fn emit_aarch64_exec(mir: Vec<i64>) -> Vec<u8> {
         let frame = a::align_up(lcnt * 8, 16);
         t = prologue_stp(t);
         t = mov_fp_sp(t);
-        if frame > 0 { t = sub_sp(t, frame); }
+        t = sub_sp_any(t, frame);
         let mut pi = 0;
         while pi < pc && pi < 8 {
-            t = stur_fp(t, pi, 0 - (pi + 1) * 8);
+            t = store_slot_a64(t, pi, pi);
             pi = pi + 1;
         }
+        let mut bb_offs: Vec<i64> = c::vector([]);
         let mut bi = 0;
+        while bi < bb_cnt { bb_offs = c::push(bb_offs, 0); bi = bi + 1; }
+        let mut bb_fx: Vec<i64> = c::vector([]); // [inst_off, target_local_bb, kind(0=b,1=cbnz x9)]
+
+        bi = 0;
         while bi < bb_cnt {
+            bb_offs = c::set_at(bb_offs, bi, c::len(t));
             let bo = bbase + (bb_start + bi) * 6;
             let ist = a::gi(mir, bo);
             let icn = a::gi(mir, bo + 1);
             let top = a::gi(mir, bo + 2);
             let ta = a::gi(mir, bo + 3);
+            let tb = a::gi(mir, bo + 4);
+            let tc = a::gi(mir, bo + 5);
             let mut k = 0;
             while k < icn {
                 let io = ibase + (ist + k) * 6;
@@ -158,55 +206,123 @@ pub fn emit_aarch64_exec(mir: Vec<i64>) -> Vec<u8> {
                 let a2 = a::gi(mir, io + 4);
                 if op == 1 || op == 2 {
                     t = mov_imm64(t, 9, a0);
-                    t = stur_fp(t, 9, 0 - (dst + 1) * 8);
+                    t = store_slot_a64(t, 9, dst);
                 } else if op == 5 || op == 6 {
-                    t = ldur_fp(t, 9, 0 - (a0 + 1) * 8);
-                    t = stur_fp(t, 9, 0 - (dst + 1) * 8);
+                    t = load_slot_a64(t, 9, a0);
+                    t = store_slot_a64(t, 9, dst);
                 } else if op >= 10 && op <= 13 {
-                    t = ldur_fp(t, 9, 0 - (a0 + 1) * 8);
-                    t = ldur_fp(t, 10, 0 - (a1 + 1) * 8);
+                    t = load_slot_a64(t, 9, a0);
+                    t = load_slot_a64(t, 10, a1);
                     if op == 10 {
                         t = adds_rrr(t, 9, 9, 10);
-                        // b.vs trap_off
                         let vw = (trap_off - c::len(t)) / 4;
-                        t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32); // 0x54000006 (cond=vs)
+                        t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32); // b.vs trap_off
                     } else if op == 11 {
                         t = subs_rrr(t, 9, 9, 10);
                         let vw = (trap_off - c::len(t)) / 4;
-                        t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32);
+                        t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32); // b.vs trap_off
                     } else if op == 12 {
-                        t = mul_rrr(t, 9, 9, 10);
+                        // Checked signed 64-bit mul: trap iff smulh != (low >> 63)
+                        t = mul_rrr(t, 12, 9, 10);
+                        t = emit32(t, 2604694528 + 10 * 65536 + 9 * 32 + 13); // smulh x13, x9, x10
+                        t = emit32(t, 2474638336 + 12 * 32 + 14);             // asr x14, x12, #63
+                        t = emit32(t, 3942645791 + 14 * 65536 + 13 * 32);     // subs xzr, x13, x14
+                        let vw = (trap_off - c::len(t)) / 4;
+                        t = emit32(t, 1409286145 + a::imod(vw, 524288) * 32); // b.ne trap_off
+                        t = emit32(t, 2868903936 + 12 * 65536 + 31 * 32 + 9); // mov x9, x12
                     } else {
                         // cbz x10, trap_off
                         let cw = (trap_off - c::len(t)) / 4;
-                        t = emit32(t, 3019898890 + a::imod(cw, 524288) * 32); // 0xB400000A
+                        t = emit32(t, 3019898890 + a::imod(cw, 524288) * 32);
+                        // Trap INT64_MIN / -1
+                        t = emit32(t, 2969568287 + 10 * 32);                  // cmn x10, #1
+                        t = emit32(t, 1409286145 + 4 * 32);                   // b.ne +4 insts (to sdiv)
+                        t = movz(t, 12, 32768, 3);                            // movz x12, #0x8000, lsl #48
+                        t = emit32(t, 3942645791 + 12 * 65536 + 9 * 32);      // subs xzr, x9, x12
+                        let ow = (trap_off - c::len(t)) / 4;
+                        t = emit32(t, 1409286144 + a::imod(ow, 524288) * 32); // b.eq trap_off
                         t = sdiv_rrr(t, 9, 9, 10);
                     }
-                    t = stur_fp(t, 9, 0 - (dst + 1) * 8);
+                    t = store_slot_a64(t, 9, dst);
+                } else if op == 14 {
+                    t = load_slot_a64(t, 9, a0);
+                    t = emit32(t, 3942646752 + 9 * 65536 + 9); // negs x9, x9
+                    let vw = (trap_off - c::len(t)) / 4;
+                    t = emit32(t, 1409286150 + a::imod(vw, 524288) * 32); // b.vs trap_off
+                    t = store_slot_a64(t, 9, dst);
+                } else if op == 15 {
+                    t = load_slot_a64(t, 9, a0);
+                    t = emit32(t, 4043309087 + 9 * 32);       // cmp x9, #0
+                    t = emit32(t, 2594113504 + 1 * 4096 + 9); // cset x9, eq (inv=ne=1)
+                    t = store_slot_a64(t, 9, dst);
+                } else if op >= 16 && op <= 21 {
+                    t = load_slot_a64(t, 9, a0);
+                    t = load_slot_a64(t, 10, a1);
+                    t = emit32(t, 3942645791 + 10 * 65536 + 9 * 32); // subs xzr, x9, x10
+                    let mut inv_cond = 1; // eq -> inv=ne(1)
+                    if op == 16 { inv_cond = 10; }      // lt(11) -> ge(10)
+                    else if op == 17 { inv_cond = 12; } // le(13) -> gt(12)
+                    else if op == 18 { inv_cond = 13; } // gt(12) -> le(13)
+                    else if op == 19 { inv_cond = 11; } // ge(10) -> lt(11)
+                    else if op == 21 { inv_cond = 0; }  // ne(1)  -> eq(0)
+                    t = emit32(t, 2594113504 + inv_cond * 4096 + 9); // cset x9, cond
+                    t = store_slot_a64(t, 9, dst);
                 } else if op == 30 {
                     let mut ai = 0;
                     while ai < a2 && ai < 8 {
-                        t = ldur_fp(t, ai, 0 - (a::gi(mir, exbase + a1 + ai) + 1) * 8);
+                        t = load_slot_a64(t, ai, a::gi(mir, exbase + a1 + ai));
                         ai = ai + 1;
                     }
                     call_fx = c::push(call_fx, c::len(t));
                     call_fx = c::push(call_fx, a0);
                     t = bl_imm(t, 0);
-                    t = stur_fp(t, 0, 0 - (dst + 1) * 8);
+                    t = store_slot_a64(t, 0, dst);
                 }
                 k = k + 1;
             }
-            if top == 2 || top == 3 {
-                if top == 2 { t = ldur_fp(t, 0, 0 - (ta + 1) * 8); }
+            if top == 0 {
+                bb_fx = c::push(bb_fx, c::len(t));
+                bb_fx = c::push(bb_fx, ta - bb_start);
+                bb_fx = c::push(bb_fx, 0);
+                t = b_imm(t, 0);
+            } else if top == 1 {
+                t = load_slot_a64(t, 9, ta);
+                bb_fx = c::push(bb_fx, c::len(t));
+                bb_fx = c::push(bb_fx, tb - bb_start);
+                bb_fx = c::push(bb_fx, 1);
+                t = emit32(t, 3036676105); // cbnz x9, then_bb
+                bb_fx = c::push(bb_fx, c::len(t));
+                bb_fx = c::push(bb_fx, tc - bb_start);
+                bb_fx = c::push(bb_fx, 0);
+                t = b_imm(t, 0);           // b else_bb
+            } else if top == 2 || top == 3 {
+                if top == 2 { t = load_slot_a64(t, 0, ta); }
                 else { t = movz(t, 0, 0, 0); }
-                if frame > 0 { t = add_sp(t, frame); }
+                t = add_sp_any(t, frame);
                 t = epilogue_ldp(t);
                 t = ret_inst(t);
+            } else if top == 4 {
+                let tw = (trap_off - c::len(t)) / 4;
+                t = b_imm(t, tw);
             }
             bi = bi + 1;
         }
+        // Patch intra-function basic-block branch fixups.
+        let mut bxi = 0;
+        while bxi < c::len(bb_fx) {
+            let ioff = a::gi(bb_fx, bxi);
+            let tgt_bb = a::gi(bb_fx, bxi + 1);
+            let kind = a::gi(bb_fx, bxi + 2);
+            let bw = (a::gi(bb_offs, tgt_bb) - ioff) / 4;
+            if kind == 0 {
+                t = patch_u32_le(t, ioff, 335544320 + a::imod(bw, 67108864));
+            } else {
+                t = patch_u32_le(t, ioff, 3036676105 + a::imod(bw, 524288) * 32);
+            }
+            bxi = bxi + 3;
+        }
         // Fallback return
-        if frame > 0 { t = add_sp(t, frame); }
+        t = add_sp_any(t, frame);
         t = epilogue_ldp(t);
         t = ret_inst(t);
         fi = fi + 1;
@@ -214,28 +330,14 @@ pub fn emit_aarch64_exec(mir: Vec<i64>) -> Vec<u8> {
 
     // Patch entry BL and user BL calls.
     let ew = (a::gi(fn_offs, entry) - entry_bl_off) / 4;
-    let e_inst = 2483027968 + a::imod(ew, 67108864);
-    t = c::set_at(t, entry_bl_off, a::imod(e_inst, 256));
-    let e1 = a::idiv_floor(e_inst, 256);
-    t = c::set_at(t, entry_bl_off + 1, a::imod(e1, 256));
-    let e2 = a::idiv_floor(e1, 256);
-    t = c::set_at(t, entry_bl_off + 2, a::imod(e2, 256));
-    let e3 = a::idiv_floor(e2, 256);
-    t = c::set_at(t, entry_bl_off + 3, a::imod(e3, 256));
+    t = patch_u32_le(t, entry_bl_off, 2483027968 + a::imod(ew, 67108864));
 
     let mut cxi = 0;
     while cxi < c::len(call_fx) {
         let off = a::gi(call_fx, cxi);
         let fid = a::gi(call_fx, cxi + 1);
         let ww = (a::gi(fn_offs, fid) - off) / 4;
-        let ci = 2483027968 + a::imod(ww, 67108864);
-        t = c::set_at(t, off, a::imod(ci, 256));
-        let c1 = a::idiv_floor(ci, 256);
-        t = c::set_at(t, off + 1, a::imod(c1, 256));
-        let c2 = a::idiv_floor(c1, 256);
-        t = c::set_at(t, off + 2, a::imod(c2, 256));
-        let c3 = a::idiv_floor(c2, 256);
-        t = c::set_at(t, off + 3, a::imod(c3, 256));
+        t = patch_u32_le(t, off, 2483027968 + a::imod(ww, 67108864));
         cxi = cxi + 2;
     }
 

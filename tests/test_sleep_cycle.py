@@ -110,3 +110,28 @@ def test_homeostatic_heartbeat_decays_and_triggers_sleep():
     assert ticks[0]["sleep_cycle"] is not None
     assert ticks[1]["sleep_cycle"] is None
     assert model.peb_field.plastic_norm() < start_norm
+
+
+def test_sleep_cycle_restores_requires_grad_and_gates_post_merge_ternary():
+    torch.manual_seed(4)
+    cfg = OmniPebConfig.micro()
+    cfg.use_bitnet = True
+    model = OmniPebModel(cfg)
+    model.set_ternary_alpha(1.0)
+    model.eval()
+    assert all(p.requires_grad for p in model.parameters())
+
+    anchor = make_memory_item("anchor", "Сайн байна уу, OMNI-PEB систем.\n" * 4)
+    rb = ReplayBuffer()
+    rb.add(anchor)
+    cand = make_memory_item("merged_check", "DeltaRingStream тест өгөгдөл.\n" * 4, r_verify=1.0)
+    gate = RegressionRollbackGate(max_bpb_regression=0.5, max_kl=2.0)
+    consolidator = SleepConsolidator(model, rb, anchor.slots, steps=4, lr=3e-3, gate=gate)
+    res = consolidator.consolidate(cand)
+    assert all(p.requires_grad for p in model.parameters())
+    assert model.training is False
+    if res.decision == "commit":
+        from omni_peb.sleep_learner import _eval_bpb
+
+        actual_post = round(_eval_bpb(model, cand.slots, seq_len=16), 4)
+        assert abs(res.post_target_bpb - actual_post) < 1e-3

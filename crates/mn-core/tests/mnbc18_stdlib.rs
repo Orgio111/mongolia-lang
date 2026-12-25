@@ -206,5 +206,68 @@ fn main() { print(io::read_file("../secret")); }
             .code,
         "E_IO"
     );
+    // Dot-only / slash-only mkdir paths must be rejected consistently.
+    for bad in [".", "///"] {
+        let mk = format!("import std::fs as fs; fn main() {{ print(fs::ensure_dir(\"{bad}\")); }}");
+        assert_eq!(
+            engine::run_bootstrap(&parse(&mk), &dir, &[], BootstrapBudget::default())
+                .unwrap_err()
+                .code,
+            "E_IO",
+            "expected E_IO for mkdir({bad})"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stdlib_edge_cases_parity() {
+    let source = r#"
+import std::random as rnd;
+import std::math as math;
+import std::serialization as ser;
+import std::net as net;
+import std::collections as c;
+import std::string as s;
+fn main() {
+    let s0 = rnd::next_seed(0);
+    let sm = rnd::next_seed(2147483647);
+    let smin = rnd::next_seed(-9223372036854775807 - 1);
+    let sbig = rnd::next_seed(10000000000);
+    print(s0 > 0 && s0 < 2147483647);
+    print(sm > 0 && sm < 2147483647);
+    print(smin > 0 && smin < 2147483647);
+    print(sbig > 0 && sbig < 2147483647);
+    print(s0 == sm);
+
+    let g1 = math::gcd_i64(-9223372036854775807 - 1, 8);
+    let g2 = math::gcd_i64(-12, 18);
+    print(g1);
+    print(g2);
+
+    let sin_err = math::abs_f64(math::sin_approx(10.0) - (-0.5440211108893698));
+    let cos_err = math::abs_f64(math::cos_approx(10.0) - (-0.8390715290764524));
+    print(sin_err < 0.00001);
+    print(cos_err < 0.00001);
+
+    let mut buf: Vec<u8> = c::byte_vec();
+    buf = ser::put_u32_le(buf, -1);
+    buf = ser::put_u32_le(buf, 4294967297);
+    print(ser::get_u32_le(buf, 0));
+    print(ser::get_u32_le(buf, 4));
+    let ctrl = s::from_bytes(c::bytes(c::vector([1, 8, 12])));
+    print(s::from_bytes(ser::put_json_escaped(c::byte_vec(), ctrl)));
+
+    let good_http = c::bytes(c::vector([72, 84, 84, 80, 47, 49, 46, 49, 32, 50, 48, 48]));
+    let bad_http = c::bytes(c::vector([72, 84, 84, 80, 47, 88, 88, 88, 88, 50, 48, 48]));
+    print(net::http_status_code(good_http));
+    print(net::http_status_code(bad_http));
+    print(net::ipv4_octet(-1, 0));
+    print(net::ipv4_octet(16777216, 4));
+}
+"#;
+    parity(
+        source,
+        "true\ntrue\ntrue\ntrue\ntrue\n8\n6\ntrue\ntrue\n4294967295\n1\n\"\\u0001\\b\\f\"\n200\n-1\n255\n0\n",
+    );
 }

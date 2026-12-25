@@ -73,7 +73,14 @@ pub fn write_oslot(path: &Path, slots: &[[u16; SLOT_SIZE]], meta: &[SlotMeta]) -
     f.write_all(&num_slots.to_le_bytes())?;
     f.write_all(&meta_offset.to_le_bytes())?;
 
-    let mut slot_buf = Vec::with_capacity(slots.len() * SLOT_SIZE * 2);
+    let slot_bytes_usize = slots
+        .len()
+        .checked_mul(SLOT_SIZE * 2)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "slot byte size overflow"))?;
+    let mut slot_buf = Vec::new();
+    slot_buf
+        .try_reserve_exact(slot_bytes_usize)
+        .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "slot buffer allocation failed"))?;
     for slot in slots {
         for &tok in slot {
             slot_buf.extend_from_slice(&tok.to_le_bytes());
@@ -87,7 +94,13 @@ pub fn write_oslot(path: &Path, slots: &[[u16; SLOT_SIZE]], meta: &[SlotMeta]) -
             f.write_all(&zeros)?;
         }
     } else {
-        let mut meta_buf = Vec::with_capacity(meta.len() * META_SIZE);
+        let meta_bytes_usize = meta.len().checked_mul(META_SIZE).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "meta byte size overflow")
+        })?;
+        let mut meta_buf = Vec::new();
+        meta_buf.try_reserve_exact(meta_bytes_usize).map_err(|_| {
+            io::Error::new(io::ErrorKind::OutOfMemory, "meta buffer allocation failed")
+        })?;
         for m in meta {
             meta_buf.extend_from_slice(&m.to_le_bytes());
         }
@@ -98,6 +111,7 @@ pub fn write_oslot(path: &Path, slots: &[[u16; SLOT_SIZE]], meta: &[SlotMeta]) -
 
 pub fn read_oslot(path: &Path) -> io::Result<(Vec<[u16; SLOT_SIZE]>, Vec<SlotMeta>)> {
     let mut f = File::open(path)?;
+    let file_len = f.metadata()?.len();
     let mut hdr = [0u8; HEADER_SIZE];
     f.read_exact(&mut hdr)?;
     if &hdr[0..4] != OSLT_MAGIC {
@@ -114,11 +128,57 @@ pub fn read_oslot(path: &Path) -> io::Result<(Vec<[u16; SLOT_SIZE]>, Vec<SlotMet
             "unsupported OSLT version or slot_size",
         ));
     }
-    let num_slots = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
-    let mut slot_bytes = vec![0u8; num_slots * SLOT_SIZE * 2];
+    let num_slots_u64 = u64::from_le_bytes(
+        hdr[8..16]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid num_slots header"))?,
+    );
+    let meta_offset =
+        u64::from_le_bytes(hdr[16..24].try_into().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid meta_offset header")
+        })?);
+    let slot_bytes_u64 = num_slots_u64
+        .checked_mul((SLOT_SIZE * 2) as u64)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "slot byte size overflow"))?;
+    let meta_bytes_u64 = num_slots_u64
+        .checked_mul(META_SIZE as u64)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "meta byte size overflow"))?;
+    let expected_meta_offset = (HEADER_SIZE as u64)
+        .checked_add(slot_bytes_u64)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "meta offset overflow"))?;
+    let expected_total = expected_meta_offset
+        .checked_add(meta_bytes_u64)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "file size overflow"))?;
+    if meta_offset != expected_meta_offset {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "OSLT meta_offset mismatch",
+        ));
+    }
+    if file_len != expected_total {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "OSLT file length mismatch",
+        ));
+    }
+    let num_slots = usize::try_from(num_slots_u64)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_slots exceeds usize"))?;
+    let slot_bytes_len = usize::try_from(slot_bytes_u64)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "slot bytes exceed usize"))?;
+    let meta_bytes_len = usize::try_from(meta_bytes_u64)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "meta bytes exceed usize"))?;
+
+    let mut slot_bytes = Vec::new();
+    slot_bytes
+        .try_reserve_exact(slot_bytes_len)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "slot buffer exceeds memory"))?;
+    slot_bytes.resize(slot_bytes_len, 0);
     f.read_exact(&mut slot_bytes)?;
 
-    let mut slots = Vec::with_capacity(num_slots);
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(num_slots)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "slots vec exceeds memory"))?;
     for chunk in slot_bytes.as_chunks::<{ SLOT_SIZE * 2 }>().0 {
         let mut s = [0u16; SLOT_SIZE];
         for (i, dst) in s.iter_mut().enumerate() {
@@ -127,9 +187,15 @@ pub fn read_oslot(path: &Path) -> io::Result<(Vec<[u16; SLOT_SIZE]>, Vec<SlotMet
         slots.push(s);
     }
 
-    let mut meta_bytes = vec![0u8; num_slots * META_SIZE];
+    let mut meta_bytes = Vec::new();
+    meta_bytes
+        .try_reserve_exact(meta_bytes_len)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "meta buffer exceeds memory"))?;
+    meta_bytes.resize(meta_bytes_len, 0);
     f.read_exact(&mut meta_bytes)?;
-    let mut meta = Vec::with_capacity(num_slots);
+    let mut meta = Vec::new();
+    meta.try_reserve_exact(num_slots)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "meta vec exceeds memory"))?;
     for &chunk in meta_bytes.as_chunks::<META_SIZE>().0 {
         meta.push(SlotMeta::from_le_bytes(chunk));
     }
@@ -161,5 +227,62 @@ mod tests {
         assert_eq!(r_slots, slots);
         assert_eq!(r_meta, meta);
         assert_eq!(decode_slots(&r_slots), input);
+    }
+
+    #[test]
+    fn oslot_rejects_malformed_headers() {
+        let base = std::env::temp_dir();
+        let cases: [(&str, Vec<u8>); 4] = [
+            (
+                "bad_magic",
+                b"NOPE\x01\x00\x0c\x00\0\0\0\0\0\0\0\0\x18\0\0\0\0\0\0\0".to_vec(),
+            ),
+            (
+                "overflow_slots",
+                [
+                    OSLT_MAGIC.as_slice(),
+                    &OSLT_VERSION.to_le_bytes(),
+                    &(SLOT_SIZE as u16).to_le_bytes(),
+                    &u64::MAX.to_le_bytes(),
+                    &(HEADER_SIZE as u64).to_le_bytes(),
+                ]
+                .concat(),
+            ),
+            (
+                "meta_offset_mismatch",
+                [
+                    OSLT_MAGIC.as_slice(),
+                    &OSLT_VERSION.to_le_bytes(),
+                    &(SLOT_SIZE as u16).to_le_bytes(),
+                    &1u64.to_le_bytes(),
+                    &99u64.to_le_bytes(),
+                    &[0u8; SLOT_SIZE * 2 + META_SIZE],
+                ]
+                .concat(),
+            ),
+            (
+                "truncated",
+                [
+                    OSLT_MAGIC.as_slice(),
+                    &OSLT_VERSION.to_le_bytes(),
+                    &(SLOT_SIZE as u16).to_le_bytes(),
+                    &1u64.to_le_bytes(),
+                    &((HEADER_SIZE + SLOT_SIZE * 2) as u64).to_le_bytes(),
+                    &[0u8; 4],
+                ]
+                .concat(),
+            ),
+        ];
+        for (name, bytes) in cases {
+            let p = base.join(format!(
+                "omni_test_bad_{}_{}.oslot",
+                std::process::id(),
+                name
+            ));
+            std::fs::write(&p, &bytes).unwrap();
+            let err = read_oslot(&p).unwrap_err();
+            let _ = std::fs::remove_file(&p);
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "case={name}");
+        }
     }
 }

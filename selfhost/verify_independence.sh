@@ -117,7 +117,7 @@ if [ "$NATIVE_OUT" != "$EXPECTED" ]; then
 fi
 echo "PASS: clean-room env -i bilingual full.mn native compile+run"
 
-# 3. 4-way execution parity (Native == MNVM == MNBC-via-S0 == S0 interpreter)
+# 3. 5-way execution parity (Native == MNVM == MNBC@S3 exec == MNBC@S0 == S0 interpreter)
 cat > "$TMP/parity.mn" <<'EOF'
 fn fib(n: i64) -> i64 {
     if n <= 1 { return n; }
@@ -133,15 +133,51 @@ env -i "$S3" build "$TMP/parity.mn" -o "$TMP/parity_bin" --rebuild >/dev/null
 P_NAT="$(env -i "$TMP/parity_bin")"
 P_VM="$(env -i "$S3" run "$TMP/parity.mn" --backend vm)"
 env -i "$S3" compile "$TMP/parity.mn" -o "$TMP/parity.mnbc" >/dev/null
+P_MNBC_S3="$(env -i "$S3" exec "$TMP/parity.mnbc")"
 P_MNBC="$("$S0" exec "$TMP/parity.mnbc")"
 P_S0="$("$S0" run "$TMP/parity.mn")"
-if [ "$P_NAT" != "$P_VM" ] || [ "$P_NAT" != "$P_MNBC" ] || [ "$P_NAT" != "$P_S0" ]; then
-  echo "FAIL: 4-way parity mismatch nat=[$P_NAT] vm=[$P_VM] mnbc=[$P_MNBC] s0=[$P_S0]" >&2
+if [ "$P_NAT" != "$P_VM" ] || [ "$P_NAT" != "$P_MNBC_S3" ] || [ "$P_NAT" != "$P_MNBC" ] || [ "$P_NAT" != "$P_S0" ]; then
+  echo "FAIL: 5-way parity mismatch nat=[$P_NAT] vm=[$P_VM] mnbc_s3=[$P_MNBC_S3] mnbc_s0=[$P_MNBC] s0=[$P_S0]" >&2
   exit 1
 fi
-echo "PASS: 4-way parity (Native == MNVM == MNBC@S0 == S0): $(echo "$P_NAT" | tr '\n' ' ')"
+echo "PASS: 5-way parity (Native == MNVM == MNBC@S3 == MNBC@S0 == S0): $(echo "$P_NAT" | tr '\n' ' ')"
 
-# 4. File IO & multi-file project (mn.toml) under env -i
+# 3b. Native math (exp/log), hardware gpu_name, and tensor print parity with MNVM
+cat > "$TMP/math_hw_ten.mn" <<'EOF'
+import std::hardware as hw;
+fn main() {
+    print(std::math::exp(0.0));
+    print(std::math::exp(1.0));
+    print(std::math::log(1.0));
+    print(std::math::log(std::math::exp(2.5)));
+    print(hw::gpu_name());
+    let A = [[1.0, 2.0], [3.0, 4.0]];
+    print(A);
+}
+EOF
+env -i "$S3" build "$TMP/math_hw_ten.mn" -o "$TMP/mht_bin" --rebuild >/dev/null
+MHT_NAT="$(env -i "$TMP/mht_bin")"
+MHT_VM="$(env -i "$S3" run "$TMP/math_hw_ten.mn" --backend vm)"
+if [ "$MHT_NAT" != "$MHT_VM" ]; then
+  echo "FAIL: math/hw/tensor native vs MNVM mismatch:" >&2
+  echo "NAT: [$MHT_NAT]" >&2
+  echo "VM:  [$MHT_VM]" >&2
+  exit 1
+fi
+python3 - "$MHT_NAT" <<'PY'
+import sys
+lines = sys.argv[1].splitlines()
+assert len(lines) == 6, lines
+assert float(lines[0]) == 1.0, lines[0]
+assert abs(float(lines[1]) - 2.7182818) < 1e-5, lines[1]
+assert float(lines[2]) == 0.0, lines[2]
+assert abs(float(lines[3]) - 2.5) < 1e-5, lines[3]
+assert lines[4] == "none", lines[4]
+assert lines[5] == "Tensor(2x2)[1, 2, 3, 4]", lines[5]
+print("PASS: native exp/log/gpu_name/tensor print match MNVM:", lines)
+PY
+
+# 4. File IO & multi-file project (mn.toml) + nested -o under env -i
 mkdir -p "$TMP/proj/src"
 cat > "$TMP/proj/mn.toml" <<'EOF'
 name = "demo"
@@ -169,21 +205,59 @@ fn main() {
     print(h::triple(14));
 }
 EOF
-(cd "$TMP/proj" && env -i "$S3" build . -o "$TMP/proj_bin" --rebuild >/dev/null && env -i "$TMP/proj_bin" > "$TMP/proj_out")
+(cd "$TMP/proj" && env -i "$S3" build . -o "$TMP/nested/a/b/proj_bin" --rebuild >/dev/null && env -i "$TMP/nested/a/b/proj_bin" > "$TMP/proj_out")
 PROJ_OUT="$(cat "$TMP/proj_out")"
 if [ "$PROJ_OUT" != $'true\nOK\n42' ]; then
   echo "FAIL: project/IO output mismatch: $PROJ_OUT" >&2
   exit 1
 fi
-echo "PASS: multi-file mn.toml project + file IO under env -i"
+# Verify modifying imported helper.mn invalidates .mn-cache
+(
+  cd "$TMP/proj"
+  env -i "$S3" build . -o "$TMP/nested/a/b/proj_bin" | grep -q "^cached$"
+  cat > "$TMP/proj/src/helper.mn" <<'EOF'
+module helper;
+pub fn triple(x: i64) -> i64 { return x * 4; }
+EOF
+  REBUILT="$(env -i "$S3" build . -o "$TMP/nested/a/b/proj_bin")"
+  test "$REBUILT" != "cached"
+  env -i "$TMP/nested/a/b/proj_bin" > "$TMP/proj_out2"
+  test "$(cat "$TMP/proj_out2")" = $'true\nOK\n56'
+  cat > "$TMP/proj/src/helper.mn" <<'EOF'
+module helper;
+pub fn triple(x: i64) -> i64 { return x * 3; }
+EOF
+)
+echo "PASS: multi-file mn.toml project + nested -o + helper cache invalidation + file IO under env -i"
 
-# 5. Cross-targets: ELF64 .o, AArch64 ELF64, WASM32
+# 5. Cross-targets: ELF64 .o (with .rodata relocation), AArch64 ELF64, WASM32 (executed in Node)
 env -i "$S3" build "$TMP/parity.mn" -o "$TMP/p.o" --target obj --rebuild >/dev/null
 readelf -h -r "$TMP/p.o" | grep -q "REL (Relocatable file)"
 readelf -h -r "$TMP/p.o" | grep -q "R_X86_64_PLT32"
+cat > "$TMP/str_obj.mn" <<'EOF'
+fn main() { print("hello_rodata"); }
+EOF
+env -i "$S3" build "$TMP/str_obj.mn" -o "$TMP/s.o" --target obj --rebuild >/dev/null
+readelf -r "$TMP/s.o" | grep -q "R_X86_64_64"
+readelf -r "$TMP/s.o" | grep -q "__mn_rodata"
 env -i "$S3" build "$TMP/parity.mn" -o "$TMP/p_arm64" --target aarch64-linux --rebuild >/dev/null
 readelf -h "$TMP/p_arm64" | grep -q "AArch64"
 env -i "$S3" build "$TMP/parity.mn" -o "$TMP/p.wasm" --target wasm32 --rebuild >/dev/null
+cat > "$TMP/wasm_loop.mn" <<'EOF'
+fn sum_to(n: i64) -> i64 {
+    let mut i = 1;
+    let mut s = 0;
+    while i <= n {
+        s = s + i;
+        i = i + 1;
+    }
+    return s;
+}
+fn main() {
+    let _r = sum_to(10);
+}
+EOF
+env -i "$S3" build "$TMP/wasm_loop.mn" -o "$TMP/loop.wasm" --target wasm32 --rebuild >/dev/null
 python3 - "$TMP/p.wasm" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
@@ -191,7 +265,23 @@ assert b[:8] == b"\x00asm\x01\x00\x00\x00", b[:8]
 assert len(b) > 24
 print("WASM32 bytes:", len(b))
 PY
-echo "PASS: cross-targets (ELF64 .o, AArch64 ELF64, WASM32)"
+if command -v node >/dev/null 2>&1; then
+  node - "$TMP/p.wasm" "$TMP/loop.wasm" <<'JS'
+const fs = require("fs");
+(async () => {
+  const fibBytes = fs.readFileSync(process.argv[2]);
+  const fibMod = await WebAssembly.instantiate(fibBytes);
+  const fib12 = fibMod.instance.exports.fib(12n);
+  if (fib12 !== 144n) throw new Error("WASM fib(12) expected 144n, got " + fib12);
+  const loopBytes = fs.readFileSync(process.argv[3]);
+  const loopMod = await WebAssembly.instantiate(loopBytes);
+  const sum100 = loopMod.instance.exports.sum_to(100n);
+  if (sum100 !== 5050n) throw new Error("WASM sum_to(100) expected 5050n, got " + sum100);
+  console.log("PASS: node WASM32 execution fib(12)=" + fib12 + " sum_to(100)=" + sum100);
+})();
+JS
+fi
+echo "PASS: cross-targets (ELF64 .o + .rodata, AArch64 ELF64, WASM32)"
 
 # 6. Incremental cache + ecosystem tools under env -i
 (
@@ -258,7 +348,8 @@ check_err "E_SHAPE" "E_SHAPE" "$TMP/e_shape.mn"
 check_err "E_MAIN" "E_MAIN" "$TMP/e_main.mn"
 check_err "E_MODULE_CYCLE" "E_MODULE_CYCLE" "$TMP/cyc/a.mn"
 # Check bilingual MN diagnostic output
-check_err "E_IMMUTABLE_MN" "Өөрчлөгдөхгүй" "$TMP/e_imm.mn" mn
+check_err "E_IMMUTABLE_MN" "Алдаа\[E_IMMUTABLE\]" "$TMP/e_imm.mn" mn
+check_err "E_IMMUTABLE_MN_TEXT" "Өөрчлөгдөхгүй" "$TMP/e_imm.mn" mn
 
 for spec in \
   "E_DIV_ZERO|fn main() { let z = 0; let y = 1 / z; print(y); }" \

@@ -32,12 +32,20 @@ pub fn pack_2bit(trits: &[i8]) -> Vec<u8> {
 }
 
 pub fn unpack_2bit(packed: &[u8], count: usize) -> Vec<i8> {
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::with_capacity(count.min(packed.len().saturating_mul(4)));
     for i in 0..count {
-        let code = (packed[i / 4] >> ((i % 4) * 2)) & 0b11;
+        let byte = packed.get(i / 4).copied().unwrap_or(0);
+        let code = (byte >> ((i % 4) * 2)) & 0b11;
         out.push(decode_trit_2bit(code));
     }
     out
+}
+
+pub fn unpack_2bit_checked(packed: &[u8], count: usize) -> Result<Vec<i8>, &'static str> {
+    if packed.len() < count.div_ceil(4) {
+        return Err("packed 2-bit buffer too short for requested count");
+    }
+    Ok(unpack_2bit(packed, count))
 }
 
 /// Packs 5 trits per byte in base-3 (3^5 = 243 <= 255 -> 1.60 bits/weight).
@@ -84,7 +92,12 @@ pub fn ternary_matmul_scalar(
     out: &mut [f32],
 ) -> Result<(), &'static str> {
     let row_bytes = k.div_ceil(4);
-    if x.len() != m * k || w_packed_2bit.len() != n * row_bytes || out.len() != m * n {
+    let (Some(x_len), Some(w_len), Some(out_len)) =
+        (m.checked_mul(k), n.checked_mul(row_bytes), m.checked_mul(n))
+    else {
+        return Err("ternary_matmul dimension overflow");
+    };
+    if x.len() != x_len || w_packed_2bit.len() != w_len || out.len() != out_len {
         return Err("ternary_matmul buffer shape mismatch");
     }
     for r in 0..m {
@@ -168,7 +181,12 @@ pub fn ternary_matmul_f32(
     out: &mut [f32],
 ) -> Result<(), &'static str> {
     let row_bytes = k.div_ceil(4);
-    if x.len() != m * k || w_packed_2bit.len() != n * row_bytes || out.len() != m * n {
+    let (Some(x_len), Some(w_len), Some(out_len)) =
+        (m.checked_mul(k), n.checked_mul(row_bytes), m.checked_mul(n))
+    else {
+        return Err("ternary_matmul dimension overflow");
+    };
+    if x.len() != x_len || w_packed_2bit.len() != w_len || out.len() != out_len {
         return Err("ternary_matmul buffer shape mismatch");
     }
     #[cfg(target_arch = "x86_64")]
@@ -241,5 +259,16 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0f32, f32::max);
         assert!(max_err_sc < 1e-5, "max_err_sc={max_err_sc}");
+    }
+
+    #[test]
+    fn unpack_2bit_truncated_and_matmul_overflow() {
+        let unpacked = unpack_2bit(&[0b01_00_11_01], 10);
+        assert_eq!(unpacked.len(), 10);
+        assert_eq!(&unpacked[4..], &[0, 0, 0, 0, 0, 0]);
+        assert!(unpack_2bit_checked(&[0b01], 5).is_err());
+        assert!(unpack_2bit_checked(&[0b01, 0b00], 5).is_ok());
+        assert!(ternary_matmul_scalar(&[], &[], 1.0, usize::MAX, 2, 1, &mut []).is_err());
+        assert!(ternary_matmul_f32(&[], &[], 1.0, usize::MAX, 2, 1, &mut []).is_err());
     }
 }

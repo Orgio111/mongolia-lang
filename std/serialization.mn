@@ -4,8 +4,9 @@ import std::error as e;
 import std::string as s;
 
 pub fn put_u32_le(buf: Vec<u8>, v: i64) -> Vec<u8> {
-    let mut x = v;
-    if x < 0 { x = x + 4294967296; }
+    let m = 4294967296;
+    let mut x = v - (v / m) * m;
+    if x < 0 { x = x + m; }
     let b0 = x - (x / 256) * 256;
     x = x / 256;
     let b1 = x - (x / 256) * 256;
@@ -37,6 +38,10 @@ pub fn put_str(buf: Vec<u8>, text: string) -> Vec<u8> {
     }
     return out;
 }
+fn hex_lower(d: i64) -> i64 {
+    if d < 10 { return 48 + d; }
+    return 87 + d;
+}
 pub fn put_json_escaped(buf: Vec<u8>, text: string) -> Vec<u8> {
     let mut out = c::push(buf, 34);
     let n = s::bytes(text);
@@ -49,6 +54,12 @@ pub fn put_json_escaped(buf: Vec<u8>, text: string) -> Vec<u8> {
         } else if b == 92 {
             out = c::push(out, 92);
             out = c::push(out, 92);
+        } else if b == 8 {
+            out = c::push(out, 92);
+            out = c::push(out, 98);
+        } else if b == 12 {
+            out = c::push(out, 92);
+            out = c::push(out, 102);
         } else if b == 10 {
             out = c::push(out, 92);
             out = c::push(out, 110);
@@ -58,6 +69,13 @@ pub fn put_json_escaped(buf: Vec<u8>, text: string) -> Vec<u8> {
         } else if b == 9 {
             out = c::push(out, 92);
             out = c::push(out, 116);
+        } else if b < 32 {
+            out = c::push(out, 92);
+            out = c::push(out, 117);
+            out = c::push(out, 48);
+            out = c::push(out, 48);
+            out = c::push(out, hex_lower(b / 16));
+            out = c::push(out, hex_lower(b - (b / 16) * 16));
         } else {
             out = c::push(out, b);
         }

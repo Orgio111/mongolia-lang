@@ -438,6 +438,7 @@ mod platform {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut dir = root.try_clone()?;
+        let mut created_any = false;
         for seg in name.split('/') {
             if seg.is_empty() || seg == "." {
                 continue;
@@ -445,6 +446,7 @@ mod platform {
             if seg == ".." || seg.len() > 255 {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
+            created_any = true;
             mkdir(&dir, seg)?;
             dir = OpenOptions::new()
                 .read(true)
@@ -453,6 +455,9 @@ mod platform {
             if !dir.metadata()?.is_dir() {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
+        }
+        if !created_any {
+            return Err(io::ErrorKind::InvalidInput.into());
         }
         Ok(true)
     }

@@ -157,3 +157,34 @@ def test_rust_ternary_matmul_parity():
     out_ref = gamma * (x @ w_trit.astype(np.float32).T)
     max_err = float(np.max(np.abs(out_rust - out_ref)))
     assert max_err < 1e-5, f"max_err={max_err}"
+
+
+def test_oslot_memmap_rejects_corrupted_and_empty_files():
+    import struct
+
+    with tempfile.TemporaryDirectory() as tmp:
+        empty = os.path.join(tmp, "empty.oslot")
+        with open(empty, "wb"):
+            pass
+        with pytest.raises(ValueError, match="Truncated|empty"):
+            OslotMemmap(empty)
+
+        bad_magic = os.path.join(tmp, "bad_magic.oslot")
+        with open(bad_magic, "wb") as f:
+            f.write(struct.pack("<4sHHQQ", b"NOPE", 1, 12, 0, 24))
+        with pytest.raises(ValueError, match="Invalid"):
+            OslotMemmap(bad_magic)
+
+        bad_offset = os.path.join(tmp, "bad_offset.oslot")
+        with open(bad_offset, "wb") as f:
+            f.write(struct.pack("<4sHHQQ", b"OSLT", 1, 12, 1, 999))
+            f.write(b"\x00" * (12 * 2 + 8))
+        with pytest.raises(ValueError, match="Corrupted|truncated"):
+            OslotMemmap(bad_offset)
+
+        trunc = os.path.join(tmp, "trunc.oslot")
+        with open(trunc, "wb") as f:
+            f.write(struct.pack("<4sHHQQ", b"OSLT", 1, 12, 2, 24 + 2 * 12 * 2))
+            f.write(b"\x00" * 4)
+        with pytest.raises(ValueError, match="Corrupted|truncated"):
+            OslotMemmap(trunc)

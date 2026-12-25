@@ -298,3 +298,28 @@ def test_rl_losses_and_optimizers_and_schedules():
     wsd = WSDScheduler(opt, warmup_steps=4, stable_steps=6, decay_steps=10, min_lr_ratio=0.05)
     assert wsd.lr_multiplier(5) == 1.0
     assert math.isclose(wsd.lr_multiplier(20), 0.05, abs_tol=1e-6)
+
+    # Verify Muon adamw_lr is scaled identically to lr by both schedulers
+    opt_m = Muon(tiny.parameters(), lr=0.02, adamw_lr=4e-4)
+    cos_m = CosineWarmupScheduler(opt_m, warmup_steps=4, total_steps=10, min_lr_ratio=0.1)
+    cos_m.step()  # step 0 -> mult = 0.25
+    assert math.isclose(opt_m.param_groups[0]["lr"], 0.005, rel_tol=1e-6)
+    assert math.isclose(opt_m.param_groups[0]["adamw_lr"], 1e-4, rel_tol=1e-6)
+
+    opt_w = Muon(tiny.parameters(), lr=0.02, adamw_lr=4e-4)
+    wsd_m = WSDScheduler(opt_w, warmup_steps=2, stable_steps=2, decay_steps=4, min_lr_ratio=0.1)
+    wsd_m.step()  # step 0 -> mult = 0.5
+    assert math.isclose(opt_w.param_groups[0]["adamw_lr"], 2e-4, rel_tol=1e-6)
+
+    # Verify LoopedReasoningCore early-halt keeps weights normalized to 1.0
+    from omni_peb.backbone import Hybrid3to1Stack
+    from omni_peb.peb_brain import LoopedReasoningCore
+
+    stack = Hybrid3to1Stack(d_model=16, n_layers=2, n_heads=2, n_kv_heads=1, n_experts=2, top_k=1, expert_dim=16)
+    core = LoopedReasoningCore(stack, d_model=16, default_k_max=4)
+    with torch.no_grad():
+        core.halt_gate.weight.zero_()
+        core.halt_gate.bias.fill_(10.0)  # p_halt ~ 0.99995 -> triggers immediate early halt
+    out_h, stats_h = core(torch.randn(1, 3, 16))
+    assert torch.isfinite(out_h).all()
+    assert math.isclose(float(stats_h["mean_loops"].item()), 1.0, abs_tol=1e-4)

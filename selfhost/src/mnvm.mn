@@ -229,12 +229,19 @@ fn format_f64_simple(bits: i64) -> Vec<u8> {
     if v >= 9223372036854774784.0 {
         return a::bytes_push_str(out, "large");
     }
-    let ip = i64(v);
-    out = c::append(out, a::int_to_bytes(ip));
+    let mut ip = i64(v);
     let rem = v - f64(ip);
+    let mut scaled = 0;
     if rem != 0.0 {
+        scaled = i64(rem * 1000000.0 + 0.5);
+        if scaled >= 1000000 {
+            ip = ip + 1;
+            scaled = 0;
+        }
+    }
+    out = c::append(out, a::int_to_bytes(ip));
+    if scaled > 0 {
         out = c::push(out, 46);
-        let scaled = i64(rem * 1000000.0 + 0.5);
         let mut frac = scaled;
         let mut digits: Vec<u8> = c::byte_vec();
         let mut di = 0;

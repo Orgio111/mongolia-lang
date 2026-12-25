@@ -6,19 +6,19 @@
 |---|---|---|---|---|---|---|
 | Unicode & NFC Engine | `selfhost/src/unicode.mn` (353 LOC) | 100% `.mn` | No | No | No | None |
 | Dual-Script Lexer | `selfhost/src/lexer.mn` (455 LOC) | 100% `.mn` | No | No | No | None |
-| Multi-Module Parser & AST | `selfhost/src/parser.mn` (1,110 LOC) | 100% `.mn` | No | No | No | Linux file syscalls |
+| Multi-Module Parser & AST | `selfhost/src/parser.mn` (1,197 LOC) | 100% `.mn` | No | No | No | Linux file syscalls |
 | Semantic & Shape Checker | `selfhost/src/sema.mn` (1,048 LOC) | 100% `.mn` | No | No | No | None |
 | HIR / SSA MIR Lowerer | `selfhost/src/mir_ssa.mn` (1,917 LOC) | 100% `.mn` | No | No | No | None |
 | SSA Optimizer | `selfhost/src/opt.mn` (401 LOC) | 100% `.mn` | No | No | No | None |
-| MNBC v1..18 Codec & Verifier | `selfhost/src/bytecode.mn` (655 LOC) | 100% `.mn` | No | No | No | None |
-| MNVM Execution Engine | `selfhost/src/mnvm.mn` (1,380 LOC) | 100% `.mn` | No | No | No | Linux syscalls via runtime |
-| Native Runtime | `selfhost/src/runtime_native.mn` (1,939 LOC) | 100% `.mn` (machine-code emitter) | No | No (`ldd`: static) | No | Linux x86-64 kernel syscalls + SSE2 |
-| Native Codegens | `selfhost/src/codegen_x86_64.mn` (932 LOC), `codegen_aarch64.mn` (243 LOC), `codegen_wasm.mn` (182 LOC) | 100% `.mn` | No | No | No | x86-64 / AArch64 ISA, WASM32 binary spec |
+| MNBC v1..18 Codec & Verifier | `selfhost/src/bytecode.mn` (1,211 LOC) | 100% `.mn` | No | No | No | None |
+| MNVM Execution Engine | `selfhost/src/mnvm.mn` (1,387 LOC) | 100% `.mn` | No | No | No | Linux syscalls via runtime |
+| Native Runtime | `selfhost/src/runtime_native.mn` (2,165 LOC) | 100% `.mn` (machine-code emitter) | No | No (`ldd`: static) | No | Linux x86-64 kernel syscalls + SSE2 |
+| Native Codegens | `selfhost/src/codegen_x86_64.mn` (960 LOC), `codegen_aarch64.mn` (345 LOC), `codegen_wasm.mn` (283 LOC) | 100% `.mn` | No | No | No | x86-64 / AArch64 ISA, WASM32 binary spec |
 | Object Writer & Static Linker | `selfhost/src/elf_linker.mn` (289 LOC) | 100% `.mn` | No | No | No | ELF64 `ET_EXEC` / `ET_REL` ABI |
-| Build System & Ecosystem Tools | `selfhost/src/main.mn` (512 LOC), `tools.mn` (308 LOC), `arena.mn` (424 LOC) | 100% `.mn` | No | No | No | Linux filesystem/process syscalls |
-| Standard Library | `std/*.mn` (12 files, 358 LOC + built-in `io`/`string`/`collections`/`process`) | 100% `.mn` + runtime intrinsics | No | No | No | Kernel syscalls for IO/fs/time/random |
+| Build System & Ecosystem Tools | `selfhost/src/main.mn` (552 LOC), `tools.mn` (309 LOC), `arena.mn` (424 LOC) | 100% `.mn` | No | No | No | Linux filesystem/process syscalls |
+| Standard Library | `std/*.mn` (12 files + built-in `io`/`string`/`collections`/`process`) | 100% `.mn` + runtime intrinsics | No | No | No | Kernel syscalls for IO/fs/time/random |
 
-Verified under `env -i PATH=/nonexistent`: `stage2_mn` builds `stage3_mn` (bit-identical `1,223,488`-byte ELF64 binary, SHA-256 `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91`) and compiles, links, tests, formats, documents, packages, and executes `.mn` projects without invoking any external executable or shared library.
+Verified under `env -i PATH=/nonexistent`: `stage2_mn` builds `stage3_mn` (bit-identical `1,344,488`-byte ELF64 binary, SHA-256 `bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d`) and compiles, links, tests, formats, documents, packages, and executes `.mn` projects without invoking any external executable or shared library.
 
 ## 2. Legacy / Stage 0 Workspace Crates (`Cargo.toml`, `0.4.0-dev.3`) — Preserved for Compatibility
 
@@ -39,7 +39,7 @@ Verified under `env -i PATH=/nonexistent`: `stage2_mn` builds `stage3_mn` (bit-i
 | C | `bootstrap/runtime/mn_runtime.c`, `mn_runtime.h`, `test_runtime.c` | S02 prototype C shim | **Superseded** by pure `.mn` native runtime; preserved untouched as historical S02 artifact |
 | C | `crates/mn-backend-openvino/bridge.c` | Optional OpenVINO FFI | **Optional external integration only** |
 | Python | `scripts/*.py` (`verify.py`, `c18_security.py`, `release/verify_docs.py`, `mn_package.py`) | Legacy repo CI/release scripts | **Optional CI verification scripts only**; `stage3_mn` provides native `build`, `test`, `fmt`, `doc`, `prof`, `debug`, `lsp --check`, `package`, `clean` without Python |
-| `.mn` (S02) | `bootstrap/mn/*.mn` (~5,075 LOC) | Partial MBP-1 C-source emitter | **Superseded** by `selfhost/src/*.mn` (12,148 LOC); kept intact so existing repository tests pass |
+| `.mn` (S02) | `bootstrap/mn/*.mn` (~5,075 LOC) | Partial MBP-1 C-source emitter | **Superseded** by `selfhost/src/*.mn` (13,296 LOC); kept intact so existing repository tests pass |
 
 ## 4. System Interfaces Used Directly by `stage3_mn` (Permitted per Section U19)
 

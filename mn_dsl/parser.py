@@ -23,8 +23,20 @@ CANONICAL_KEYWORDS: Dict[str, str] = {
     "тогтмол": "const",
     "хэрэв": "if",
     "үгүйбол": "else",
+    "давтах": "loop",
+    "зуур": "while",
+    "бүр": "for",
+    "дотор": "in",
     "буцаах": "return",
+    "зогсох": "break",
+    "үргэлжлэх": "continue",
     "бүтэц": "struct",
+    "тоочилт": "enum",
+    "шинж": "trait",
+    "хэрэгжүүлэх": "impl",
+    "импорт": "import",
+    "шилжүүлэх": "move",
+    "нийтийн": "pub",
     "үнэн": "true",
     "худал": "false",
     "хэвлэх": "print",
@@ -34,10 +46,33 @@ CANONICAL_KEYWORDS: Dict[str, str] = {
     "бодит32": "f32",
     "бодит64": "f64",
     "бф16": "bf16",
+    "бүхэл8": "i8",
+    "бүхэл16": "i16",
+    "бүхэл32": "i32",
     "бүхэл64": "i64",
+    "бүхэл8у": "u8",
+    "бүхэл16у": "u16",
+    "бүхэл32у": "u32",
+    "бүхэл64у": "u64",
     "логик": "bool",
     "мөр": "string",
+    "модуль": "module",
+    "гэж": "as",
+    "тааруулах": "match",
 }
+
+_CONFUSABLE_MAP: Dict[str, str] = {
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K",
+    "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0425": "X",
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0443": "y", "\u0445": "x",
+}
+
+
+def _confusable_skeleton(name: str) -> str:
+    return "".join(_CONFUSABLE_MAP.get(ch, ch) for ch in name)
+
 
 # Canonical bilingual config field aliases mapping to OmniPebConfig fields
 FIELD_ALIASES: Dict[str, str] = {
@@ -142,13 +177,27 @@ def lex_mn(source: str) -> List[MnToken]:
             nl = source.find("\n", i + 2)
             i = n if nl == -1 else nl + 1
             continue
-        # String literal
+        # String literal (supporting standard escapes)
         if ch == '"':
             start = i
             i += 1
             buf: List[str] = []
             while i < n and source[i] != '"':
-                buf.append(source[i])
+                if source[i] == "\\":
+                    i += 1
+                    if i >= n:
+                        raise MnDslError(
+                            f"Unterminated escape sequence at byte {char_offsets[i - 1]}"
+                        )
+                    esc = source[i]
+                    esc_map = {'"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
+                    if esc not in esc_map:
+                        raise MnDslError(
+                            f"Invalid string escape '\\{esc}' at byte {char_offsets[i - 1]}"
+                        )
+                    buf.append(esc_map[esc])
+                else:
+                    buf.append(source[i])
                 i += 1
             if i >= n:
                 raise MnDslError(f"Unclosed string literal at byte {char_offsets[start]}")
@@ -159,9 +208,21 @@ def lex_mn(source: str) -> List[MnToken]:
         if ch.isdigit() or (ch == "-" and i + 1 < n and source[i + 1].isdigit()):
             start = i
             i += 1
+            dots = 0
             while i < n and (source[i].isdigit() or source[i] == "."):
+                if source[i] == ".":
+                    dots += 1
+                    if dots > 1:
+                        raise MnDslError(
+                            f"Malformed number literal at byte {char_offsets[start]}"
+                        )
                 i += 1
-            tokens.append(MnToken("NUMBER", source[start:i], char_offsets[start], char_offsets[i]))
+            num_str = source[start:i]
+            if num_str.endswith(".") or num_str == "-.":
+                raise MnDslError(
+                    f"Malformed number literal '{num_str}' at byte {char_offsets[start]}"
+                )
+            tokens.append(MnToken("NUMBER", num_str, char_offsets[start], char_offsets[i]))
             continue
         # Word / Keyword / Identifier (NFC-normalized)
         if _is_ident_start(ch):
@@ -193,6 +254,7 @@ def parse_mn_config(source: str) -> Tuple[Dict[str, Union[int, float, bool, str]
     tokens = lex_mn(source)
     idx = 0
     fields: Dict[str, Union[int, float, bool, str]] = {}
+    seen_skeletons: Dict[str, str] = {}
 
     def peek() -> MnToken:
         return tokens[idx]
@@ -224,6 +286,13 @@ def parse_mn_config(source: str) -> Tuple[Dict[str, Union[int, float, bool, str]
         if tok.kind == "WORD" and tok.value == "let":
             expect("WORD", "let")
             name_tok = expect("WORD")
+            skel = _confusable_skeleton(name_tok.value)
+            prev_name = seen_skeletons.get(skel)
+            if prev_name is not None and prev_name != name_tok.value:
+                raise MnDslError(
+                    f"Confusable identifier '{name_tok.value}' conflicts with '{prev_name}' at byte {name_tok.byte_start}"
+                )
+            seen_skeletons[skel] = name_tok.value
             canon_field = FIELD_ALIASES.get(name_tok.value, name_tok.value)
             # Optional type annotation `: i64` / `: бодит64` / `: Tensor<...>`
             if peek().kind == "SYMBOL" and peek().value == ":":

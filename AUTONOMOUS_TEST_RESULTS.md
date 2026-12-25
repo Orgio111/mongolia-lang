@@ -27,9 +27,9 @@
 
 | Stage Transition | Environment | Wall Time | Output Binary | Size (bytes) | SHA-256 |
 |---|---|---|---|---|---|
-| Stage 0 -> Stage 1 | `target/release/mn bootstrap selfhost/src/main.mn build selfhost -o target/selfhost/stage1_mn` | 36.447s | `stage1_mn` | 1,223,488 | `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91` |
-| Stage 1 -> Stage 2 | `env -i PATH=/nonexistent ./stage1_mn build selfhost -o target/selfhost/stage2_mn` | 63.273s | `stage2_mn` | 1,223,488 | `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91` |
-| Stage 2 -> Stage 3 | `env -i PATH=/nonexistent ./stage2_mn build selfhost -o target/selfhost/stage3_mn` | 26.435s | `stage3_mn` | 1,223,488 | `820e75f996af5d8e03ebab7c36ad5913815068bb917d62822e238f1d548d0f91` |
+| Stage 0 -> Stage 1 | `target/release/mn bootstrap selfhost/src/main.mn -- build selfhost -o target/selfhost/stage1_mn --rebuild` | 42.689s | `stage1_mn` | 1,344,488 | `bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d` |
+| Stage 1 -> Stage 2 | `env -i PATH=/nonexistent ./target/selfhost/stage1_mn build selfhost -o target/selfhost/stage2_mn --rebuild` | 82.417s | `stage2_mn` | 1,344,488 | `bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d` |
+| Stage 2 -> Stage 3 | `env -i PATH=/nonexistent ./target/selfhost/stage2_mn build selfhost -o target/selfhost/stage3_mn --rebuild` | 28.547s | `stage3_mn` | 1,344,488 | `bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d` |
 
 Binary inspection of `stage3_mn`:
 - `ldd target/selfhost/stage3_mn`: `not a dynamic executable`

@@ -340,7 +340,9 @@ class LoopedReasoningCore(nn.Module):
         total_z = torch.zeros((), device=x.device, dtype=x.dtype)
         expected_steps = torch.zeros(bsz, seq_len, 1, device=x.device, dtype=x.dtype)
 
+        steps_run = 0
         for step in range(max_loops):
+            steps_run += 1
             step_vec = self.step_embed.weight[step].to(h.dtype).view(1, 1, d_model)
             h_next, _, stats = self.backbone(
                 h + 0.1 * step_vec,
@@ -352,19 +354,24 @@ class LoopedReasoningCore(nn.Module):
             total_aux = total_aux + stats["aux_loss"]
             total_z = total_z + stats["z_loss"]
             p_halt = torch.sigmoid(self.halt_gate(h_next))
-            if step == max_loops - 1:
+            halt_now = (step == max_loops - 1) or (
+                float((remaining * (1.0 - p_halt)).max().item()) < 0.02
+            )
+            if halt_now:
                 weight = remaining
+                remaining = torch.zeros_like(remaining)
             else:
                 weight = remaining * p_halt
                 remaining = remaining - weight
             accum = accum + weight * h_next
             expected_steps = expected_steps + weight * float(step + 1)
             h = h_next
-            if step < max_loops - 1 and float(remaining.max().item()) < 0.02:
+            if halt_now:
                 break
 
+        denom = max(1, steps_run)
         return accum, {
-            "aux_loss": total_aux / max(1, max_loops),
-            "z_loss": total_z / max(1, max_loops),
+            "aux_loss": total_aux / denom,
+            "z_loss": total_z / denom,
             "mean_loops": expected_steps.mean(),
         }

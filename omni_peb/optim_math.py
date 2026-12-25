@@ -489,6 +489,7 @@ class CosineWarmupScheduler:
         self.total_steps = max(1, total_steps)
         self.min_lr_ratio = min_lr_ratio
         self.base_lrs = [g["lr"] for g in optimizer.param_groups]
+        self.base_adamw_lrs = [g.get("adamw_lr") for g in optimizer.param_groups]
         self.step_num = 0
 
     def lr_multiplier(self, step: int) -> float:
@@ -502,8 +503,12 @@ class CosineWarmupScheduler:
 
     def step(self) -> float:
         mult = self.lr_multiplier(self.step_num)
-        for group, base_lr in zip(self.optimizer.param_groups, self.base_lrs):
+        for group, base_lr, base_adamw in zip(
+            self.optimizer.param_groups, self.base_lrs, self.base_adamw_lrs
+        ):
             group["lr"] = base_lr * mult
+            if base_adamw is not None:
+                group["adamw_lr"] = base_adamw * mult
         self.step_num += 1
         return self.optimizer.param_groups[0]["lr"]
 
@@ -525,6 +530,7 @@ class WSDScheduler:
         self.decay_steps = max(1, decay_steps)
         self.min_lr_ratio = min_lr_ratio
         self.base_lrs = [g["lr"] for g in optimizer.param_groups]
+        self.base_adamw_lrs = [g.get("adamw_lr") for g in optimizer.param_groups]
         self.step_num = 0
 
     def lr_multiplier(self, step: int) -> float:
@@ -538,8 +544,12 @@ class WSDScheduler:
 
     def step(self) -> float:
         mult = self.lr_multiplier(self.step_num)
-        for group, base_lr in zip(self.optimizer.param_groups, self.base_lrs):
+        for group, base_lr, base_adamw in zip(
+            self.optimizer.param_groups, self.base_lrs, self.base_adamw_lrs
+        ):
             group["lr"] = base_lr * mult
+            if base_adamw is not None:
+                group["adamw_lr"] = base_adamw * mult
         self.step_num += 1
         return self.optimizer.param_groups[0]["lr"]
 
