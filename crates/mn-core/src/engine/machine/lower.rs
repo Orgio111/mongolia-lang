@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 impl CheckedProgram<'_> {
     pub fn mir(&self) -> Result<Mir, Error> {
@@ -14,14 +14,22 @@ impl CheckedProgram<'_> {
             }))
         };
 
-        let mut functions = Vec::new();
+        let base_fn_count = self.hir.functions.len();
+        let mut functions = Vec::with_capacity(base_fn_count);
+        let mut extra_functions: Vec<Function<Inst>> = Vec::new();
         for f in &self.hir.functions {
             let mut builder = CfgBuilder::new(f.params.clone(), f.result.clone(), f.span);
             if f.is_extern_decl {
                 builder.emit(Op::Unreachable, f.span);
             } else {
                 for stmt in &f.statements {
-                    builder.lower_statement(stmt, &mut literal, &self.hir)?;
+                    builder.lower_statement(
+                        stmt,
+                        &mut literal,
+                        &self.hir,
+                        base_fn_count,
+                        &mut extra_functions,
+                    )?;
                 }
                 builder.finalize();
             }
@@ -32,6 +40,7 @@ impl CheckedProgram<'_> {
                 blocks,
             });
         }
+        functions.extend(extra_functions);
         Mir::from_ops(Module {
             constants,
             entry: self.hir.entry,
@@ -49,6 +58,7 @@ struct CfgBuilder {
     loop_stack: Vec<LoopContext>,
     /// Blocks that need to be sealed with a terminal instruction
     pending_blocks: Vec<usize>,
+    slot_types: HashMap<usize, Type>,
 }
 
 struct LoopContext {
@@ -60,6 +70,11 @@ struct LoopContext {
 impl CfgBuilder {
     fn new(params: Vec<Type>, result: Type, span: Span) -> Self {
         let blocks = vec![Vec::new()]; // entry block 0
+        let slot_types = params
+            .iter()
+            .cloned()
+            .enumerate()
+            .collect::<HashMap<_, _>>();
         Self {
             params,
             result,
@@ -68,6 +83,7 @@ impl CfgBuilder {
             current_block: 0,
             loop_stack: Vec::new(),
             pending_blocks: Vec::new(),
+            slot_types,
         }
     }
 
@@ -114,6 +130,8 @@ impl CfgBuilder {
         stmt: &hir::Statement,
         literal: &mut dyn FnMut(Literal) -> Op,
         hir: &hir::Module,
+        base_fn_count: usize,
+        extra_functions: &mut Vec<Function<Inst>>,
     ) -> Result<(), Error> {
         let stmt_start_block = self.blocks[self.current_block].len();
         self.emit(Op::Statement, self.span);
@@ -201,14 +219,19 @@ impl CfgBuilder {
         }
 
         let end_span = stmt.ops.last().map_or(self.span, |n| n.span);
+        let result_ty = stmt.ops.last().map(|n| n.ty.clone());
         match &stmt.end {
             hir::End::Each(id) => {
                 self.emit(Op::Each(*id), end_span);
             }
             hir::End::TryBind(slot, ..) => {
+                self.slot_types.insert(*slot, Type::I64);
                 self.emit(Op::TryBindAt(*slot), end_span);
             }
             hir::End::Bind(slot, ..) => {
+                if let Some(ty) = result_ty {
+                    self.slot_types.insert(*slot, ty);
+                }
                 self.emit(Op::BindAt(*slot), end_span);
             }
             hir::End::AssignTo(slot) => {
@@ -232,13 +255,41 @@ impl CfgBuilder {
                 then_block,
                 else_block,
             } => {
-                self.lower_if(then_block, else_block.as_deref(), end_span, literal, hir)?;
+                self.lower_if(
+                    then_block,
+                    else_block.as_deref(),
+                    end_span,
+                    literal,
+                    hir,
+                    base_fn_count,
+                    extra_functions,
+                )?;
             }
             hir::End::For { binder, block } => {
-                self.lower_for(*binder, block.as_ref(), end_span, literal, hir)?;
+                self.slot_types.insert(*binder, Type::I64);
+                self.lower_for(
+                    *binder,
+                    block.as_ref(),
+                    end_span,
+                    literal,
+                    hir,
+                    base_fn_count,
+                    extra_functions,
+                )?;
             }
             hir::End::While { block } => {
-                self.lower_while(block.as_ref(), stmt_start_block, end_span, literal, hir)?;
+                self.lower_while(
+                    block.as_ref(),
+                    stmt_start_block,
+                    end_span,
+                    literal,
+                    hir,
+                    base_fn_count,
+                    extra_functions,
+                )?;
+            }
+            hir::End::Spawn { block } => {
+                self.lower_spawn(block.as_ref(), literal, hir, base_fn_count, extra_functions)?;
             }
             hir::End::Break => {
                 self.lower_break(end_span)?;
@@ -250,6 +301,7 @@ impl CfgBuilder {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_if(
         &mut self,
         then_block: &hir::Block,
@@ -257,6 +309,8 @@ impl CfgBuilder {
         span: Span,
         literal: &mut dyn FnMut(Literal) -> Op,
         hir: &hir::Module,
+        base_fn_count: usize,
+        extra_functions: &mut Vec<Function<Inst>>,
     ) -> Result<(), Error> {
         let merge_block = self.new_block();
         let then_block_id = self.new_block();
@@ -271,7 +325,7 @@ impl CfgBuilder {
         // Lower then block
         self.switch_block(then_block_id);
         for stmt in &then_block.statements {
-            self.lower_statement(stmt, literal, hir)?;
+            self.lower_statement(stmt, literal, hir, base_fn_count, extra_functions)?;
         }
         // If then block doesn't end with terminal, jump to merge
         if !self.blocks[self.current_block]
@@ -285,7 +339,7 @@ impl CfgBuilder {
         if let Some(eb) = else_block {
             self.switch_block(else_block_id);
             for stmt in &eb.statements {
-                self.lower_statement(stmt, literal, hir)?;
+                self.lower_statement(stmt, literal, hir, base_fn_count, extra_functions)?;
             }
             if !self.blocks[self.current_block]
                 .last()
@@ -300,6 +354,7 @@ impl CfgBuilder {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_for(
         &mut self,
         binder: usize,
@@ -307,6 +362,8 @@ impl CfgBuilder {
         span: Span,
         literal: &mut dyn FnMut(Literal) -> Op,
         hir: &hir::Module,
+        base_fn_count: usize,
+        extra_functions: &mut Vec<Function<Inst>>,
     ) -> Result<(), Error> {
         let body_block = self.new_block();
         let continue_block = self.new_block();
@@ -319,7 +376,7 @@ impl CfgBuilder {
         self.push_loop(exit_block, continue_block, true);
         self.switch_block(body_block);
         for stmt in &block.statements {
-            self.lower_statement(stmt, literal, hir)?;
+            self.lower_statement(stmt, literal, hir, base_fn_count, extra_functions)?;
         }
         // Body falls through to continue_block
         if !self.blocks[self.current_block]
@@ -339,6 +396,7 @@ impl CfgBuilder {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_while(
         &mut self,
         block: &hir::Block,
@@ -346,6 +404,8 @@ impl CfgBuilder {
         span: Span,
         literal: &mut dyn FnMut(Literal) -> Op,
         hir: &hir::Module,
+        base_fn_count: usize,
+        extra_functions: &mut Vec<Function<Inst>>,
     ) -> Result<(), Error> {
         let cond_block = self.new_block();
         let body_block = self.new_block();
@@ -362,7 +422,7 @@ impl CfgBuilder {
         self.push_loop(exit_block, cond_block, false);
         self.switch_block(body_block);
         for stmt in &block.statements {
-            self.lower_statement(stmt, literal, hir)?;
+            self.lower_statement(stmt, literal, hir, base_fn_count, extra_functions)?;
         }
         if !self.blocks[self.current_block]
             .last()
@@ -372,6 +432,87 @@ impl CfgBuilder {
         }
         self.pop_loop()?;
         self.switch_block(exit_block);
+        Ok(())
+    }
+
+    fn lower_spawn(
+        &mut self,
+        block: &hir::Block,
+        literal: &mut dyn FnMut(Literal) -> Op,
+        hir: &hir::Module,
+        base_fn_count: usize,
+        extra_functions: &mut Vec<Function<Inst>>,
+    ) -> Result<(), Error> {
+        let mut defined = BTreeSet::new();
+        let mut captured: BTreeMap<usize, bool> = BTreeMap::new();
+        let mut mutated = BTreeSet::new();
+        collect_spawn_slots(&block.statements, &mut defined, &mut captured, &mut mutated);
+        // Remove slots that are defined inside the spawn block itself.
+        for slot in &defined {
+            captured.remove(slot);
+            mutated.remove(slot);
+        }
+        let mut caps: Vec<(usize, bool, Type)> = Vec::with_capacity(captured.len());
+        let mut child_params: Vec<Type> = Vec::with_capacity(captured.len());
+        let mut slot_map: HashMap<usize, usize> = HashMap::new();
+        let mut mutated_copies: Vec<(usize, usize)> = Vec::new();
+        for (p_idx, (&orig_slot, &is_take)) in captured.iter().enumerate() {
+            let ty = self
+                .slot_types
+                .get(&orig_slot)
+                .cloned()
+                .ok_or_else(|| invalid("missing captured slot type for spawn"))?;
+            caps.push((orig_slot, is_take, ty.clone()));
+            child_params.push(ty);
+            if mutated.contains(&orig_slot) {
+                let copy_slot = captured.len() + mutated_copies.len();
+                mutated_copies.push((p_idx, copy_slot));
+                slot_map.insert(orig_slot, copy_slot);
+            } else {
+                slot_map.insert(orig_slot, p_idx);
+            }
+        }
+        let next_base = captured.len() + mutated_copies.len();
+        for (i, &orig_slot) in defined.iter().enumerate() {
+            slot_map.insert(orig_slot, next_base + i);
+        }
+
+        let remapped = remap_stmts(&block.statements, &slot_map);
+        let child_id = base_fn_count + extra_functions.len();
+        extra_functions.push(Function {
+            params: Vec::new(),
+            result: Type::Unit,
+            blocks: Vec::new(),
+        });
+        let mut child_builder = CfgBuilder::new(child_params, Type::Unit, block.span);
+        for (param_idx, copy_slot) in mutated_copies {
+            let ty = child_builder.params[param_idx].clone();
+            child_builder.slot_types.insert(copy_slot, ty);
+            child_builder.emit(Op::Local(param_idx), block.span);
+            child_builder.emit(Op::BindAt(copy_slot), block.span);
+        }
+        for stmt in &remapped {
+            child_builder.lower_statement(stmt, literal, hir, base_fn_count, extra_functions)?;
+        }
+        child_builder.finalize();
+        let (params, result, blocks) = child_builder.build();
+        extra_functions[child_id - base_fn_count] = Function {
+            params,
+            result,
+            blocks,
+        };
+
+        for (orig_slot, is_take, _) in caps {
+            self.emit(
+                if is_take {
+                    Op::Take(orig_slot)
+                } else {
+                    Op::Local(orig_slot)
+                },
+                block.span,
+            );
+        }
+        self.emit(Op::Spawn(child_id, 0), block.span);
         Ok(())
     }
 
@@ -465,4 +606,127 @@ impl Mir {
             functions: typed,
         }))
     }
+}
+
+fn collect_spawn_slots(
+    stmts: &[hir::Statement],
+    defined: &mut BTreeSet<usize>,
+    captured: &mut BTreeMap<usize, bool>,
+    mutated: &mut BTreeSet<usize>,
+) {
+    for stmt in stmts {
+        for node in &stmt.ops {
+            match node.op {
+                hir::Op::Read(s) => {
+                    captured.entry(s).or_insert(false);
+                }
+                hir::Op::Take(s) => {
+                    captured.insert(s, true);
+                }
+                _ => {}
+            }
+        }
+        match &stmt.end {
+            hir::End::Bind(s, _) | hir::End::TryBind(s, _) => {
+                defined.insert(*s);
+            }
+            hir::End::AssignTo(s) => {
+                captured.entry(*s).or_insert(false);
+                mutated.insert(*s);
+            }
+            hir::End::For { binder, block } => {
+                defined.insert(*binder);
+                collect_spawn_slots(&block.statements, defined, captured, mutated);
+            }
+            hir::End::If {
+                then_block,
+                else_block,
+            } => {
+                collect_spawn_slots(&then_block.statements, defined, captured, mutated);
+                if let Some(eb) = else_block {
+                    collect_spawn_slots(&eb.statements, defined, captured, mutated);
+                }
+            }
+            hir::End::While { block } | hir::End::Spawn { block } => {
+                collect_spawn_slots(&block.statements, defined, captured, mutated);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn remap_op(op: &hir::Op, map: &HashMap<usize, usize>) -> hir::Op {
+    match op {
+        hir::Op::Int(v) => hir::Op::Int(*v),
+        hir::Op::Float(v) => hir::Op::Float(*v),
+        hir::Op::Bool(v) => hir::Op::Bool(*v),
+        hir::Op::Str(v) => hir::Op::Str(v.clone()),
+        hir::Op::Take(s) => hir::Op::Take(*map.get(s).unwrap_or(s)),
+        hir::Op::Read(s) => hir::Op::Read(*map.get(s).unwrap_or(s)),
+        hir::Op::Call(id) => hir::Op::Call(*id),
+        hir::Op::Cast(t) => hir::Op::Cast(t.clone()),
+        hir::Op::Neg => hir::Op::Neg,
+        hir::Op::Not => hir::Op::Not,
+        hir::Op::Binary(c) => hir::Op::Binary(*c),
+        hir::Op::Case(a, b) => hir::Op::Case(*a, *b),
+        hir::Op::Data(o, d, n) => hir::Op::Data(*o, *d, *n),
+        hir::Op::Builtin(b, n) => hir::Op::Builtin(*b, *n),
+        hir::Op::Tensor(r, c) => hir::Op::Tensor(*r, *c),
+    }
+}
+
+fn remap_block(block: &hir::Block, map: &HashMap<usize, usize>) -> hir::Block {
+    hir::Block {
+        statements: remap_stmts(&block.statements, map),
+        span: block.span,
+    }
+}
+
+fn remap_stmts(stmts: &[hir::Statement], map: &HashMap<usize, usize>) -> Vec<hir::Statement> {
+    stmts
+        .iter()
+        .map(|s| hir::Statement {
+            ops: s
+                .ops
+                .iter()
+                .map(|n| hir::Node {
+                    op: remap_op(&n.op, map),
+                    ty: n.ty.clone(),
+                    span: n.span,
+                })
+                .collect(),
+            end: match &s.end {
+                hir::End::Each(id) => hir::End::Each(*id),
+                hir::End::Bind(slot, ann) => {
+                    hir::End::Bind(*map.get(slot).unwrap_or(slot), ann.clone())
+                }
+                hir::End::AssignTo(slot) => hir::End::AssignTo(*map.get(slot).unwrap_or(slot)),
+                hir::End::TryBind(slot, ann) => {
+                    hir::End::TryBind(*map.get(slot).unwrap_or(slot), ann.clone())
+                }
+                hir::End::If {
+                    then_block,
+                    else_block,
+                } => hir::End::If {
+                    then_block: Box::new(remap_block(then_block, map)),
+                    else_block: else_block.as_deref().map(|b| Box::new(remap_block(b, map))),
+                },
+                hir::End::For { binder, block } => hir::End::For {
+                    binder: *map.get(binder).unwrap_or(binder),
+                    block: Box::new(remap_block(block, map)),
+                },
+                hir::End::While { block } => hir::End::While {
+                    block: Box::new(remap_block(block, map)),
+                },
+                hir::End::Spawn { block } => hir::End::Spawn {
+                    block: Box::new(remap_block(block, map)),
+                },
+                hir::End::Break => hir::End::Break,
+                hir::End::Continue => hir::End::Continue,
+                hir::End::Print => hir::End::Print,
+                hir::End::Return(b) => hir::End::Return(*b),
+                hir::End::Discard => hir::End::Discard,
+            },
+        })
+        .collect()
 }

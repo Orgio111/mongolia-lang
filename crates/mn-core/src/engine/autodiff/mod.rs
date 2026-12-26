@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 mod graph;
 mod rules;
+pub mod tape;
 
 struct Request {
     name: String,

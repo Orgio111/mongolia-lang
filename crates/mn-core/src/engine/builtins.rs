@@ -580,13 +580,13 @@ pub(super) fn apply_on<'a>(
             std::sync::atomic::AtomicBool::new(false),
         ))),
         (ChanSend, [V::Channel(ch), V::Int(val)]) => {
+            let mut q = ch
+                .0
+                .lock()
+                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
             if ch.2.load(std::sync::atomic::Ordering::Acquire) {
                 V::Bool(false)
             } else {
-                let mut q = ch
-                    .0
-                    .lock()
-                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
                 if q.len() >= COLLECTION_LIMIT {
                     return Err(error(span, "E_LIMIT", "channel buffer exceeded 4096 entries"));
                 }
@@ -596,14 +596,39 @@ pub(super) fn apply_on<'a>(
             }
         }
         (ChanRecv, [V::Channel(ch)]) => {
-            let q = ch
+            let mut q = ch
                 .0
                 .lock()
                 .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
-            let mut q = q;
-            V::Maybe(q.pop_front())
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                if let Some(val) = q.pop_front() {
+                    break V::Maybe(Some(val));
+                }
+                if ch.2.load(std::sync::atomic::Ordering::Acquire) {
+                    break V::Maybe(None);
+                }
+                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                    return Err(error(span, "E_SYNC", "channel receive timed out"));
+                };
+                if rem.is_zero() {
+                    return Err(error(span, "E_SYNC", "channel receive timed out"));
+                }
+                let (guard, timeout) = ch
+                    .1
+                    .wait_timeout(q, rem)
+                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+                q = guard;
+                if timeout.timed_out() && q.is_empty() && !ch.2.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(error(span, "E_SYNC", "channel receive timed out"));
+                }
+            }
         }
         (ChanClose, [V::Channel(ch)]) => {
+            let _q = ch
+                .0
+                .lock()
+                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
             ch.2.store(true, std::sync::atomic::Ordering::Release);
             ch.1.notify_all();
             V::Unit

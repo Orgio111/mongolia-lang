@@ -42,6 +42,9 @@ pub(super) enum End {
     While {
         block: Box<Block>,
     },
+    Spawn {
+        block: Box<Block>,
+    },
     Break,
     Continue,
     Print,
@@ -208,6 +211,11 @@ fn write_canonical_stmts(out: &mut String, stmts: &[Statement], indent: usize) {
                 write_canonical_stmts(out, &block.statements, indent + 1);
                 writeln!(out, "{pad}}}").expect("String writer");
             }
+            End::Spawn { block } => {
+                writeln!(out, "{pad}spawn {{").expect("String writer");
+                write_canonical_stmts(out, &block.statements, indent + 1);
+                writeln!(out, "{pad}}}").expect("String writer");
+            }
             End::Break => writeln!(out, "{pad}break").expect("String writer"),
             End::Continue => writeln!(out, "{pad}continue").expect("String writer"),
             End::Print => writeln!(out, "{pad}print").expect("String writer"),
@@ -356,6 +364,21 @@ fn verify_block(
                     all_slots,
                     &mut body_active,
                     loop_depth + 1,
+                )?;
+                active.resize_with(all_slots.len(), || None);
+                true
+            }
+            (End::Spawn { block }, []) => {
+                let mut body_active = active.clone();
+                let _ = verify_block(
+                    module,
+                    &block.statements,
+                    block.span,
+                    function_span,
+                    result,
+                    all_slots,
+                    &mut body_active,
+                    0,
                 )?;
                 active.resize_with(all_slots.len(), || None);
                 true

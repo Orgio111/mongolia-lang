@@ -45,6 +45,9 @@ fn admit(
             })?;
             match op {
                 Op::Call(next, d) => admit(m, next, depth + 2 + d, path, remaining, used, span)?,
+                Op::Spawn(..) => {
+                    return Err(unsupported(span, "MLIR spawn concurrency is unsupported"))
+                }
                 Op::Case(a, z, d) => {
                     admit(m, a, depth + 2 + d, path, remaining, used, span)?;
                     admit(m, z, depth + 2 + d, path, remaining, used, span)?;

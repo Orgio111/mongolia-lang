@@ -133,6 +133,9 @@ impl Builder {
             // Reject effects at their enclosing expression, including print with a discrete value.
             match statement.end {
                 End::Print => return Err(unsupported(span, "AD cannot differentiate output")),
+                End::Spawn { .. } => {
+                    return Err(unsupported(span, "AD cannot differentiate spawn blocks"))
+                }
                 End::Each(_) | End::TryBind(..) => {
                     return Err(unsupported(span, "AD requires straight-line control flow"));
                 }

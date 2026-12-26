@@ -68,6 +68,7 @@ enum Op {
     Matmul,
     Tensor(usize, usize),
     Call(usize, usize),
+    Spawn(usize, usize),
     Eq,
     Lt,
     Le,
@@ -304,7 +305,10 @@ fn verify<T: Instruction>(
                     Call(id, d) if d <= MAX_DEPTH => {
                         m.functions.get(id).ok_or_else(fail)?.params.len()
                     }
-                    Call(..) => return Err(fail()),
+                    Spawn(id, d) if d <= MAX_DEPTH => {
+                        m.functions.get(id).ok_or_else(fail)?.params.len()
+                    }
+                    Call(..) | Spawn(..) => return Err(fail()),
                     _ => 0,
                 };
                 let end = stack.len();
@@ -450,6 +454,12 @@ fn verify<T: Instruction>(
                     }
                     Call(id, _) if args == m.functions[id].params => {
                         Some(m.functions[id].result.clone())
+                    }
+                    Spawn(id, _)
+                        if args == m.functions[id].params
+                            && m.functions[id].result == Type::Unit =>
+                    {
+                        None
                     }
                     Tensor(r, c) if args.iter().all(|t| *t == Type::F64) => {
                         Some(Type::Tensor(r, c))
