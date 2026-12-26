@@ -92,24 +92,53 @@ pub fn builtin_id(full: string) -> i64 {
     if full == "std::time::monotonic_ns" || full == "std::time::now_ns" { return 64; }
     if full == "std::time::unix_ms" || full == "std::time::now_ms" { return 65; }
     if full == "std::random::entropy_i64" || full == "std::random::os_entropy" { return 66; }
+    if full == "std::bits::extract" { return 67; }
+    if full == "std::bits::slice_from" { return 68; }
+    if full == "std::mem::stack" { return 69; }
+    if full == "std::mem::arena" { return 70; }
+    if full == "std::mem::heap" { return 71; }
+    if full == "std::mem::gpu" { return 72; }
+    if full == "std::mem::ram" { return 73; }
+    if full == "std::mem::alloc_vec" { return 74; }
+    if full == "std::simd::splat4" { return 75; }
+    if full == "std::simd::vec4" { return 76; }
+    if full == "std::simd::dot" { return 77; }
+    if full == "std::simd::sum" { return 78; }
+    if full == "std::simd::fma" { return 79; }
+    if full == "std::sync::channel" { return 80; }
+    if full == "std::sync::send" { return 81; }
+    if full == "std::sync::recv" { return 82; }
+    if full == "std::sync::close" { return 83; }
+    if full == "std::json::validate" || full == "std::ai::structured::validate_json" || full == "std::ai::structured::verify_tool_call" { return 84; }
+    if full == "std::json::get_i64" || full == "std::ai::structured::extract_int" { return 85; }
+    if full == "std::json::get_str" || full == "std::ai::structured::extract_text" { return 86; }
+    if full == "std::ai::render_prompt" || full == "std::ai::structured::render_prompt" { return 87; }
+    if full == "std::ad::freeze" { return 88; }
+    if full == "std::bits::expect" { return 89; }
+    if full == "std::bits::tail_opt" { return 90; }
     return -1;
 }
 
 pub fn builtin_arity(id: i64) -> i64 {
     if id == 7 || id == 10 || id == 14 || id == 35 || id == 36 || id == 37 || id == 38
         || id == 39 || id == 40 || id == 50 || id == 51 || id == 54 || id == 64
-        || id == 65 || id == 66 {
+        || id == 65 || id == 66 || (id >= 69 && id <= 73) || id == 80 {
         return 0;
     }
     if id == 1 || id == 4 || id == 5 || id == 6 || id == 13 || id == 16 || id == 17
         || id == 18 || id == 20 || id == 21 || id == 22 || id == 23 || id == 24
         || id == 25 || id == 26 || id == 28 || id == 29 || id == 32 || id == 33
         || id == 34 || id == 41 || id == 47 || id == 48 || id == 52 || id == 53
-        || id == 55 || id == 56 || id == 61 || id == 62 || id == 63 {
+        || id == 55 || id == 56 || id == 61 || id == 62 || id == 63
+        || id == 68 || id == 75 || id == 78 || id == 82 || id == 83 || id == 84 || id == 88 {
         return 1;
     }
-    if id == 8 || id == 44 || id == 46 || id == 58 || id == 60 {
+    if id == 8 || id == 44 || id == 46 || id == 58 || id == 60
+        || id == 67 || id == 79 || id == 87 {
         return 3;
+    }
+    if id == 76 || id == 89 {
+        return 4;
     }
     return 2;
 }
@@ -243,6 +272,7 @@ pub fn skip_stmt(v: Vec<i64>, pos: i64) -> i64 {
         return skip_expr(v, pos + 2);
     }
     if tag == 210 || tag == 211 { return skip_expr(v, pos + 1); }
+    if tag == 213 { return skip_block(v, pos + 1); }
     if tag == 220 { return skip_block(v, pos); }
     return pos + 1;
 }
@@ -387,6 +417,17 @@ fn check_expr(
         }
         let ty = e::unwrap_or(c::lookup(vars, ns), -99);
         if ty == -99 {
+            let mut ctb = a::str_to_bytes("__ct_");
+            ctb = c::append(ctb, nb);
+            let ct_key = qualify_mod_fn(mod_name, ctb);
+            let mut cinfo = e::unwrap_or(c::lookup(fns, ct_key), -1);
+            if cinfo < 0 {
+                cinfo = e::unwrap_or(c::lookup(fns, s::from_bytes(ctb)), -1);
+            }
+            if cinfo >= 0 {
+                let crt = a::imod(cinfo / 100, 10000) - 1;
+                return c::vector([next, crt, 0]);
+            }
             return c::vector([next, 0, 1]);
         }
         return c::vector([next, ty, 0]);
@@ -511,15 +552,21 @@ fn check_expr(
     if tag == 114 {
         let sc = check_expr(ast, pos + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
         if a::gi(sc, 2) != 0 { return sc; }
+        let sc_ty = a::gi(sc, 1);
+        let mut bind_ty = -1;
+        if sc_ty == 10 || sc_ty == 11 { bind_ty = 1; }
+        else if sc_ty == 17 { bind_ty = 6; }
         let mut p = a::gi(sc, 0);
         let ac = a::gi(ast, p);
         p = p + 1;
         let mut seen_arms: Map<string, i64> = c::str_map();
+        let mut has_wild = false;
         let mut out_ty = -1;
         let mut i = 0;
         while i < ac {
             let vb = read_str_from(ast, p);
             let vs = s::from_bytes(vb);
+            if vs == "_" { has_wild = true; }
             if e::unwrap_or(c::lookup(seen_arms, vs), 0) != 0 {
                 return c::vector([p, 0, 8]);
             }
@@ -529,7 +576,7 @@ fn check_expr(
             p = skip_str_at(ast, p);
             let mut arm_vars = vars;
             if c::len(bb) > 0 {
-                arm_vars = c::put(arm_vars, s::from_bytes(bb), -1);
+                arm_vars = c::put(arm_vars, s::from_bytes(bb), bind_ty);
             }
             let br = check_expr(ast, p, arm_vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mod_name);
             if a::gi(br, 2) != 0 { return br; }
@@ -537,9 +584,9 @@ fn check_expr(
             if out_ty == -1 { out_ty = a::gi(br, 1); }
             i = i + 1;
         }
-        // Binary enums require 2 distinct arms (or matching known enum count).
+        // Binary enums require 2 distinct arms (or a wildcard _ arm).
         let expected_arms = e::unwrap_or(c::lookup(enum_vars, "__count__"), 2);
-        if ac < 2 && expected_arms >= 2 {
+        if !has_wild && ac < 2 && expected_arms >= 2 {
             return c::vector([p, 0, 8]);
         }
         return c::vector([p, out_ty, 0]);
@@ -570,9 +617,20 @@ fn check_expr(
             if bid == 2 || bid == 58 || bid == 59 || bid == 60 {
                 return c::vector([p, a::gi(arg_types, 0), 0]);
             }
-            if bid == 3 || bid == 9 || bid == 13 || bid == 14 || bid == 28 || bid == 49 {
+            if bid == 3 || bid == 9 || bid == 13 || bid == 14 || bid == 28 || bid == 49
+                || bid == 67 || bid == 82 || bid == 85 || bid == 89 {
                 return c::vector([p, 10, 0]);
             }
+            if bid == 90 { return c::vector([p, 17, 0]); }
+            if bid == 68 { return c::vector([p, 6, 0]); }
+            if (bid >= 69 && bid <= 73) || bid == 80 { return c::vector([p, 1, 0]); }
+            if bid == 74 { return c::vector([p, 5, 0]); }
+            if bid == 75 || bid == 76 || bid == 79 { return c::vector([p, -1, 0]); }
+            if bid == 77 || bid == 78 { return c::vector([p, 2, 0]); }
+            if bid == 81 || bid == 84 { return c::vector([p, 3, 0]); }
+            if bid == 83 { return c::vector([p, 0, 0]); }
+            if bid == 86 || bid == 87 { return c::vector([p, 4, 0]); }
+            if bid == 88 { return c::vector([p, a::gi(arg_types, 0), 0]); }
             if bid == 7 { return c::vector([p, 7, 0]); }
             if bid == 50 { return c::vector([p, 8, 0]); }
             if bid == 8 { return c::vector([p, a::gi(arg_types, 0), 0]); }
@@ -599,6 +657,39 @@ fn check_expr(
                 return c::vector([p, -1, 0]);
             }
             return c::vector([p, 1, 0]);
+        }
+        // Chained AD markers ($ad_grad$<fn>, $ad_jvp$<fn>, $ad_vjp$<fn>).
+        let rblen = c::len(raw_b);
+        if rblen > 9 && a::slice_eq_str(raw_b, 0, 4, "$ad_") {
+            let mut is_grad = false;
+            let mut is_jvp = false;
+            let mut tgt_off = 8;
+            if a::slice_eq_str(raw_b, 0, 9, "$ad_grad$") {
+                is_grad = true;
+                tgt_off = 9;
+            } else if a::slice_eq_str(raw_b, 0, 8, "$ad_jvp$") {
+                is_jvp = true;
+            } else if !a::slice_eq_str(raw_b, 0, 8, "$ad_vjp$") {
+                return c::vector([p, 0, 1]);
+            }
+            let tgt_b = c::slice(raw_b, tgt_off, rblen);
+            let tgt_key = qualify_mod_fn(mod_name, tgt_b);
+            let mut tinfo = e::unwrap_or(c::lookup(fns, tgt_key), -1);
+            if tinfo < 0 {
+                tinfo = e::unwrap_or(c::lookup(fns, s::from_bytes(tgt_b)), -1);
+            }
+            if tinfo < 0 {
+                return c::vector([p, 0, 1]);
+            }
+            let mut want_argc = 2;
+            if is_grad { want_argc = 1; }
+            if argc != want_argc {
+                return c::vector([p, 0, 3]);
+            }
+            if is_jvp {
+                return c::vector([p, a::imod(tinfo / 100, 10000) - 1, 0]);
+            }
+            return c::vector([p, a::gi(arg_types, 0), 0]);
         }
         // Check local or qualified user function.
         let local_key = qualify_mod_fn(mod_name, raw_b);
@@ -1023,8 +1114,9 @@ pub fn check_program(ast: Vec<i64>) -> Vec<i64> {
                             stack_blk = c::push(stack_blk, bd_id);
                             stack_mark = c::push(stack_mark, u_mark);
                         } else if stag == 207 || stag == 208 {
-                            if ldepth == 0 { return c::vector([11, mod_id, 0]); }
+                            if ldepth <= 0 { return c::vector([11, mod_id, 0]); }
                         } else if stag == 209 {
+                            if ldepth < 0 { return c::vector([10, mod_id, 0]); }
                             if a::gi(ast, sp + 1) == 1 {
                                 let rr2 = check_expr(ast, sp + 2, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
                                 if a::gi(rr2, 2) != 0 { return c::vector([a::gi(rr2, 2), mod_id, 0]); }
@@ -1032,6 +1124,15 @@ pub fn check_program(ast: Vec<i64>) -> Vec<i64> {
                         } else if stag == 210 || stag == 211 {
                             let er = check_expr(ast, sp + 1, vars, moved, fns, enum_vars, alias_str, alias_path, alias_pool, mname);
                             if a::gi(er, 2) != 0 { return c::vector([a::gi(er, 2), mod_id, 0]); }
+                        } else if stag == 213 {
+                            let bd = sp + 1;
+                            let u_mark = c::len(undo_meta) / 6;
+                            let bd_id = next_blk; next_blk = next_blk + 1;
+                            stack_pos = c::push(stack_pos, bd + 2);
+                            stack_rem = c::push(stack_rem, a::gi(ast, bd + 1));
+                            stack_loop = c::push(stack_loop, -1);
+                            stack_blk = c::push(stack_blk, bd_id);
+                            stack_mark = c::push(stack_mark, u_mark);
                         }
                     }
                 }

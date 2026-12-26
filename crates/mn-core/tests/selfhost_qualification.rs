@@ -166,3 +166,53 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn stage3_checks_all_universal_examples_and_energy() {
+    let root = repo_root();
+    let s1 = root.join("target/selfhost/stage1_mn");
+    let s2 = root.join("target/selfhost/stage2_mn");
+    let s3 = root.join("target/selfhost/stage3_mn");
+    if !(s1.is_file() && s2.is_file() && s3.is_file()) {
+        return;
+    }
+    let b1 = std::fs::read(&s1).unwrap();
+    let b2 = std::fs::read(&s2).unwrap();
+    let b3 = std::fs::read(&s3).unwrap();
+    assert_eq!(b1, b2, "stage1_mn != stage2_mn");
+    assert_eq!(b2, b3, "stage2_mn != stage3_mn");
+
+    let files = [
+        "examples/universal/01_cli_bitslice_en.mn",
+        "examples/universal/01_cli_bitslice_mn.mn",
+        "examples/universal/02_contracts_en.mn",
+        "examples/universal/02_contracts_mn.mn",
+        "examples/universal/03_polyglot_ffi_en.mn",
+        "examples/universal/03_polyglot_ffi_mn.mn",
+        "examples/universal/04_concurrency_en.mn",
+        "examples/universal/04_concurrency_mn.mn",
+        "examples/universal/05_ai_compute_en.mn",
+        "examples/universal/05_ai_compute_mn.mn",
+        "examples/phase14/energy.mn",
+        "examples/phase14/energy_mn.mn",
+    ];
+    for rel in files {
+        let out = Command::new(&s3)
+            .args(["check", rel])
+            .current_dir(&root)
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "stage3_mn check {rel} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "OK",
+            "unexpected output for {rel}"
+        );
+    }
+}

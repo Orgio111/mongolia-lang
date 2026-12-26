@@ -132,6 +132,11 @@ pub fn detect(timeout: Duration) -> HardwareProfile {
     }
 }
 
+/// Cross-OS platform descriptor for the host target from [`crate::pal`].
+pub fn host_platform() -> crate::pal::PlatformDescriptor {
+    crate::pal::PlatformDescriptor::host()
+}
+
 /// Stable text rendering for `mn hardware` (and tests).
 pub fn render(profile: &HardwareProfile) -> String {
     let f = &profile.features;

@@ -9,4 +9,5 @@ pub mod model_format;
 pub mod simd;
 
 pub mod diagnostics;
+pub mod pal;
 pub mod shape;
