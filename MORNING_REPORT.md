@@ -1,105 +1,94 @@
-# Өглөөний тайлан — Mongolia (`.mn`) Universal Language (`feat/universal-mn-overnight`)
+# Өглөөний Аудитын Тайлан — `mongolia-lang` (`0.4.0-dev.3`)
 
-**Салбар (branch):** `feat/universal-mn-overnight`  
-**Суурь хувилбар:** `0.4.0-dev.3` (`Cargo.toml`)  
-**Статус:** Бүх 6 үе шат (Шат 0–5) хэрэгжиж, бүх тест болон `clippy` шалгалтыг **0 алдаа, 0 анхааруулгатай** давсан.  
-*(Өмнөх OMNI-PEB даалгавар ба түүний тайлан `feat/omni-peb` салбар дээрх `1332eb6` коммитод бүрэн хадгалагдаж байгаа.)*
+*(Тэмдэглэл: Өмнөх `feat/universal-mn-overnight` салбарын тайлан git commit `40114a6` дээр бүрэн хадгалагдаж байгаа. Энэхүү аудит нь **эх код, `Cargo.toml`, `.mn` файл, тест, git түүхэд огт өөрчлөлт хийгээгүй** бүрэн non-destructive шалгалтын үр дүн болно.)*
 
----
-
-## 1. Хийгдсэн ажлууд (Шат 0–5)
-
-| Шат | Коммит | Гол хэрэгжилт |
-|-----|--------|---------------|
-| **Шат 0** | `d1996cf` | Репогийн аудит, `feat/universal-mn-overnight` салбар, `docs/ARCHITECTURE_RFC.md`, `docs/DECISIONS.md`, `PROGRESS.md`, `SKILL.md`, `AGENTS.md` нэмэлт |
-| **Шат 1** | `d35251c` | Хос хэлний алдагдалгүй форматлагч (`mn fmt --to-mn` / `--to-en`), SOV `|>` pipe оператор, `0x`/`0b` бүхэл тоон литерал, `BitSlice` (`match_bits` / `бит_тааруулах`), `Option`/`Result` exhaustive match (`E_EXHAUSTIVE`), `--error-format=json` (`diagnostics::render_json`), `MNBC 18` өргөтгөл (`MNBC 1..=17` бүрэн нийцтэй) |
-| **Шат 2** | `0c130bd` | `comptime` / `компиляцийн` үнэлэгч (`comptime let`, `comptime fn`, `comptime { ... }`, массив/тензорын хэмжээний тогтмол илэрхийлэл), `Allocator`/`Хуваарилагч` + `@stack/@arena/@heap/@gpu/@ram` (`std::mem`), `requires`/`ensures` (`шаардана`/`батална`) гэрээ, шинэ zero-dep crate **`crates/mn-verify`** (`mn verify-contracts`) ба статик батлагдсан bounds-check арилгалт |
-| **Шат 3** | `33d7307` | `extern "C"` / `гадаад "C"`, `import "py:..."` / `"rust:..."` / `"c:..."`, шинэ zero-dep crate **`crates/mn-ffi`** (`.h`, `_abi.c`, `.wit`, `.mjs`, pure-Rust binary `.wasm`, Python `ctypes` `.py` + аюулгүй `python3` subprocess гүүр, Rust `_bindings.rs`), `mn bindgen` |
-| **Шат 4** | `3433c2d` | Шинэ zero-dep crate **`crates/mn-cache`** (pure-Rust FIPS 180-4 SHA-256 + атомик `.mn-cache/objects/<sha256>` диск кэш + эвдрэл/өөрчлөлт илрүүлэлт), `f8_e4m3`/`i4`/`trit`, `SIMD[f64, N]` (`std::simd`), блок-түвшний `kernel`/`цөм` + `@tile(M, N)` (`mn kernel-ir`), `@grad`/`@no_grad`/`@checkpoint`/`@freeze` ба `@freeze(expr)` stop-grad, `Channel[i64]`/`spawn` (`std::sync`), BAML-хэв маягийн `std/ai/structured.mn` (`std::json`, `std::ai`) |
-| **Шат 5** | *(энэ коммит)* | Span-гүй `canonical_dump()` / `canonical_hir()` (EN ба MN ижил SHA-256 кэш hit баталсан), `examples/universal/` 5 хос (10 файл) жишээ, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt` (шинэ crate-ууд), шинэчилсэн `SKILL.md` ба `MORNING_REPORT.md` |
-
-Шинэ 3 workspace crate (`mn-verify`, `mn-ffi`, `mn-cache`) бүгд `#![forbid(unsafe_code)]`, **0 гаднын dependency** (зөвхөн `mn-core` ба Rust `std`).
+**Шалгагдсан commit:** `ddcfc08f8caf5ff0aa203f7571d7be4fe0c70bef` (`main`)  
+**Хост орчин:** Linux x86_64 (`Ubuntu 24.04`), 4 × Intel Xeon `2.00GHz` (`AVX2/FMA/AVX-512`, `avx_vnni` байхгүй), `15 GiB` RAM, **`GPU байхгүй`**, `rustc 1.100.0`, `gcc 13.3.0`, `clang 18.1.3`, `node v22.23.5`, `python3 3.12.16` (LLVM 19 / MLIR / `nvcc` / `nsys` / `ncu` / `vulkaninfo` / `wasmtime` / `wgpu` / `numpy` / `torch` / `pytest` байхгүй).
 
 ---
 
-## 2. Тест ба чанарын шалгалтын бодит үр дүн
+## 1. Ерөнхий Дүгнэлт: Репозиторийн Бодит Эрүүл Мэнд
 
-### `cargo test --workspace` — **456 passed, 0 failed, 35 ignored**
-| Crate | Passed | Failed | Ignored | Тайлбар |
-|-------|--------|--------|---------|---------|
-| `mn-core` | 321 | 0 | 30 | `lib` (86, `depth_limit` + `ordinary_jvp` OK), бүх регресс + `universal_stage1` (5/5), `universal_stage2` (4/4), `universal_stage4` (5/5), doc-test (1/1); 30 ignored нь CUDA/release timing probe |
-| `mn-train` | 99 | 0 | 5 | Бүгд ногоон; 5 ignored нь CUDA тест |
-| `mn-cli` | 22 | 0 | 0 | `unit` (1), `cli` (15), `phase12` (1), `phase13` (2), `universal_cli` (3) |
-| `mn-ffi` | 4 | 0 | 0 | Бодит `gcc -std=c99 -Wall -Werror`, `node` + `.wasm`/`.mjs`, `gcc -shared -fPIC` + `python3` `ctypes` + `invoke_python("math","sqrt",[144.0]) == 12.0`, `rustc --crate-type lib`, EN==MN артефакт |
-| `mn-lsp` | 4 | 0 | 0 | Шинэ бүх `Type` хувилбарыг дэмждэг |
-| `mn-verify` | 3 | 0 | 0 | Эерэг/сөрөг `requires`/`ensures`, тэгд хуваах, `i64` overflow, bounds-check арилгалт |
-| `mn-cache` | 3 | 0 | 0 | NIST SHA-256 вектор, EN==MN ижил хэш (nested `if`/`while`/`match` орсон), tamper илрүүлэлт |
-| `mn-backend-openvino` | 0 | 0 | 0 | Хэвээр нийцтэй |
+Репозиторийн суурь цөм маш бат бөх, эмхэтгэл болон тест нь ногоон боловч **хоорондоо бүрэн нэгтгэгдээгүй 4 давхарга** (`mn-core` Rust, `selfhost/src/*.mn`, хуучин `bootstrap/mn/*.mn`, тусдаа `rust_core`/`omni_peb`) болон **бичиг баримт ба бодит кодын зөрүү** нь v1.0 хүргэх гол саад болж байна.
 
-### Нэмэлт шалгалтууд
-- **`cargo clippy --workspace --all-targets -- -D warnings`:** амжилттай (0 алдаа, 0 анхааруулга).
-- **`cargo fmt` (`mn-verify`, `mn-ffi`, `mn-cache`):** форматлагдсан.
-- **5 хос жишээний parity (`interpreter` == `vm` == EN == MN):**
-  - `01_cli_bitslice`: `37`, `60` — OK
-  - `02_contracts`: `4`, `6` — OK (`mn verify-contracts`: `OK: functions=3 contracts=6 eliminated_bounds_checks=1` хоёулаа)
-  - `03_polyglot_ffi`: `42`, `720`, `7.0` — OK (`mn bindgen --all`: `.h`, `_abi.c`, `.wit`, `.mjs`, `.wasm`, `.py`, `_bindings.rs` 7 файл үүсгэв)
-  - `04_concurrency`: `42` — OK
-  - `05_ai_compute`: `3.5`, `3`, `-1`, `20.0`, `6.0`, `3.0`, `true`, `verify` — OK (`mn kernel-ir`: CPU SIMD `tile=(16, 16) lanes=4 avx2=true fma=true` + WGSL IR гаргав)
-- **EN/MN ижил SHA-256 кэш hit шалгалт:**
-  - `mn build examples/universal/01_cli_bitslice_en.mn --cache` → `cache miss 9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2`
-  - `mn build examples/universal/01_cli_bitslice_mn.mn --cache` → `cache hit 9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2` (`entries=1 bytes=3014`)
+| Үзүүлэлт | Бодит үр дүн |
+|---|---|
+| Нийт хянагддаг файл | **1,204** (`330` `.md` — үүнээс **`291` root-д!**, `130` `.mn`, `148` `.rs`, `89` `.py`) |
+| Workspace crates | **8** (`mn-core`, `mn-verify`, `mn-ffi`, `mn-cache`, `mn-cli`, `mn-train`, `mn-lsp`, `mn-backend-openvino`) + **2 тусдаа workspace** (`rust_core`, `fuzz`) |
+| `cargo check --workspace --all-targets --locked` | **`PASS` (`EXIT=0`)**; `--features mlir` **`PASS`**; `rust_core` **`PASS`**; `fuzz` **`PASS`**; `mn-backend-openvino --features sdk` **`FAIL (EXIT=101: OPENVINO_ROOT байхгүй)`** |
+| `cargo test --workspace --no-fail-fast --locked` | **`468 passed, 0 failed, 35 ignored` (`EXIT=0`)** (`--features mlir`: **`360/0/31`**, `rust_core`: **`9/0/0`**) |
+| Self-hosting (3-way fixed point) | **`PASS` (`VERIFY_INDEP_EXIT=0`)** — `stage1 == stage2 == stage3` (`1,344,488` байт, SHA-256 `bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d`; S0→1 `43.16s`, S1→2 `80.14s`, S2→3 `50.88s`) |
+| `mn` жишээнүүд (`examples/`) | **34/34 `PASS_PARITY`** (interpreter == VM), **5/5** Universal хос EN↔MN ижил SHA-256 |
+| `phase22_protocol.py` (`mn-lsp`) / `verify_docs.py` / `test_mn_package.py` / `phase18_kernel_check.py` / `check_workflows.py` | **БҮГД `PASS` (`EXIT=0`)** |
+| `scripts/release/check_sbom.py` | **`FAIL (EXIT=1)`** (`mn-cache`, `mn-ffi`, `mn-verify` SBOM-д байхгүй, `Cargo.lock` SHA-256 зөрсөн) |
+| Python `tests/` (`omni_peb` / `mn_dsl`) | **`0/7` import ERROR** (`pytest`/`numpy`/`torch` суугдаагүй) |
+| Амьд `fib(22)` хурд (Xeon 4-core) | `stage3_native`: **`0.91 ms`** · `mn` interp: **`27.40 ms`** · `mn` VM: **`37.52 ms`** *(interp-ээс удаан!)* · `stage3_mn` MNVM: **`1,255.10 ms`** |
 
----
-
-## 3. Шинэ CLI командууд ба жишээнүүд
-
-### Шинэ CLI командууд (`mn`)
-- `mn fmt FILE [--to-mn|--to-en] [--check] [--stdout]`
-- `mn check FILE [--error-format=json] [--lang en|mn]`
-- `mn verify-contracts FILE [--error-format=json] [--lang en|mn]`
-- `mn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]`
-- `mn build FILE --cache`
-- `mn cache hash FILE | status [DIR] | clear [DIR]`
-- `mn kernel-ir FILE`
-
-### Жишээ файлууд (`examples/universal/`)
-1. `01_cli_bitslice_en.mn` / `01_cli_bitslice_mn.mn` — `|>` pipe, `0x` hex, `match_bits`, `Result`
-2. `02_contracts_en.mn` / `02_contracts_mn.mn` — `comptime`, `@stack`, `std::mem`, `requires`/`ensures`, bounds-check арилгалт
-3. `03_polyglot_ffi_en.mn` / `03_polyglot_ffi_mn.mn` — `import "py:math"`, `extern "C"` экспорт
-4. `04_concurrency_en.mn` / `04_concurrency_mn.mn` — `Channel[i64]` + `spawn`
-5. `05_ai_compute_en.mn` / `05_ai_compute_mn.mn` — `f8_e4m3`/`i4`/`trit`, `SIMD`, `@tile kernel`, `@grad`/`@freeze`, `std::ai::structured`
+### Бодитоор илэрсэн гол цоорхой ба "зөвхөн бичигдсэн / дутуу" хэсгүүд
+1. **`selfhost/src/` (`stage3_mn`) ↔ `mn-core` хагарал:** `stage3_mn` нь бүх **5 Universal жишээ + Phase 14 `energy.mn` (`grad`)**-г **`Error[E_PARSE]`** гэж унагасан (`06_selfhost_bootstrap.log`).
+2. **`Stmt::Spawn` нь параллель thread БИШ:** `crates/mn-core/src/engine/checker.rs:676-685` дээр **`if true { ... }`** болж синхрон дан урсгалаар ажилладаг (зөвхөн `Channel[i64]` нь `Arc<Mutex<...>>`).
+3. **`mn kernel-ir` (`engine/kernel.rs`):** 83 мөр текст загвар бөгөөд WGSL дотор **`tile_buf[tid] = tile_buf[tid];`** no-op мөр хэвлэдэг.
+4. **CLI хуваагдал ба `mn repl` алдаа:** `mn lint`, `mn doc`, `mn pkg`, `mn lsp`, `mn debug`, `mn bench`, `mn ai train` → **`EXIT=2`**. `mn repl` нь `fn` тодорхойлолт хадгалахгүйгээр `E_MAIN` өгч унагадаг. `mn-debug` нь DAP JSON-RPC биш, энгийн stdin stepper.
+5. **`data/*.mn` нь эх код БИШ:** 20 ширхэг **`MNMF\x01` бинар checkpoint** (`17 MiB`). `mn ai inspect data/rel_smoke.mn` нь **`MNMF: checksum mismatch` (`EXIT=1`)** өгсөн.
+6. **GPU/WebGPU/OpenVINO:** NVIDIA GPU байхгүй (`CUDA driver unavailable`); `tools/webgpu/mn-webgpu-worker` нь зөвхөн `transpose` Python скрипт (`wgpu` байхгүй); `tools/cuda/README.md` *"PTX vendor хийдэггүй"* гэдэг ч `mn-cuda-worker` ба `mn19.ptx` repo-д коммитлогдсон; `mn-backend-openvino --features sdk` `OPENVINO_ROOT`-гүй унасан.
+7. **Баримт бичгийн зөрүү:** Root-д `291` `.md` файл, `EXPANSION_V3_MATRIX.md` нь `v0.1.0` дээр царцсан, `V1_RELEASE_READINESS.md` өөрөө ч **HOLD** төлөвтэй.
 
 ---
 
-## 4. Fallback ба орчны хүрээний ил тод тэмдэглэл
-- **Гэрээний баталгаажуулагч (`mn-verify`):** Гаднын Z3/SMT сан суулгахгүйгээр цэвэр Rust `i128` интервал абстракт интерпретатор (`domain.rs`) ашигласан. `match collections::get(...)` зэрэг үл мэдэгдэх интервалын буцах утгыг консерватив `TOP_I64` гэж үздэг тул худал-аюулгүй (unsound) баталгаа гаргахгүй.
-- **Зэрэгцээ гүйцэтгэл (`spawn` / `Channel[i64]`):** `Channel[i64]` нь бодит thread-safe `Arc<(Mutex<VecDeque<i64>>, Condvar, AtomicBool)>` дээр суурилна; `spawn` / `ажил` блок нь орфан OS thread үлдээхгүй, AST interpreter ба MNBC bytecode VM хоёр дээр 100% детерминистик ижил үр дүн өгөх бүтэцлэгдсэн (structured isolated) блок байдлаар буудаг (`return`/`break`/`continue` гадагш зугтвал `E_CONTROL`).
-- **GPU / LLVM / Wasmtime:** Энэ машин GPU-гүй (`4× Intel Xeon`, AVX2/FMA, LLVM болон `wasmtime` суугдаагүй) тул:
-  - `kernel` / `@tile` нь CPU SIMD болон зөөврийн WGSL compute IR (`mn kernel-ir`) гаргана.
-  - `.wasm` артефактыг цэвэр Rust-аар бинар `\0asm\x01\0\0\0` болгон үүсгэж `node` дээр бодитоор ажиллуулж баталгаажуулсан.
-  - Python interop нь `ctypes` wrapper үүсгэж, мөн allowlist хамгаалалттай `python3` subprocess гүүрээр (`invoke_python`) ажиллана.
-- **Өмнөх OMNI-PEB ажил:** `feat/omni-peb` салбар дээр бүрэн хэвээрээ хадгалагдсан.
+## 2. 50 Албан Ёсны Чиглэлийн Хураангуй Оноо (`Universal Expansion Master Plan v3.0`)
+
+*(Репозиториос олдсон `EXPANSION_V3_MATRIX.md` / `docs/EXPANSION_V3_ENGINEERING.md` дахь албан ёсны `01`–`50` бүх чиглэлийг хөөргөдөлгүйгээр дахин үнэлсэн.)*
+
+| Статус | Тоо | Хувь | Гол төлөв |
+|---|---:|---:|---|
+| **`IMPLEMENTED`** | **0** | **0.0%** | Бүтэн v3.0 гэрээгээ `mn-core` ↔ `selfhost` зөрүүгүй, stub/fallback-гүй 100% хангасан чиглэл одоогоор байхгүй. |
+| **`PARTIAL`** | **26** | **52.0%** | `#01–#08`, `#11`, `#12`, `#15`, `#17`, `#29`, `#31`, `#34–#36`, `#38`, `#39`, `#41`, `#43–#47`, `#50` — бодит ажилладаг дэд хэсэгтэй ч бүрэн цар хүрээ эсвэл parity дутуу. |
+| **`BLOCKED`** | **4** | **8.0%** | `#13` (Heterogeneous Mem), `#16` (Distributed / OpenVINO mTLS), `#18` (GPU Arch), `#19` (AI Accelerators / OpenVINO SDK) — GPU/driver/SDK дутуу. |
+| **`MISSING`** | **20** | **40.0%** | `#09`, `#10`, `#14`, `#20–#28`, `#30`, `#32`, `#33`, `#37`, `#40`, `#42`, `#48`, `#49` — гүйцэтгэх код байхгүй (ихэнх нь Post-v1.0 домэйн/судалгаа). |
+| **НИЙТ** | **50** | **100.0%** | `0 + 26 + 4 + 20 = 50` |
 
 ---
 
-## 5. Өглөө сэрээд шууд турших 5 команд
+## 3. Дахин Бичилтгүй (Zero-Rewrite) `Mongolia v1.0` Мастер Төлөвлөгөө
+
+- **Үе шатны дараалал:** `Phase 0` (Эрүүл мэнд, SBOM, REPL, Doc) → `Phase 1` (N-D TIR, `End::Spawn`, multi-param AD, VM хурдасгал) → `Phase 2` (`selfhost` ↔ `mn-core` синтакс parity + Cross-OS PAL) → `Phase 3` (Жинхэнэ `kernel.rs`/SIMD/LLVM 19/JIT) → `Phase 4` (CUDA MNG3 pool + native Rust `wgpu`/Vulkan) → `Phase 5` (`mn ai` нэгтгэл, KV cache, QLoRA, BitNet `rust_core`, DDP) → `Phase 6` (`mn pkg`, `mn doc/lint/bench`, multi-file LSP, JSON-RPC DAP, VS Code, Ed25519) → `Phase 7` (v1.0 Qualification & GA).
+- **Өглөө шууд эхлүүлэх эхний 3 Спринт (бүгд `[HOST-VERIFIABLE NOW]`):**
+  1. **Спринт #1 (1–2 өдөр):** `release/SBOM.spdx.json` шинэчилж `check_sbom.py` **`EXIT=0`** болгох; `mn repl` `fn`/`struct` `defs` алдааг засах; `data/*.mn` → `.mnmf`, `tools/cuda/README.md`, `README.md`, `docs/archive/` цэгцлэл.
+  2. **Спринт #2 (3–5 өдөр):** `Stmt::Spawn`-ийг `if true`-ээс салгаж жинхэнэ `End::Spawn` болгох; `kernel.rs`-ийн no-op `tile_buf[tid] = tile_buf[tid]` мөрийг бодит SIMD/WGSL codegen болгох; Rust VM `fib(22)` (`37.52ms`) хурдыг AST interp (`27.40ms`)-ээс хурдан болгох.
+  3. **Спринт #3 (1 долоо хоног):** `selfhost/src/{unicode,lexer,parser}.mn` дээр Universal Stage 1–2 (`|>`, `0x`/`0b`, `match_bits`, `comptime`, `requires`/`ensures`) нэмж `stage3_mn` ↔ `mn-core` parity ба 3-way fixed point-ийг батлах.
+
+---
+
+## 4. Үүсгэсэн Тайлангийн Файлууд
+
+- [`MORNING_REPORT.md`](MORNING_REPORT.md) — Энэхүү өглөөний хураангуй
+- [`docs/audit/01_FULL_REPOSITORY_AUDIT.md`](docs/audit/01_FULL_REPOSITORY_AUDIT.md) — Бүрэн статик + ажиллуулалтын аудит
+- [`docs/audit/02_50_AREA_GAP_ANALYSIS.md`](docs/audit/02_50_AREA_GAP_ANALYSIS.md) — Албан ёсны v3.0 50 чиглэлийн цоорхойн шинжилгээ
+- [`docs/audit/03_MONGOLIA_V1_MASTER_ROADMAP.md`](docs/audit/03_MONGOLIA_V1_MASTER_ROADMAP.md) — Zero-rewrite `Mongolia v1.0` Мастер Төлөвлөгөө
+- [`docs/audit/AUDIT_PROGRESS.md`](docs/audit/AUDIT_PROGRESS.md) — Аудитын явцын бүртгэл
+- `docs/audit/logs/` — Бүх командын бодит лог (`00_host_env.log` … `08_benchmarks.log`)
+
+---
+
+## 5. Өглөө Шууд Шалгах 5 Бэлэн Команд
 
 ```bash
-# 1. Хос хэлний формат хөрвүүлэлт ба BitSlice/pipe жишээ ажиллуулах
-cargo run -p mn-cli -- fmt examples/universal/01_cli_bitslice_en.mn --to-mn --stdout
-cargo run -p mn-cli -- run examples/universal/01_cli_bitslice_mn.mn --backend vm
+# 1. Өөрчлөгдсөн файлууд зөвхөн аудитын тайлан эсэхийг шалгах
+git status --porcelain
 
-# 2. Гэрээний статик баталгаажуулалт ба bounds-check арилгалтыг шалгах
-cargo run -p mn-cli -- verify-contracts examples/universal/02_contracts_mn.mn
+# 2. Бүрэн workspace тест ба rust_core тест дахин харах
+grep -E "test result:|GRAND TOTAL|EXIT_CODE_" docs/audit/logs/03_cargo_test.log | tail -n 20
 
-# 3. Нэг .mn файлаас C / Wasm / WIT / Python / Rust бүх binding үүсгэх
-cargo run -p mn-cli -- bindgen examples/universal/03_polyglot_ffi_en.mn --all -o /tmp/mn_demo && ls -la /tmp/mn_demo
+# 3. SBOM алдаа ба stage3_mn ↔ universal жишээний хагарлыг шууд харах
+python3 scripts/release/check_sbom.py
+env -i target/selfhost/stage3_mn check examples/universal/01_cli_bitslice_en.mn
 
-# 4. EN болон MN хувилбарууд ижил SHA-256 кэш ашиглаж байгааг харах
-cargo run -p mn-cli -- cache hash examples/universal/01_cli_bitslice_en.mn
-cargo run -p mn-cli -- cache hash examples/universal/01_cli_bitslice_mn.mn
+# 4. Self-host 3-way fixed point болон fib(22) бенчмаркийн бодит хэмжилт харах
+cat docs/audit/logs/06_selfhost_bootstrap.log | grep -E "stage[123]_mn:|PASS:|EXIT="
+tail -n 10 docs/audit/logs/08_benchmarks.log
 
-# 5. Tile kernel IR (CPU SIMD + WGSL) болон AI compute жишээ ажиллуулах
-cargo run -p mn-cli -- kernel-ir examples/universal/05_ai_compute_en.mn
-cargo run -p mn-cli -- run examples/universal/05_ai_compute_mn.mn --backend vm
+# 5. Хос хэлний SHA-256 parity болон kernel-ir no-op загвар шалгах
+target/release/mn cache hash examples/universal/01_cli_bitslice_en.mn
+target/release/mn cache hash examples/universal/01_cli_bitslice_mn.mn
+target/release/mn kernel-ir examples/universal/05_ai_compute_en.mn
 ```

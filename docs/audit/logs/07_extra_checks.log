@@ -1,0 +1,129 @@
+=== CHECK PHASE 18 KERNEL CHECK (CC ASAN/UBSAN) ===
+3322 shape/input cases
+O0 ['runtime dispatch'] passed
+3322 shape/input cases
+O0 ['-DMN_BASELINE_ONLY'] passed
+3322 shape/input cases
+O1 ['runtime dispatch'] passed
+3322 shape/input cases
+O1 ['-DMN_BASELINE_ONLY'] passed
+3322 shape/input cases
+O2 ['runtime dispatch'] passed
+3322 shape/input cases
+O2 ['-DMN_BASELINE_ONLY'] passed
+3322 shape/input cases
+O3 ['runtime dispatch'] passed
+3322 shape/input cases
+O3 ['-DMN_BASELINE_ONLY'] passed
+EXIT_P18_KERNEL=0
+=== CHECK scripts/security/check_workflows.py ===
+{
+  "status": "PASS",
+  "workflows": [
+    {
+      "file": ".github/workflows/candidate-provenance.yml",
+      "actions": 2,
+      "checkout_credentials_disabled": 1
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "actions": 3,
+      "checkout_credentials_disabled": 3
+    },
+    {
+      "file": ".github/workflows/distribution.yml",
+      "actions": 9,
+      "checkout_credentials_disabled": 5
+    },
+    {
+      "file": ".github/workflows/nexus-qualification.yml",
+      "actions": 2,
+      "checkout_credentials_disabled": 1
+    },
+    {
+      "file": ".github/workflows/rust.yml",
+      "actions": 1,
+      "checkout_credentials_disabled": 1
+    }
+  ],
+  "errors": []
+}
+EXIT_SEC_WF=0
+=== CHECK scripts/phase8_dependencies.py ===
+Traceback (most recent call last):
+  File "/home/antigravity/Orgio111/mongolia-lang/scripts/phase8_dependencies.py", line 10, in <module>
+    db = Path(sys.argv[1]).resolve()
+              ~~~~~~~~^^^
+IndexError: list index out of range
+EXIT_P8_DEPS=1
+=== CHECK mn-core/src/engine/machine/mlir/ops.rs & mn-cli/src/native/ ===
+  223 crates/mn-core/src/engine/machine/mlir/mod.rs
+  336 crates/mn-core/src/engine/machine/mlir/ops.rs
+  140 crates/mn-cli/src/mlir.rs
+  325 crates/mn-cli/src/native/mod.rs
+   91 crates/mn-cli/src/native/runtime.rs
+   97 crates/mn-cli/src/native/bridge.c
+   37 crates/mn-cli/src/native/native_abi_v1.h
+ 1249 total
+=== CHECK selfhost/src/tools.mn & bootstrap/mn/README.md ===
+module tools;
+import std::collections as c;
+import std::string as s;
+import arena as a;
+import lexer as lx;
+import mir_ssa as mr;
+import sema as sm;
+
+// Self-Hosted Ecosystem Tools (U17):
+//   - Bilingual EN/MN diagnostics with line:col + source line + caret
+//   - Source formatter (mn fmt [--check])
+//   - Markdown API documentation generator (mn doc)
+//   - Deterministic package bundler MNPKG\x01 (mn package)
+//   - LSP JSON diagnostic output (mn lsp --check)
+//   - MNVM profiler table formatter (mn prof)
+
+fn line_col_of(src: Vec<u8>, pos: i64) -> Vec<i64> {
+    let n = c::len(src);
+    let mut lim = pos;
+    if lim > n { lim = n; }
+    if lim < 0 { lim = 0; }
+    let mut line = 1;
+    let mut col = 1;
+    let mut line_start = 0;
+    let mut i = 0;
+    while i < lim {
+        if a::gu(src, i) == 10 {
+            line = line + 1;
+            col = 1;
+            line_start = i + 1;
+---
+# Bootstrap `.mn` modules (MBP-1 subset)
+
+Self-hosted compiler pieces written in Mongolia itself. These are **bounded
+demos qualified by host tests**, not a complete self-hosting compiler.
+Stage 1 / Stage 2 self-compilation is **NOT_EXECUTED**; the Rust compiler
+remains the production compiler. See `S02_EXECUTION_PLAN.md` at the repo root
+for the full S02 scope and `MN_LANGUAGE_BOOTSTRAP_GAPS.md` for what is missing.
+
+## Modules
+
+| File | Entry point | Input | Output |
+|---|---|---|---|
+| `lexer.mn` | `lex(src: Vec<u8>)` | source bytes | encoded token stream `Vec<i64>` |
+| `parser.mn` | `parse_rpn(t: Vec<i64>)` | encoded tokens | RPN `Vec<i64>`, or `[-1]` on parse error |
+| `checker.mn` | `declare` / `lookup_ty` / `count` | `Map<string,i64>` | symbol-table demo (name -> type code) |
+| `vm.mn` | `run_rpn(prog: Vec<i64>)` | RPN | stack `Vec<i64>`, or `[-999999]` on malformed program / division by zero |
+| `c_emit.mn` | `emit_c(prog: Vec<i64>)` | RPN | C source bytes (`Vec<u8>`); malformed RPN emits `return -999999;` |
+
+Encoded token stream (lexer output, parser input): repeated records
+`[kind, span_start, span_end, payload_len, payload_bytes...]` with kinds
+`0=Word 1=Number 2=Str(decoded) 3=Symbol(byte) 4=Arrow 5=Eof 6=Error`.
+An error record (kind 6) is terminal: the stream stops, no EOF follows.
+
+RPN (parser output, VM/C-emitter input): literals `>= 0` push their value;
+operators are negative: `-1` add, `-2` sub, `-3` mul, `-4` div,
+`-5` neg, `-6` not, `-10` lt, `-11` le, `-12` gt, `-13` ge, `-14` eq,
+`-15` ne, `-16` and, `-17` or. Booleans are `1`/`0`.
+
+## What is implemented (verified by `crates/mn-core/tests/s02.rs`)
+

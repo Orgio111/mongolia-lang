@@ -1,0 +1,263 @@
+=== FILE COUNTS SUMMARY ===
+Total tracked files: 1204
+Root-level .md files: 291
+All .md files: 330
+All .mn files: 130
+All .rs files: 148
+All .py files: 89
+All .c/.cpp/.h/.cu/.ptx files: 17
+=== RUST LOC BY CRATE / SUB-WORKSPACE ===
+crates/mn-core: src_loc=22425, integration_test_loc=7755
+crates/mn-verify: src_loc=829, integration_test_loc=127
+crates/mn-ffi: src_loc=1075, integration_test_loc=238
+crates/mn-cache: src_loc=230, integration_test_loc=103
+crates/mn-cli: src_loc=1798, integration_test_loc=449
+crates/mn-train: src_loc=10198, integration_test_loc=0
+crates/mn-lsp: src_loc=829, integration_test_loc=0
+crates/mn-backend-openvino: src_loc=1074, integration_test_loc=104
+rust_core: src_loc=1701, integration_test_loc=0
+fuzz: src_loc=107, integration_test_loc=0
+=== .MN FILES CLASSIFICATION ===
+selfhost/src: 16 .mn files
+bootstrap/mn: 10 .mn files
+std: 26 .mn files
+std/ai: 14 .mn files
+examples: 34 .mn files
+mn_dsl/examples: 2 .mn files
+benchmarks/data: 2 .mn files
+fuzz/seeds: 16 .mn files
+data: 20 .mn files
+entry_test: 2 .mn files
+hello: 1 .mn files
+Root stray .mn: ./fact.mn 
+=== CHECK data/*.mn FILE TYPES ===
+data/m100.mn: data
+data/m200.mn: data
+data/m300.mn: data
+data/m400.mn: data
+data/m450.mn: data
+data/medium_model.mn: data
+data/real_model_det.mn: data
+data/real_model.mn: data
+data/real_model_resumed.mn: data
+data/rel_smoke.mn: data
+data/resume3_2.mn: data
+data/resume3.mn: data
+data/resume_test.mn: data
+data/step1.mn: data
+data/step2.mn: data
+data/three_model.mn: data
+data/tiny_steps.mn: data
+data/tiny_test_model2.mn: data
+data/tiny_test_model.mn: data
+data/two_model.mn: data
+=== CHECK tools/cuda/mn-cuda-worker & tools/webgpu/mn-webgpu-worker ===
+tools/cuda/:
+total 416
+drwxr-xr-x 2 antigravity antigravity   4096 Dec 26 05:13 .
+drwxr-xr-x 6 antigravity antigravity   4096 Dec 26 05:13 ..
+-rwxr-xr-x 1 antigravity antigravity   2396 Dec 26 05:13 check_host.sh
+-rw-r--r-- 1 antigravity antigravity   1796 Dec 26 05:13 compile_ptx.py
+-rwxr-xr-x 1 antigravity antigravity    131 Dec 26 05:13 csan-worker.sh
+-rw-r--r-- 1 antigravity antigravity    897 Dec 26 05:13 host_check.cpp
+-rw-r--r-- 1 antigravity antigravity 148252 Dec 26 05:13 mn19.ptx
+-rwxr-xr-x 1 antigravity antigravity 118728 Dec 26 05:13 mn-cuda-worker
+-rw-r--r-- 1 antigravity antigravity   1774 Dec 26 05:13 nano_kernels.cu
+-rw-r--r-- 1 antigravity antigravity  19302 Dec 26 05:13 README.md
+-rw-r--r-- 1 antigravity antigravity  29546 Dec 26 05:13 strict_f64.cu
+-rw-r--r-- 1 antigravity antigravity   2845 Dec 26 05:13 test_driver.cpp
+-rw-r--r-- 1 antigravity antigravity  69537 Dec 26 05:13 worker.cpp
+
+tools/mlir/:
+total 20
+drwxr-xr-x 2 antigravity antigravity 4096 Dec 26 05:13 .
+drwxr-xr-x 6 antigravity antigravity 4096 Dec 26 05:13 ..
+-rw-r--r-- 1 antigravity antigravity  770 Dec 26 05:13 native_abi_cpp_test.cpp
+-rw-r--r-- 1 antigravity antigravity  817 Dec 26 05:13 native_recovery_test.c
+-rw-r--r-- 1 antigravity antigravity 1273 Dec 26 05:13 runner.rs
+
+tools/openvino/:
+total 44
+drwxr-xr-x 2 antigravity antigravity  4096 Dec 26 05:13 .
+drwxr-xr-x 6 antigravity antigravity  4096 Dec 26 05:13 ..
+-rw-r--r-- 1 antigravity antigravity  3119 Dec 26 05:13 conformance.py
+-rw-r--r-- 1 antigravity antigravity 11142 Dec 26 05:13 distributed_conformance.py
+-rw-r--r-- 1 antigravity antigravity 11334 Dec 26 05:13 distributed_worker.py
+-rw-r--r-- 1 antigravity antigravity  1203 Dec 26 05:13 genai.py
+-rw-r--r-- 1 antigravity antigravity   529 Dec 26 05:13 SDK_SHA256SUMS
+
+tools/webgpu/:
+total 16
+drwxr-xr-x 2 antigravity antigravity 4096 Dec 26 05:13 .
+drwxr-xr-x 6 antigravity antigravity 4096 Dec 26 05:13 ..
+-rw-r--r-- 1 antigravity antigravity 2069 Dec 26 05:13 conformance.py
+-rw-r--r-- 1 antigravity antigravity 2888 Dec 26 05:13 mn-webgpu-worker
+tools/cuda/mn-cuda-worker:     ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=025ad881de42b3f61498ddbd9036d1e89317ed48, for GNU/Linux 6.1.0, not stripped
+tools/webgpu/mn-webgpu-worker: Python script, ASCII text executable
+=== CHECK #[ignore] COUNT & EXACT LIST ===
+total_ignore_attrs=37
+crates/mn-core/src/frontend/project.rs:685:    #[ignore = "isolated stage measurements; run in release mode"]
+crates/mn-backend-openvino/src/runtime.rs:751:    #[ignore = "requires a live OpenVINO model and SDK environment"]
+crates/mn-core/tests/n09_vm_resident.rs:361:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_vm_resident.rs:374:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_vm_resident.rs:391:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_vm_resident.rs:407:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_vm_resident.rs:421:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_vm_resident.rs:477:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:15:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:54:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:95:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:123:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:168:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:205:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:262:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:283:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:313:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:364:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:428:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:458:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:498:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:534:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:554:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09_resident.rs:565:#[ignore = "requires MNG3 CUDA worker"]
+crates/mn-core/tests/n09.rs:181:#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+crates/mn-core/tests/n09.rs:197:#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+crates/mn-core/tests/n09.rs:234:#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+crates/mn-core/tests/n09.rs:272:#[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+crates/mn-core/tests/n09.rs:297:#[ignore = "requires MN_CUDA_WORKER and PTX"]
+crates/mn-core/src/frontend/bench_tests.rs:7:#[ignore = "measurement, run via scripts/phase8_benchmark.py"]
+crates/mn-train/src/nano.rs:1570:    #[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+crates/mn-train/src/nano.rs:1591:    #[ignore = "requires MN_CUDA_WORKER + sm_89 PTX; run with --ignored"]
+crates/mn-train/src/nano.rs:1609:    #[ignore = "requires MN_CUDA_WORKER"]
+crates/mn-train/src/nano.rs:1649:    #[ignore = "requires MN_CUDA_WORKER"]
+crates/mn-train/src/nano.rs:1682:    #[ignore = "requires MN_CUDA_WORKER"]
+crates/mn-core/src/engine/machine/tests.rs:392:#[ignore = "requires the pinned MLIR tools and the conformance runtime library"]
+crates/mn-core/src/engine/checker.rs:1511:    #[ignore = "release timing probe"]
+=== CHECK #[allow(dead_code)] COUNT ===
+total_dead_code_attrs=23
+crates/mn-core/tests/cuda_session.rs:160:#[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:48:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:257:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:277:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:439:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:471:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:538:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:573:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:638:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:666:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:696:    #[allow(dead_code)]
+crates/mn-core/src/engine/tensor.rs:707:    #[allow(dead_code)]
+crates/mn-core/src/engine/device.rs:36:    #[allow(dead_code)]
+crates/mn-core/src/engine/device.rs:105:#[allow(dead_code)]
+crates/mn-core/src/engine/device.rs:162:    #[allow(dead_code)]
+crates/mn-core/src/engine/device.rs:177:    #[allow(dead_code)]
+crates/mn-core/src/engine/device.rs:225:    #[allow(dead_code)]
+crates/mn-train/src/dataset.rs:8:#![allow(dead_code)]
+crates/mn-train/src/nano.rs:445:#[allow(dead_code)]
+crates/mn-train/src/nano.rs:1115:#[allow(dead_code)] // exercised by tests; CLI uses evaluate_on
+crates/mn-train/src/nano.rs:1171:#[allow(dead_code)] // exercised by tests; CLI uses train_on
+crates/mn-train/src/nano.rs:1449:#[allow(dead_code)]
+crates/mn-train/src/posttrain.rs:70:    #[allow(dead_code)]
+=== CHECK todo!/unimplemented!/panic!("not implemented") ===
+NONE
+=== CHECK TODO/FIXME/HACK/XXX ===
+NONE
+=== CHECK STUB/PLACEHOLDER/MOCK/DUMMY ===
+selfhost/src/codegen_aarch64.mn:148:    // trap stub: mov x0, #1; mov x8, #93; svc #0
+crates/mn-train/src/nexus.rs:302:    // (selector via fixed rows below; sel unused placeholder removed by
+=== CHECK EMPTY TESTS OR is_ok()-ONLY TESTS ===
+309
+Total #[test] in crates:
+536
+Total #[test] in crates/*/tests:
+309
+=== CHECK INTERNAL CRATE DEPENDENCIES ===
+crates/mn-verify/Cargo.toml:2:name = "mn-verify"
+crates/mn-verify/Cargo.toml:9:mn-core = { path = "../mn-core" }
+crates/mn-train/Cargo.toml:2:name = "mn-train"
+crates/mn-train/Cargo.toml:9:mn-core = { path = "../mn-core" }
+crates/mn-core/Cargo.toml:2:name = "mn-core"
+rust_core/Cargo.toml:16:path = "src/main.rs"
+crates/mn-backend-openvino/Cargo.toml:2:name = "mn-backend-openvino"
+crates/mn-backend-openvino/Cargo.toml:11:name = "mn-infer"
+crates/mn-backend-openvino/Cargo.toml:12:path = "src/main.rs"
+fuzz/Cargo.toml:2:name = "mn-fuzz"
+fuzz/Cargo.toml:12:mn-core = { path = "../crates/mn-core", features = ["mlir"] }
+fuzz/Cargo.toml:19:path = "fuzz_targets/lexer.rs"
+fuzz/Cargo.toml:26:path = "fuzz_targets/parser.rs"
+fuzz/Cargo.toml:33:path = "fuzz_targets/runtime.rs"
+fuzz/Cargo.toml:40:path = "fuzz_targets/bytecode.rs"
+fuzz/Cargo.toml:47:path = "fuzz_targets/project.rs"
+crates/mn-cli/Cargo.toml:2:name = "mn-cli"
+crates/mn-cli/Cargo.toml:8:path = "src/main.rs"
+crates/mn-cli/Cargo.toml:10:mn-core = { path = "../mn-core" }
+crates/mn-cli/Cargo.toml:11:mn-verify = { path = "../mn-verify" }
+crates/mn-cli/Cargo.toml:12:mn-ffi = { path = "../mn-ffi" }
+crates/mn-cli/Cargo.toml:13:mn-cache = { path = "../mn-cache" }
+crates/mn-cli/Cargo.toml:16:mlir = ["mn-core/mlir"]
+crates/mn-ffi/Cargo.toml:2:name = "mn-ffi"
+crates/mn-ffi/Cargo.toml:9:mn-core = { path = "../mn-core" }
+crates/mn-lsp/Cargo.toml:2:name = "mn-lsp"
+crates/mn-lsp/Cargo.toml:8:mn-core = { path = "../mn-core" }
+crates/mn-cache/Cargo.toml:2:name = "mn-cache"
+crates/mn-cache/Cargo.toml:9:mn-core = { path = "../mn-core" }
+=== CHECK UNSAFE USAGE ===
+crates/mn-cache/src/lib.rs:1:#![forbid(unsafe_code)]
+crates/mn-train/src/main.rs:1:#![forbid(unsafe_code)]
+crates/mn-lsp/src/main.rs:1:#![forbid(unsafe_code)]
+crates/mn-ffi/src/lib.rs:1:#![forbid(unsafe_code)]
+crates/mn-cli/src/main.rs:1:#![forbid(unsafe_code)]
+crates/mn-verify/src/lib.rs:1:#![forbid(unsafe_code)]
+crates/mn-lsp/src/bin/mn-debug.rs:1:#![forbid(unsafe_code)]
+unsafe blocks/fns outside forbid:
+rust_core/src/ternary.rs:132:unsafe fn ternary_dot_avx2(xr: *const f32, wc: *const u8, k: usize, row_bytes: usize) -> f32 {
+rust_core/src/ternary.rs:194:        unsafe {
+rust_core/src/syncslot.rs:207:unsafe fn classify_window_avx2(ptr: *const u8) -> (u32, u32, u32) {
+rust_core/src/syncslot.rs:259:            return unsafe { encode_syncslot_avx2_inner(data) };
+rust_core/src/syncslot.rs:267:unsafe fn encode_syncslot_avx2_inner(data: &[u8]) -> Vec<[u16; SLOT_SIZE]> {
+rust_core/src/delta_tile.rs:26:unsafe fn row_ssd_avx2(prev: &[u8], curr: &[u8]) -> u64 {
+rust_core/src/delta_tile.rs:60:            return unsafe { row_ssd_avx2(prev, curr) };
+rust_core/src/delta_tile.rs:168:            let avx = unsafe { row_ssd_avx2(&a, &b) };
+rust_core/src/ffi.rs:41:pub unsafe extern "C" fn omni_syncslot_encode(
+rust_core/src/ffi.rs:91:pub unsafe extern "C" fn omni_syncslot_encode_fixed(
+rust_core/src/ffi.rs:138:pub unsafe extern "C" fn omni_syncslot_decode(
+rust_core/src/ffi.rs:184:pub unsafe extern "C" fn omni_delta_tile_diff(
+rust_core/src/ffi.rs:243:pub unsafe extern "C" fn omni_ternary_matmul_f32(
+crates/mn-cli/src/native/runtime.rs:68:    let status = unsafe { mn_native_run_v1(trap.as_mut_ptr()) };
+crates/mn-core/src/model_format.rs:21://! [`MnmfError`]. No code execution, no unsafe deserialization — payloads
+crates/mn-core/src/lib.rs:6:/// CPU SIMD kernels (N08). Audit boundary: unsafe intrinsics are confined
+crates/mn-core/src/simd.rs:856:            Ok(unsafe { dot_avx2(a, b) })
+crates/mn-core/src/simd.rs:867:            Ok(unsafe { dot_avx2_fma(a, b) })
+crates/mn-core/src/simd.rs:904:            unsafe { matvec_avx2_fma(m, rows, cols, x, &mut y) };
+crates/mn-core/src/simd.rs:909:            unsafe { matvec_avx2(m, rows, cols, x, &mut y) };
+crates/mn-core/src/simd.rs:935:            unsafe { dot_i8_avx2(a, b) }
+crates/mn-core/src/simd.rs:946:            unsafe { dot_i8_avx_vnni(a, b) }
+crates/mn-core/src/simd.rs:954:// AVX2 / FMA kernels (x86_64 only, audited unsafe)
+crates/mn-core/src/simd.rs:959:unsafe fn dot_avx2(a: &[f32], b: &[f32]) -> f32 {
+crates/mn-core/src/simd.rs:962:    unsafe fn inner(a: &[f32], b: &[f32]) -> f32 {
+crates/mn-core/src/simd.rs:984:unsafe fn dot_avx2_fma(a: &[f32], b: &[f32]) -> f32 {
+crates/mn-core/src/simd.rs:987:    unsafe fn inner(a: &[f32], b: &[f32]) -> f32 {
+crates/mn-core/src/simd.rs:1009:unsafe fn matvec_avx2(m: &[f32], rows: usize, cols: usize, x: &[f32], y: &mut [f32]) {
+crates/mn-core/src/simd.rs:1011:    unsafe fn inner(m: &[f32], rows: usize, cols: usize, x: &[f32], y: &mut [f32]) {
+crates/mn-core/src/simd.rs:1036:unsafe fn matvec_avx2_fma(m: &[f32], rows: usize, cols: usize, x: &[f32], y: &mut [f32]) {
+crates/mn-core/src/simd.rs:1038:    unsafe fn inner(m: &[f32], rows: usize, cols: usize, x: &[f32], y: &mut [f32]) {
+crates/mn-core/src/simd.rs:1064:unsafe fn hsum256(v: std::arch::x86_64::__m256) -> f32 {
+crates/mn-core/src/simd.rs:1084:unsafe fn offset_i8_avx2(a: &[i8], out: &mut [u8]) {
+crates/mn-core/src/simd.rs:1106:unsafe fn dot_i8_avx2(a: &[i8], b: &[i8]) -> Result<i32, SimdError> {
+crates/mn-core/src/simd.rs:1109:    unsafe fn inner(a: &[i8], b: &[i8]) -> Result<i32, SimdError> {
+crates/mn-core/src/simd.rs:1147:unsafe fn dot_i8_avx_vnni(a: &[i8], b: &[i8]) -> Result<i32, SimdError> {
+crates/mn-core/src/simd.rs:1150:    unsafe fn inner(a: &[i8], b: &[i8]) -> Result<i32, SimdError> {
+crates/mn-core/src/simd.rs:1199:unsafe fn hsum_i256(v: std::arch::x86_64::__m256i) -> i32 {
+crates/mn-backend-openvino/src/runtime.rs:150:unsafe extern "C" {
+crates/mn-backend-openvino/src/runtime.rs:174:        cancel: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+crates/mn-backend-openvino/src/runtime.rs:204:unsafe extern "C" fn cancellation_requested(context: *mut c_void) -> c_int {
+crates/mn-backend-openvino/src/runtime.rs:209:    let cancelled = unsafe { (&*(context as *const AtomicBool)).load(Ordering::Acquire) };
+crates/mn-backend-openvino/src/runtime.rs:253:unsafe impl Send for Session {}
+crates/mn-backend-openvino/src/runtime.rs:254:unsafe impl Sync for Session {}
+crates/mn-backend-openvino/src/runtime.rs:265:        let ok = unsafe {
+crates/mn-backend-openvino/src/runtime.rs:300:                Some(cancellation_requested as unsafe extern "C" fn(*mut c_void) -> c_int),
+crates/mn-backend-openvino/src/runtime.rs:312:        let ok = unsafe {
+crates/mn-backend-openvino/src/runtime.rs:348:        unsafe { mn_ov_session_free(self.raw.as_ptr()) };
+crates/mn-backend-openvino/src/runtime.rs:402:    if unsafe { mn_ov_devices(out.as_mut_ptr(), out.len(), err.as_mut_ptr()) } == 0 {
+crates/mn-core/src/engine/device.rs:112:// Socketpair supports safe, deadline-bound stdin/stdout without unsafe fcntl,
+crates/mn-ffi/src/rust_gen.rs:54:        let _ = writeln!(out, "    unsafe {{ {}({}) }}", f.name, args.join(", "));

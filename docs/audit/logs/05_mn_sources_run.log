@@ -1,0 +1,60 @@
+=== 1. RUN ALL EXAMPLES (INTERPRETER vs VM PARITY) ===
+PASS_PARITY examples/conversions.mn -> [[6.0]] 
+PASS_PARITY examples/conversions_mn.mn -> [[6.0]] 
+PASS_PARITY examples/functions.mn -> 42 
+PASS_PARITY examples/functions_mn.mn -> 42 
+PASS_PARITY examples/hello.mn -> Hello, Mongolia! 
+PASS_PARITY examples/hello_mn.mn -> Сайн байна уу, Монгол! 
+PASS_PARITY examples/matmul.mn -> [[19.0, 22.0], [43.0, 50.0]] 
+PASS_PARITY examples/matmul_mn.mn -> [[19.0, 22.0], [43.0, 50.0]] 
+PASS_PARITY examples/mixed_syntax.mn -> 30 
+PASS_PARITY examples/scalar.mn -> 14 3.5 true 
+PASS_PARITY examples/scalar_mn.mn -> 14 3.5 true 
+PASS_PARITY examples/phase13/nominal.mn -> 42 
+PASS_PARITY examples/phase14/energy.mn -> 25.0 [[6.0, 8.0]] 20.0 [[3.0, 4.0]] 
+PASS_PARITY examples/phase14/energy_mn.mn -> 25.0 [[6.0, 8.0]] 20.0 [[3.0, 4.0]] 
+PASS_PARITY examples/phase15/mlp.mn -> 20.0 4.0 [[32.0], [16.0], [64.0], [32.0], [16.0], [64.0], [4.0]] 
+PASS_PARITY examples/phase15/mlp_mn.mn -> 20.0 4.0 [[32.0], [16.0], [64.0], [32.0], [16.0], [64.0], [4.0]] 
+PASS_PARITY examples/universal/01_cli_bitslice_en.mn -> 37 60 
+PASS_PARITY examples/universal/01_cli_bitslice_mn.mn -> 37 60 
+PASS_PARITY examples/universal/02_contracts_en.mn -> 4 6 
+PASS_PARITY examples/universal/02_contracts_mn.mn -> 4 6 
+PASS_PARITY examples/universal/03_polyglot_ffi_en.mn -> 42 720 7.0 
+PASS_PARITY examples/universal/03_polyglot_ffi_mn.mn -> 42 720 7.0 
+PASS_PARITY examples/universal/04_concurrency_en.mn -> 42 
+PASS_PARITY examples/universal/04_concurrency_mn.mn -> 42 
+PASS_PARITY examples/universal/05_ai_compute_en.mn -> 3.5 3 -1 20.0 6.0 3.0 true verify 
+PASS_PARITY examples/universal/05_ai_compute_mn.mn -> 3.5 3 -1 20.0 6.0 3.0 true verify 
+PASS_PARITY benchmarks/data/frontend.mn ->  
+PASS_PARITY benchmarks/data/matmul.mn ->  
+PASS_PARITY fact.mn -> 720 
+PASS_PARITY hello/main.mn -> Hello, Mongolia! 
+PASS_PARITY entry_test/fact.mn -> 720 
+PASS_PARITY entry_test/hello.mn -> 42 
+PASS_PARITY mn_dsl/examples/omni_nano.mn ->  
+PASS_PARITY mn_dsl/examples/omni_nano_mn.mn ->  
+SUMMARY_SINGLE: pass=34 fail=0 mismatch=0
+=== 2. RUN PROJECT EXAMPLES (phase13) ===
+PROJECT examples/phase13/english | interp_exit=0 vm_exit=0 | match=YES | out=12 [[1.0], [2.0]] 
+PROJECT examples/phase13/mongolian | interp_exit=0 vm_exit=0 | match=YES | out=12 [[1.0], [2.0]] 
+=== 3. RUN NEGATIVE EXAMPLES ===
+NEGATIVE examples/negative/shape_mismatch.mn | en_exit=1 mn_exit=1 | en=Error[E_SHAPE] 5:11: [2, 3] @ [2, 2]: inner dimensions 3 and 2 are incompatible | mn=Алдаа[E_SHAPE] 5:11: [2, 3] @ [2, 2]: дотоод хэмжээсүүд 3 ба 2 хоорондоо тохирохгүй
+NEGATIVE examples/negative/shape_mismatch_mn.mn | en_exit=1 mn_exit=1 | en=Error[E_SHAPE] 5:12: [2, 3] @ [2, 2]: inner dimensions 3 and 2 are incompatible | mn=Алдаа[E_SHAPE] 5:12: [2, 3] @ [2, 2]: дотоод хэмжээсүүд 3 ба 2 хоорондоо тохирохгүй
+=== 4. DUAL-SCRIPT ROUNDTRIP & SHA-256 CACHE HASH PARITY ===
+PAIR 01_cli_bitslice | hash_eq=YES (9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2) | to_mn_eq=YES | to_en_eq=YES
+PAIR 02_contracts | hash_eq=YES (89933fc2e95cc48a194f79a3cc0f8239c8eb1e2d6db93d63d207d79fc051427a) | to_mn_eq=YES | to_en_eq=YES
+PAIR 03_polyglot_ffi | hash_eq=YES (62d040834cb8651402d8df95ad0197a99fe7e608d4a84dd04886d1e3cfd24f4b) | to_mn_eq=YES | to_en_eq=YES
+PAIR 04_concurrency | hash_eq=YES (afa3fbb9781baad92181dd564f72650b8f98675e22182d3d96f1860e0157534d) | to_mn_eq=YES | to_en_eq=YES
+PAIR 05_ai_compute | hash_eq=YES (2b97871a25fa095aecbc25a9ab0cea0f8a6d385e672aa3aaa30b424a05404687) | to_mn_eq=YES | to_en_eq=YES
+=== 5. TEST examples/data/rel_smoke.mn WITH mn-train nano-eval / ai inspect ===
+architecture=mongolia-nexus/0.1
+parameters=110812
+tensor emb shape=[264, 16] elements=4224
+tensor wi shape=[192, 16] elements=3072
+tensor wh shape=[192, 64] elements=12288
+tensor bi shape=[192, 1] elements=192
+tensor head shape=[264, 64] elements=16896
+tensor hb shape=[264, 1] elements=264
+tensor optim/m shape=[36936, 1] elements=36936
+tensor optim/v shape=[36936, 1] elements=36936
+EXIT_INSPECT_FRESH=0

@@ -1,0 +1,301 @@
+=== BUILD RELEASE mn-cli mn-lsp ===
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.22
+   Compiling tinyvec v1.13.3
+   Compiling serde_core v1.0.230
+   Compiling unicode-script v0.5.8
+   Compiling crossbeam-utils v0.8.23
+   Compiling unicode-normalization v0.1.24
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.230
+   Compiling serde_json v1.0.157
+   Compiling syn v3.0.10
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.19
+   Compiling crossbeam-channel v0.5.17
+   Compiling log v0.4.35
+   Compiling bytemuck_derive v1.12.1
+   Compiling serde_derive v1.0.230
+   Compiling bytemuck v1.25.2
+   Compiling mn-core v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-core)
+   Compiling lsp-server v0.7.9
+   Compiling mn-ffi v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-ffi)
+   Compiling mn-cache v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-cache)
+   Compiling mn-verify v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-verify)
+   Compiling mn-lsp v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-lsp)
+   Compiling mn-cli v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 29.90s
+EXIT_CODE_REL_CLI_LSP=0
+=== BUILD RELEASE mn-train ===
+   Compiling mn-train v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-train)
+    Finished `release` profile [optimized] target(s) in 6.41s
+EXIT_CODE_REL_TRAIN=0
+=== BUILD RELEASE rust_core ===
+   Compiling omni_rust_core v0.1.0 (/home/antigravity/Orgio111/mongolia-lang/rust_core)
+    Finished `release` profile [optimized] target(s) in 5.16s
+EXIT_CODE_REL_RUST_CORE=0
+=== BUILD RELEASE mn-cli --features mlir (target/mlir-build) ===
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.22
+   Compiling tinyvec v1.13.3
+   Compiling unicode-script v0.5.8
+   Compiling unicode-normalization v0.1.24
+   Compiling syn v3.0.10
+   Compiling bytemuck_derive v1.12.1
+   Compiling bytemuck v1.25.2
+   Compiling mn-core v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-core)
+   Compiling mn-verify v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-verify)
+   Compiling mn-cache v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-cache)
+   Compiling mn-ffi v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-ffi)
+   Compiling mn-cli v0.4.0-dev.3 (/home/antigravity/Orgio111/mongolia-lang/crates/mn-cli)
+    Finished `release` profile [optimized] target(s) in 22.25s
+EXIT_CODE_REL_MLIR_CLI=0
+=== mn --version & --help ===
+mn 0.4.0-dev.3
+EXIT=0
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+mn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]
+mn exec FILE.mnbc
+mn verify FILE.mnbc
+mn disasm FILE.mnbc
+mn check FILE [--lang en|mn]
+mn test DIRECTORY
+    mn hardware [--json]
+mn ai hardware [--json]
+mn ai devices
+mn ai inspect MODEL.mn
+mn init [DIRECTORY]
+mn fmt FILE [--check|--to-mn|--to-en|--stdout]
+mn verify-contracts FILE [--error-format=json] [--lang en|mn]
+mn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]
+mn cache hash FILE | status [DIR] | clear [DIR]
+mn kernel-ir FILE
+mn repl
+mn --help
+mn --version
+Other commands are not implemented.
+EXIT=0
+=== mn hardware / ai hardware / ai devices / ai inspect ===
+{"cpu_model":"Intel(R) Xeon(R) CPU @ 2.00GHz","logical_cores":4,"avx2":true,"fma":true,"avx_vnni":false,"nvcc_present":false,"gpu":null}
+EXIT=0
+{"cpu_model":"Intel(R) Xeon(R) CPU @ 2.00GHz","logical_cores":4,"avx2":true,"fma":true,"avx_vnni":false,"nvcc_present":false,"gpu":null}
+EXIT=0
+cpu_model=Intel(R) Xeon(R) CPU @ 2.00GHz
+logical_cores=4
+sse2=yes
+sse4.1=yes
+sse4.2=yes
+avx=yes
+avx2=yes
+fma=yes
+avx_vnni=no
+bmi1=yes
+bmi2=yes
+f16c=yes
+nvcc_present=no
+gpu=none
+EXIT=0
+MNMF: checksum mismatch
+EXIT=1
+=== mn init ===
+Created mn.toml and main.mn
+EXIT=0
+total 16
+drwxr-xr-x 2 antigravity antigravity 4096 Dec 26 05:27 .
+drwxr-xr-x 3 antigravity antigravity 4096 Dec 26 05:27 ..
+-rw-r--r-- 1 antigravity antigravity   41 Dec 26 05:27 main.mn
+-rw-r--r-- 1 antigravity antigravity  104 Dec 26 05:27 mn.toml
+=== mn check (en/mn/json valid & negative) ===
+EXIT=0
+EXIT=0
+Алдаа[E_SHAPE] 5:12: [2, 3] @ [2, 2]: дотоод хэмжээсүүд 3 ба 2 хоорондоо тохирохгүй
+    хэвлэх(А @ Б);
+           ^^^^^
+Эх кодыг шалгана уу
+EXIT=1
+{"severity":"error","code":"E_SHAPE","file":"examples/negative/shape_mismatch_mn.mn","lang":"en","line":5,"column":12,"span":{"start":197,"end":204},"message":"[2, 3] @ [2, 2]: inner dimensions 3 and 2 are incompatible","snippet":"А @ Б);","hint":"Ensure inner matrix dimensions or tensor shapes match."}
+EXIT=1
+=== mn build / --cache / compile / verify / disasm / exec ===
+cache miss 9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2
+EXIT=0
+cache hit 9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2
+EXIT=0
+EXIT=0
+MNBC 18 entry f3
+k0 Int(2)
+k1 Int(10)
+k2 Int(0)
+k3 Bool(false)
+k4 Int(8)
+k5 Int(-1)
+k6 Int(202)
+k7 Int(4)
+k8 Int(12)
+k9 Int(16)
+k10 Bool(true)
+k11 Int(1)
+k12 Int(37)
+k13 Int(153)
+k14 Int(100)
+f0 [I64] -> I64
+  b0:0 Statement @146..192
+  b0:1 Enter(0) @184..189
+  b0:2 Enter(1) @184..185
+EXIT=0
+37
+60
+EXIT=0
+9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2
+EXIT=0
+9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2
+EXIT=0
+dir=/tmp/mn_audit_sandbox/.mn-cache entries=1 bytes=3014
+EXIT=0
+removed=1
+EXIT=0
+=== mn test (copied phase13 projects) ===
+42
+EXIT=0
+42
+EXIT=0
+=== mn fmt / verify-contracts / bindgen / kernel-ir ===
+EXIT=0
+// Example 01 (English): SOV pipe (|>), hex literals, BitSlice match_bits, exhaustive Result/Option.
+импорт std::collections;
+импорт std::error;
+
+функц double(x: бүхэл64) -> бүхэл64 {
+    буцаах x * 2;
+}
+
+функц add_ten(x: бүхэл64) -> бүхэл64 {
+    буцаах x + 10;
+EXIT=0
+OK: functions=3 contracts=6 eliminated_bounds_checks=1
+EXIT=0
+{"status":"ok","functions_checked":3,"contracts_checked":6,"eliminated_bounds_checks":1,"violations":[]}
+EXIT=0
+Generated: /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en.h, /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en_abi.c, /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en.wit, /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en.wasm, /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en.mjs, /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en.py, /tmp/mn_audit_sandbox/bg/mn_03_polyglot_ffi_en_bindings.rs
+EXIT=0
+total 36
+drwxr-xr-x 2 antigravity antigravity 4096 Dec 26 05:27 .
+drwxr-xr-x 7 antigravity antigravity 4096 Dec 26 05:27 ..
+-rw-r--r-- 1 antigravity antigravity  394 Dec 26 05:27 mn_03_polyglot_ffi_en_abi.c
+-rw-r--r-- 1 antigravity antigravity  412 Dec 26 05:27 mn_03_polyglot_ffi_en_bindings.rs
+-rw-r--r-- 1 antigravity antigravity  371 Dec 26 05:27 mn_03_polyglot_ffi_en.h
+-rw-r--r-- 1 antigravity antigravity  524 Dec 26 05:27 mn_03_polyglot_ffi_en.mjs
+-rw-r--r-- 1 antigravity antigravity  430 Dec 26 05:27 mn_03_polyglot_ffi_en.py
+-rw-r--r-- 1 antigravity antigravity  155 Dec 26 05:27 mn_03_polyglot_ffi_en.wasm
+-rw-r--r-- 1 antigravity antigravity  273 Dec 26 05:27 mn_03_polyglot_ffi_en.wit
+; CPU SIMD lowered tile kernel `scale_tile`
+kernel_cpu scale_tile tile=(16, 16) lanes=4 avx2=true fma=true
+  for row_tile in 0..M step 16:
+    for col_tile in 0..N step 16:
+      vec_load<4> acc; vec_fma<4> acc; vec_store<4> acc
+
+// Portable WGSL tile kernel `scale_tile`
+@group(0) @binding(0) var<storage, read> x: array<f32>;
+var<workgroup> tile_buf: array<f32, 256>;
+@compute @workgroup_size(16, 16, 1)
+fn scale_tile(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) tid: u32) {
+  // shared memory = 1024 bytes
+  workgroupBarrier();
+  tile_buf[tid] = tile_buf[tid];
+}
+EXIT=0
+=== mn repl (piped) ===
+> E_MAIN missing main function
+> E_NAME undefined function sq
+> EXIT=0
+=== UNIMPLEMENTED mn CLI SUBCOMMANDS ===
+--- mn lint ---
+Unsupported command or invalid arguments.
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+EXIT=2
+--- mn doc ---
+Unsupported command or invalid arguments.
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+EXIT=2
+--- mn pkg ---
+Unsupported command or invalid arguments.
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+EXIT=2
+--- mn lsp ---
+Unsupported command or invalid arguments.
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+EXIT=2
+--- mn debug ---
+Unsupported command or invalid arguments.
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+EXIT=2
+--- mn bench ---
+Unsupported command or invalid arguments.
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+EXIT=2
+--- mn ai train ---
+Mongolia 0.4.0-dev.3
+mn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)
+mn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)
+mn compile FILE [--no-opt]
+mn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]
+EXIT=2
+=== FEATURE-GATED MLIR CLI ===
+mlir-opt 19.1.7 required (MN_MLIR_OPT): No such file or directory (os error 2)
+EXIT=2
+mlir-opt-19: LLVM 19.1.7 required (No such file or directory (os error 2))
+EXIT=2
+=== mn-debug (piped CLI stepper) ===
+fn#0 block#0 pc=0 line=2 bytes=46..86
+(no locals)
+s | c | b LINE | v
+Hello, Mongolia!
+EXIT=0
+=== mn-train probes ===
+mn-train train DATA OUTPUT [--steps N] [--batch N] [--seed N] [--optimizer sgd|adam|adamw] [--rate R] [--backend interpreter|vm]
+mn-train resume INPUT OUTPUT [--steps N] [--backend interpreter|vm]
+mn-train eval MODEL DATA [--backend interpreter|vm]
+mn-train inspect MODEL
+mn-train nexus-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--patch 1..32] [--backend interpreter|vm]
+mn-train nexus-resume INPUT OUTPUT DATA [--steps N] [--rate R] [--backend interpreter|vm]
+mn-train nexus-eval MODEL DATA [--backend interpreter|vm]
+mn-train nano-train DATA OUTPUT [--steps N] [--seed N] [--rate R] [--size smoke|nano|tiny] [--budget-mib N] [--backend cpu|cuda|cuda-full] [--accum N] [--clip R] [--window N]
+mn-train nano-resume INPUT OUTPUT DATA [--budget-mib N] [--steps N] [--rate R] [--backend cpu|cuda|cuda-full] [--accum N] [--clip R] [--window N]
+mn-train nano-eval MODEL DATA [--backend cpu|cuda|cuda-full]
+mn-train nano-generate MODEL PREFIX [--bytes N] [--temperature T] [--top-k K] [--top-p P] [--seed N]
+mn-train dataset-info PATH [--jsonl]
+EXIT=0
+{"profile":"nano","estimate_only":true,"nominal_parameters":false,"parameters":11556360,"sequence":1024,"budget_mib":6144,"weights_bytes":46225440,"optimizer_bytes":92450880,"activation_bytes":78184448,"training_peak_bytes":838674912,"serialization_peak_bytes":1592548384,"peak_bytes":1592548384,"peak_mib":1519}
+EXIT=0
+{"profile":"nano","nominal":false,"parameters":11556360,"precision":"fp32","backend":"cpu","training":true,"sequence":1024,"batch_tokens":4096,"micro_batch":4,"accumulation":1,"effective_tokens":4096,"checkpointing":false,"weights_bytes":46225440,"master_bytes":0,"grad_bytes":46225440,"adam_bytes":92450880,"static_bytes":184901760,"activation_bytes":312737792,"peak_bytes":564748416,"peak_mib":539,"budget_mib":6144,"flops_per_step":284009103360,"est_seconds_per_step":null,"reason":"auto: no CUDA GPU detected; CPU selected; auto: CPU FP32","warnings":[]}
+EXIT=0
+step=2 loss=0.4390718877061607
+EXIT=0
+step=2 loss=5.5197215 params=36936
+EXIT=0
+bitlm train classes=264 steps=2 packed_bytes=2112 initial_loss=5.575949103 loss=2.623775184
+EXIT=0
+adapter train MODE BASE STEPS OUT | adapter eval MODE BASE IN | adapter resume MODE BASE IN STEPS OUT (MODE=lora|nf4 BASE=0..255 STEPS=1..1000)
+EXIT=1

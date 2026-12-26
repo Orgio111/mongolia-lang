@@ -1,0 +1,73 @@
+=== STAGE 0 -> STAGE 1 ===
+target/selfhost/stage1_mn
+STAGE1_EXIT=0 STAGE1_MS=43161
+-rwxr-xr-x 1 antigravity antigravity 1344488 Dec 26 05:28 target/selfhost/stage1_mn
+bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d  target/selfhost/stage1_mn
+=== STAGE 1 -> STAGE 2 (env -i) ===
+=== STAGE 2 -> STAGE 3 (env -i) ===
+env: ‘target/selfhost/stage2_mn’: No such file or directory
+STAGE3_EXIT=127 STAGE3_MS=5
+target/selfhost/stage2_mn
+STAGE2_EXIT=0 STAGE2_MS=80135
+-rwxr-xr-x 1 antigravity antigravity 1344488 Dec 26 05:30 target/selfhost/stage2_mn
+bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d  target/selfhost/stage2_mn
+=== STAGE 2 -> STAGE 3 RETRY (env -i, after stage2 finished) ===
+target/selfhost/stage3_mn
+STAGE3_EXIT=0 STAGE3_MS=50883
+-rwxr-xr-x 1 antigravity antigravity 1344488 Dec 26 05:31 target/selfhost/stage3_mn
+bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d  target/selfhost/stage3_mn
+=== selfhost/verify_independence.sh ===
+=== U18/U19/U20 Mongolia Independence & Self-Hosting Verification ===
+stage1_mn: bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d (1344488 bytes)
+stage2_mn: bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d (1344488 bytes)
+stage3_mn: bda497b6463716805dd5d55a9c3f9ca2e05ff1e0b3afd8606f37c4b23eeda53d (1344488 bytes)
+PASS: Stage 2 == Stage 3 bit-for-bit fixed point
+ldd stage3_mn: 	not a dynamic executable
+PASS: static zero-libc ELF64 x86-64 binary (no PT_INTERP, GNU_STACK RW)
+PASS: clean-room env -i bilingual full.mn native compile+run
+PASS: 5-way parity (Native == MNVM == MNBC@S3 == MNBC@S0 == S0): 14 144 
+PASS: native exp/log/gpu_name/tensor print match MNVM: ['1', '2.718282', '0', '2.5', 'none', 'Tensor(2x2)[1, 2, 3, 4]']
+PASS: multi-file mn.toml project + nested -o + helper cache invalidation + file IO under env -i
+WASM32 bytes: 207
+PASS: node WASM32 execution fib(12)=144 sum_to(100)=5050
+PASS: cross-targets (ELF64 .o + .rodata, AArch64 ELF64, WASM32)
+PASS: incremental build cache + all ecosystem tools under env -i
+PASS: all 13 compile-time (+MN diag) and 4 runtime negative error checks
+=== Benchmarks ===
+native_fib30: 0.0180s (out=832040)
+native_sum1m: 0.0080s (out=500000500000)
+native_mm4x4_1k: 0.0032s (out=96000)
+s0_interp_fib12_ref: 0.0039s (out=14 144)
+=== ALL INDEPENDENCE QUALIFICATION CHECKS PASSED ===
+VERIFY_INDEP_EXIT=0
+=== STAGE3 COMPATIBILITY WITH UNIVERSAL STAGE 1-4 EXAMPLES ===
+--- stage3_mn check examples/universal/01_cli_bitslice_en.mn ---
+Error[E_PARSE] examples/universal/01_cli_bitslice_en.mn:14:27: check syntax, delimiters, and semicolons
+    let code = match_bits pkt {
+                          ^
+EXIT=1
+--- stage3_mn check examples/universal/02_contracts_en.mn ---
+Error[E_PARSE] examples/universal/02_contracts_en.mn:5:1: check syntax, delimiters, and semicolons
+comptime fn tile_size(x: i64) -> i64 {
+^
+EXIT=1
+--- stage3_mn check examples/universal/03_polyglot_ffi_en.mn ---
+Error[E_PARSE] examples/universal/03_polyglot_ffi_en.mn:2:8: check syntax, delimiters, and semicolons
+import "py:math" as py_math;
+       ^
+EXIT=1
+--- stage3_mn check examples/universal/04_concurrency_en.mn ---
+Error[E_PARSE] examples/universal/04_concurrency_en.mn:5:20: check syntax, delimiters, and semicolons
+    let ch: Channel[i64] = sync::channel();
+                   ^
+EXIT=1
+--- stage3_mn check examples/universal/05_ai_compute_en.mn ---
+Error[E_PARSE] examples/universal/05_ai_compute_en.mn:5:1: check syntax, delimiters, and semicolons
+@tile(16, 16)
+^
+EXIT=1
+--- stage3_mn check examples/phase14/energy.mn ---
+Error[E_PARSE] examples/phase14/energy.mn:11:23: check syntax, delimiters, and semicolons
+    print(grad(energy)(x));
+                      ^
+EXIT=1

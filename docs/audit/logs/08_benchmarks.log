@@ -1,0 +1,109 @@
+=== 1. WEBGPU TRANSPOSE-ONLY PROBE ===
+Traceback (most recent call last):
+  File "/tmp/mn_audit_sandbox/gpu_probe/mn-webgpu-worker", line 7, in <module>
+    import wgpu
+ModuleNotFoundError: No module named 'wgpu'
+Error[E_WEBGPU] 4:11: device worker exit status: 1: failed to fill whole buffer
+    print(t::transpose(A));
+          ^^^^^^^^^^^^^^^
+Check the source expression
+EXIT_WEBGPU_TRANSPOSE=1
+=== 2. LIVE BENCHMARK MEASUREMENTS (HOST: Xeon 4-core CPU) ===
+mn_startup_version: median=3.00ms min=2.78ms max=3.02ms out='mn 0.4.0-dev.3'
+mn_check_matmul: median=2.92ms min=2.88ms max=2.99ms out=''
+mn_run_interp_matmul: median=3.01ms min=2.92ms max=3.04ms out='[[19.0, 22.0], [43.0, 50.0]]'
+mn_run_vm_matmul: median=2.92ms min=2.85ms max=3.04ms out='[[19.0, 22.0], [43.0, 50.0]]'
+mn_run_interp_fib22: median=27.40ms min=25.95ms max=28.07ms out='17711'
+mn_run_vm_fib22: median=37.52ms min=35.46ms max=41.76ms out='17711'
+=== 3. CHECK PYTHON BENCHMARKS AVAILABILITY (omni_syncslot_bench / omni_training_bench) ===
+Traceback (most recent call last):
+  File "/home/antigravity/Orgio111/mongolia-lang/benchmarks/omni_syncslot_bench.py", line 10, in <module>
+    import numpy as np
+ModuleNotFoundError: No module named 'numpy'
+EXIT_SYNC_BENCH=1
+Traceback (most recent call last):
+  File "/home/antigravity/Orgio111/mongolia-lang/benchmarks/omni_training_bench.py", line 14, in <module>
+    import numpy as np
+ModuleNotFoundError: No module named 'numpy'
+EXIT_TRAIN_BENCH=1
+=== 4. CHECK PHASE 14/15/16/17/18 BENCHMARKS AVAILABILITY ===
+SCRIPT scripts/phase16_benchmark.py: requires external LLVM 19.1.7 / mlir-opt (missing on host)
+SCRIPT scripts/phase17_native.py: requires external LLVM 19.1.7 / mlir-opt (missing on host)
+SCRIPT benchmarks/phase18_kernel.py: requires external LLVM 19.1.7 / mlir-opt (missing on host)
+=== CHECK RUST BENCHMARK: benchmarks/phase11_semantics.rs & phase14_autodiff.rs ===
+fn main() {
+    let a = [[1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0], [8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0], [4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0], [0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0], [7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0], [3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0], [10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0], [6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0], [2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0], [9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0], [5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0], [1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0], [8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0], [4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0], [0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0]];
+    let b = [[4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0], [0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0], [7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0], [3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0], [10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0], [6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0], [2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0], [9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0], [5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0], [1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0], [8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0], [4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0], [0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0], [7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0], [3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 0.0, 3.0, 6.0, 9.0, 1.0]];
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+    a @ b;
+}
+---
+"""Check each strict bridge level against a scalar O0 oracle under ASan and UBSan."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    cc = os.environ.get("CC", "cc")
+    flags = ["-std=c11","-Wall","-Wextra","-Werror","-fno-fast-math","-ffp-contract=off",
+             "-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp)
+        oracle = dest/"oracle.o"
+        subprocess.run([cc,*flags,"-O0","-c",ROOT/"benchmarks/phase18_kernel.c","-o",oracle],check=True)
+        for level in range(4):
+            for dispatch_flags in ([], ["-DMN_BASELINE_ONLY"]):
+                exe = dest/f"check{level}"
+                subprocess.run([cc,*flags,f"-O{level}",*dispatch_flags,ROOT/"crates/mn-cli/src/native/bridge.c",oracle,"-o",exe],check=True)
+                subprocess.run([exe,"verify"],check=True)
+                print(f"O{level} {dispatch_flags or ['runtime dispatch']} passed",flush=True)
+
+
+if __name__ == "__main__":
+    main()
+---
+libomni_rust_core.so loaded symbols check:
+  omni_syncslot_encode: True
+  omni_syncslot_decode: True
+  omni_delta_tile_diff: True
+  omni_ternary_matmul_f32: True
+=== SELFHOST NATIVE vs MNVM BENCHMARK (fib 22) ===
+/tmp/mn_audit_sandbox/bench_fib_native
+STAGE3_BUILD_FIB_EXIT=0
+stage3_native_fib22: median=0.91ms min=0.89ms max=1.03ms out='17711'
+stage3_mnvm_fib22: median=1255.10ms min=1159.71ms max=1876.12ms out='17711'
+stage3_version: median=2.83ms min=2.75ms max=4.54ms out='mn 0.4.0-dev.3 (self-hosted)'

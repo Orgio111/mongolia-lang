@@ -1,0 +1,92 @@
+=== TIMESTAMP (UTC) ===
+Sat Dec 26 05:20:30 AM UTC 2026
+=== GIT HEAD ===
+ddcfc08f8caf5ff0aa203f7571d7be4fe0c70bef
+## main...origin/main
+?? docs/audit/
+=== UNAME ===
+Linux devbox 6.18.65 #1-DevBox SMP PREEMPT_DYNAMIC @1795419406 x86_64 x86_64 x86_64 GNU/Linux
+=== CPU ===
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           46 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  4
+On-line CPU(s) list:                     0-3
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Xeon(R) CPU @ 2.00GHz
+CPU family:                              6
+Model:                                   85
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+Socket(s):                               1
+Stepping:                                3
+BogoMIPS:                                3999.99
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault pti ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm mpx avx512f avx512dq rdseed adx smap clflushopt clwb avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves arat umip md_clear arch_capabilities
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+L1d cache:                               64 KiB (2 instances)
+L1i cache:                               64 KiB (2 instances)
+L2 cache:                                2 MiB (2 instances)
+L3 cache:                                38.5 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-3
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Mitigation; Aligned branch/return thunks
+Vulnerability Itlb multihit:             Not affected
+Vulnerability L1tf:                      Mitigation; PTE Inversion
+Vulnerability Mds:                       Mitigation; Clear CPU buffers; SMT Host state unknown
+Vulnerability Meltdown:                  Mitigation; PTI
+Vulnerability Mmio stale data:           Vulnerable: Clear CPU buffers attempted, no microcode; SMT Host state unknown
+Vulnerability Old microcode:             Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Mitigation; IBRS
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; IBRS; IBPB conditional; STIBP disabled; RSB filling; PBRSB-eIBRS Not affected; BHI SW loop, KVM SW loop
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Mitigation; Clear CPU buffers; SMT Host state unknown
+Vulnerability Vmscape:                   Not affected
+=== CPU FLAGS ===
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault pti ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm mpx avx512f avx512dq rdseed adx smap clflushopt clwb avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves arat umip md_clear arch_capabilities
+=== RAM ===
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi       603Mi        14Gi        14Mi       742Mi        15Gi
+Swap:          8.0Gi          0B       8.0Gi
+=== DISK ===
+Filesystem      Size  Used Avail Use% Mounted on
+overlay          98G  8.7G   85G  10% /
+=== GPU ===
+nvidia-smi: NOT FOUND (no GPU)
+=== TOOLCHAINS ===
+rustc: /opt/cargo/bin/rustc -> rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo: /opt/cargo/bin/cargo -> cargo 1.100.0 (3acc79c0c 2026-11-05)
+gcc: /usr/bin/gcc -> gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+g++: /usr/bin/g++ -> g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+clang: /usr/bin/clang -> Ubuntu clang version 18.1.3 (1ubuntu1)
+llvm-config: NOT FOUND
+llvm-config-19: NOT FOUND
+mlir-opt: NOT FOUND
+mlir-translate: NOT FOUND
+nvcc: NOT FOUND
+nsys: NOT FOUND
+ncu: NOT FOUND
+vulkaninfo: NOT FOUND
+wasm-tools: NOT FOUND
+wasmtime: NOT FOUND
+python3: /opt/pyenv/shims/python3 -> Python 3.12.16
+node: /opt/nvm/current/bin/node -> v22.23.5
+git: /usr/bin/git -> git version 2.56.1
+readelf: /usr/bin/readelf -> GNU readelf (GNU Binutils for Ubuntu) 2.42
+ldd: /usr/bin/ldd -> ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+=== PYTHON PACKAGES ===
+pytest NOT INSTALLED
+unittest AVAILABLE 
+numpy NOT INSTALLED
+torch NOT INSTALLED
+wgpu NOT INSTALLED
+ctypes AVAILABLE 1.1.0
+json AVAILABLE 2.0.9

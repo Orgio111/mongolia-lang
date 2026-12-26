@@ -1,0 +1,22 @@
+=== CHECK scripts/test_mn_package.py & scripts/release/verify_docs.py ===
+..........s
+----------------------------------------------------------------------
+Ran 11 tests in 0.917s
+
+OK (skipped=1)
+EXIT_CODE_MN_PKG=0
+=== CHECK scripts/release/check_sbom.py ===
+SPDX namespace does not match Cargo.lock SHA-256
+missing mn-cache@0.4.0-dev.3
+missing mn-ffi@0.4.0-dev.3
+missing mn-verify@0.4.0-dev.3
+EXIT_CODE_SBOM=1
+=== CHECK scripts/phase22_protocol.py target/release/mn-lsp ===
+EXIT_CODE_LSP_PROTO=0
+=== CHECK scripts/release/verify_docs.py target/release/mn ===
+PASS AD_API_REFERENCE.md program 1
+PASS LANGUAGE_SPECIFICATION.md program 1
+PASS README.md program 1
+PASS llms.txt program 1
+PASS llms.txt program 2
+EXIT_CODE_VERIFY_DOCS=0

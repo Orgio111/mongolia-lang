@@ -1,0 +1,139 @@
+=== 1. GPU BACKEND PROBES (NO PHYSICAL GPU) ===
+CUDA worker unavailable
+EXIT_CUDA_NOWORKER=2
+Error[E_WEBGPU] 5:13: portable worker supports tensor transpose only
+    let C = A @ B;
+            ^^^^^
+Check the source expression
+EXIT_WEBGPU_NOWORKER=1
+Error[E_CUDA] 1:1: device worker: CUDA driver unavailable
+// Minimum version: v0.1.0 foundation subset.
+^
+Check the source expression
+EXIT_CUDA_WITH_WORKER=1
+Error[E_WEBGPU] 5:13: portable worker supports tensor transpose only
+    let C = A @ B;
+            ^^^^^
+Check the source expression
+EXIT_WEBGPU_WITH_WORKER=1
+=== 2. rust_core RELEASE LIBRARY CHECK ===
+-rwxr-xr-x 2 antigravity antigravity 430K Dec 26 05:26 rust_core/target/release/libomni_rust_core.so
+=== 3. PYTHON OMNI-PEB / MN_DSL TEST SUITE ===
+test_agent_security (unittest.loader._FailedTest.test_agent_security) ... ERROR
+test_math_verification (unittest.loader._FailedTest.test_math_verification) ... ERROR
+test_mn_dsl (unittest.loader._FailedTest.test_mn_dsl) ... ERROR
+test_peb_multimodal (unittest.loader._FailedTest.test_peb_multimodal) ... ERROR
+test_sleep_cycle (unittest.loader._FailedTest.test_sleep_cycle) ... ERROR
+test_syncslot (unittest.loader._FailedTest.test_syncslot) ... ERROR
+test_vsa_imagination (unittest.loader._FailedTest.test_vsa_imagination) ... ERROR
+
+======================================================================
+ERROR: test_agent_security (unittest.loader._FailedTest.test_agent_security)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_agent_security
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_agent_security.py", line 10, in <module>
+    import numpy as np
+ModuleNotFoundError: No module named 'numpy'
+
+
+======================================================================
+ERROR: test_math_verification (unittest.loader._FailedTest.test_math_verification)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_math_verification
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_math_verification.py", line 18, in <module>
+    import pytest
+ModuleNotFoundError: No module named 'pytest'
+
+
+======================================================================
+ERROR: test_mn_dsl (unittest.loader._FailedTest.test_mn_dsl)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_mn_dsl
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_mn_dsl.py", line 7, in <module>
+    import pytest
+ModuleNotFoundError: No module named 'pytest'
+
+
+======================================================================
+ERROR: test_peb_multimodal (unittest.loader._FailedTest.test_peb_multimodal)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_peb_multimodal
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_peb_multimodal.py", line 5, in <module>
+    import numpy as np
+ModuleNotFoundError: No module named 'numpy'
+
+
+======================================================================
+ERROR: test_sleep_cycle (unittest.loader._FailedTest.test_sleep_cycle)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_sleep_cycle
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_sleep_cycle.py", line 7, in <module>
+    import torch
+ModuleNotFoundError: No module named 'torch'
+
+
+======================================================================
+ERROR: test_syncslot (unittest.loader._FailedTest.test_syncslot)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_syncslot
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_syncslot.py", line 7, in <module>
+    import numpy as np
+ModuleNotFoundError: No module named 'numpy'
+
+
+======================================================================
+ERROR: test_vsa_imagination (unittest.loader._FailedTest.test_vsa_imagination)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_vsa_imagination
+Traceback (most recent call last):
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/pyenv/versions/3.12.16/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/home/antigravity/Orgio111/mongolia-lang/tests/test_vsa_imagination.py", line 5, in <module>
+    import torch
+ModuleNotFoundError: No module named 'torch'
+
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.001s
+
+FAILED (errors=7)
+EXIT_PY_UNITTEST=1
