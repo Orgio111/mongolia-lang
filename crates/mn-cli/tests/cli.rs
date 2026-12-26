@@ -232,3 +232,74 @@ fn partial_utf8_sequences_preserve_offset_and_exit_status() {
         }
     }
 }
+
+#[test]
+fn repl_persists_multiline_defs_and_lets_bilingual() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mn"))
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let script = "\
+fn sq(x: i64) -> i64 {
+    return x * x;
+}
+struct Pair { a: i64, b: i64 }
+let base: i64 = 7;
+sq(base)
+функц нэмэх(x: бүхэл64, y: бүхэл64) -> бүхэл64 {
+    буцаах x + y;
+}
+хувьсагч z: бүхэл64 = 5;
+нэмэх(sq(z), base)
+.quit
+";
+    child.stdin.as_mut().unwrap().write_all(script.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stderr.contains("E_MAIN"), "unexpected E_MAIN in REPL stderr: {stderr}");
+    assert!(!stderr.contains("E_NAME"), "unexpected E_NAME in REPL stderr: {stderr}");
+    assert_eq!(stdout, "49\n32\n");
+}
+
+#[test]
+fn mnmf_files_pass_inspect_and_are_rejected_as_source() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let data_dir = root.join("data");
+    let mut count = 0usize;
+    for entry in fs::read_dir(&data_dir).unwrap() {
+        let path = entry.unwrap().path();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if ext == "mnmf" || ext == "mn" {
+            let inspect = Command::new(env!("CARGO_BIN_EXE_mn"))
+                .args(["ai", "inspect", path.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(
+                inspect.status.success(),
+                "MNMF inspect failed for {}: {}",
+                path.display(),
+                String::from_utf8_lossy(&inspect.stderr)
+            );
+            let run = Command::new(env!("CARGO_BIN_EXE_mn"))
+                .args(["check", path.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(1), "{}", path.display());
+            let err = String::from_utf8(run.stderr).unwrap();
+            assert!(err.contains("E_BINARY_MODEL"), "expected E_BINARY_MODEL for {}: {err}", path.display());
+            count += 1;
+        }
+    }
+    assert!(count >= 3, "expected at least 3 valid MNMF files in data/, found {count}");
+}

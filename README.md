@@ -30,14 +30,14 @@ The program prints `[[19.0, 22.0], [43.0, 50.0]]`. English and Mongolian keyword
 
 | Need | Reference |
 |---|---|
-| Syntax, APIs and CLI | [Language specification](LANGUAGE_SPECIFICATION.md), [standard library](STANDARD_LIBRARY_SPECIFICATION.md), [CLI](CLI_REFERENCE.md) |
+| Syntax, APIs and CLI | [Language specification](LANGUAGE_SPECIFICATION.md), [standard library](STANDARD_LIBRARY_SPECIFICATION.md), [CLI](docs/archive/CLI_REFERENCE.md) |
 | Build or install | [Installation guide](INSTALLATION_GUIDE.md), [Монгол хэлээр эхлэх](docs/GETTING_STARTED_MN.md) |
-| Compiler and runtime | [Compiler architecture](COMPILER_ARCHITECTURE.md), [Phase 13 report](PHASE_13_REPORT.md) |
-| Results and release status | [Verification](TEST_VERIFICATION_REPORT.md), [C13 device verification](C13_BUILD_VERIFICATION.md), [C12 AD verification](C12_BUILD_VERIFICATION.md), [C11 tensor verification](C11_BUILD_VERIFICATION.md), [C10 CPU verification](C10_BUILD_VERIFICATION.md), [performance](PERFORMANCE_COMPARISON.md), [release gate](V0.2.0_RELEASE_READINESS.md) |
-| Scope and evolution | [Known limitations](KNOWN_LIMITATIONS.md), [v3 architecture](UNIFIED_ARCHITECTURE.md), [Phase 16 results](PHASE_16_REPORT.md), [Phase 17 native results](PHASE_17_REPORT.md), [Phase 18 plan](PHASE_18_EXECUTION_PLAN.md) |
+| Compiler and runtime | [Compiler architecture](COMPILER_ARCHITECTURE.md), [Self-hosting](selfhost/), [Audit blueprint](docs/audit/01_FULL_REPOSITORY_AUDIT.md) |
+| Results and release status | [Status](STATUS.md), [Build report](BUILD_REPORT.md), [Release qualification](RELEASE_QUALIFICATION.md), [Phase 18 report](PHASE_18_REPORT.md), [Security findings](C18_SECURITY_FINDINGS.md) |
+| Scope and evolution | [Known limitations](KNOWN_LIMITATIONS.md), [50-area matrix](EXPANSION_V3_MATRIX.md), [Roadmap](docs/audit/03_MONGOLIA_V1_MASTER_ROADMAP.md) |
 
-The workspace contains mn-core, mn-cli and the optional CPU trainer mn-train. Build from source with `cargo build --release --workspace --locked`. For the training example, optimizer choices and checkpoint replay, see [CPU training](REPRODUCIBLE_TRAINING_EXAMPLE.md) and [release readiness](V0.3_RELEASE_READINESS.md). The std directory ships Mongolia sources embedded in the compiler. The v3.0 roadmap covers AD, native lowering, devices and further library development. The current release target remains in development. Project license is Apache-2.0 OR MIT.
+The workspace contains `mn-core`, `mn-verify` (interval contracts & bounds-check elimination), `mn-ffi` (C/WIT/Wasm/Python/Rust bindgen), `mn-cache` (canonical HIR SHA-256 cache), `mn-cli` (`mn`), `mn-train` (CPU/GPU trainer), `mn-lsp` (`mn-lsp` and `mn-debug`), and the optional `mn-backend-openvino` adapter, alongside the independent self-hosted compiler under `selfhost/` and the `rust_core/` AVX2/ternary kernel crate. Build from source with `cargo build --release --workspace --locked`. The `std/` directory ships Mongolia sources embedded in the compiler. Project license is Apache-2.0 OR MIT.
 
-The optional `mlir` Cargo feature enables `mn emit-mlir FILE` for a bounded CPU subset. Existing CUDA and WebGPU workers are optional external device paths; C13 qualifies only strict-f64 CUDA on a named RTX 4050, while current WebGPU execution is blocked when Python `wgpu` is absent. See [C13 device verification](C13_BUILD_VERIFICATION.md), [toolchain setup](MLIR_TOOLCHAIN_MATRIX.md), and [supported MIR operations](MIR_TO_MLIR_LOWERING.md).
+The optional `mlir` Cargo feature enables `mn emit-mlir FILE` for a bounded CPU subset (requires LLVM/MLIR 19.1.7 tools on `PATH` for external verification/native builds). Existing CUDA and WebGPU workers are optional external device paths; see [toolchain setup](MLIR_TOOLCHAIN_MATRIX.md) and [CUDA worker notes](tools/cuda/README.md).
 
-Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in CPU_OPTIMIZATION_SPECIFICATION.md. C10 current CPU evidence is in C10_BUILD_VERIFICATION.md and C10_ACCEPTANCE_DECISION.md; PHASE_18_REPORT.md retains historical phase scope.
+Phase 18 native CPU optimization levels, strict floating-point defaults and the optional fused matmul contract are specified in `CPU_OPTIMIZATION_SPECIFICATION.md`. `PHASE_18_REPORT.md` retains historical phase scope.

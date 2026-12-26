@@ -1,16 +1,17 @@
-# PROGRESS — Mongolia (`.mn`) Universal Language
+# Mongolia-Lang v1.0 Autonomous Execution Progress (`feat/mn-audit-fixes-v1`)
 
-**Branch:** `feat/universal-mn-overnight`
+Base commit: `c9f3419` (audit docs on top of `0.4.0-dev.3` / `ddcfc08`)
 
-- [x] Stage 0: Repo audit, branch creation, `docs/ARCHITECTURE_RFC.md`, `docs/DECISIONS.md`, `PROGRESS.md`, `SKILL.md`, `AGENTS.md` addendum
-- [x] Stage 1: Dual-script formatter (`--to-mn` / `--to-en`), `|>` pipe, `BitSlice` (`match_bits`), exhaustive `Option`/`Result` match, `--error-format=json` (`universal_stage1` 5/5, `universal_cli` 2/2, `mn-core` lib 86/86, `mn-train` 99/99, clippy 0 warnings)
-- [x] Stage 2: `comptime` evaluator, `Allocator` & `@stack/@arena/@heap/@gpu/@ram`, `mn-verify` (`requires`/`ensures` + bounds-check elimination) (`universal_stage2` 4/4, `contracts` 3/3, `c11` 8/8, `mn-cli` 22/22, clippy 0 warnings)
-- [x] Stage 3: `mn-ffi` (`extern "C"`, C `.h`/`.c`, Wasm `.wit`/`.mjs`/`.wasm`, Python/Rust bridges, `mn bindgen`) (`interop` 4/4 via gcc/node/python3/rustc, `mn-cli` 22/22, clippy 0 warnings)
-- [x] Stage 4: `mn-cache` (SHA-256 HIR cache), `SIMD`/`f8_e4m3`/`i4`/`trit`, tile `kernel`, `@grad/@no_grad/@checkpoint/@freeze`, `Channel`/`spawn`, `std::ai::structured` (`cache` 2/2, `universal_stage4` 5/5, `mn-core` lib 86/86, `mn-cli` 22/22, clippy 0 warnings)
-- [x] Stage 5: 5 bilingual examples (`examples/universal/`), full `cargo test --workspace` & `cargo clippy`, `SKILL.md` finalization, `MORNING_REPORT.md` (456 passed, 0 failed, 35 ignored; clippy 0 warnings; EN/MN cache hit verified)
+## Phases
+- [DONE] Step 0: Branch `feat/mn-audit-fixes-v1` created from `origin/main` (`c9f3419`); `docs/audit/` verified intact.
+- [DONE][VERIFIED] Phase 0: SBOM synced (`check_sbom.py` EXIT=0, added `scripts/release/update_sbom.py`), `mn repl` persistent multi-line defs/lets fixed (EN+MN tests PASS), `.gitattributes` binary MNMF protection added + valid `data/rel_smoke.{mnmf,mn}` regenerated + 17 corrupted `data/*.mn` removed + `E_BINARY_MODEL` guard added, 256 historical root `.md` archived to `docs/archive/`, scratch `fact.mn`/`entry_test/`/`hello/` removed, `tools/cuda/README.md` & `README.md` fixed, Python `tests/` harness (`5 ok, 7 skipped, 0 errors`). Gate 0: `470 passed, 0 failed, 35 ignored`; `verify_docs.py` 5/5 PASS; `check_workflows.py` PASS.
+- [IN_PROGRESS] Phase 1: Real `End::Spawn` concurrency, real `kernel-ir` WGSL & CPU SIMD lowering, fast Rust VM (`fib(22)` < interp), N-D TIR & multi-param reverse-mode AD.
+- [PENDING] Phase 2: Self-host (`stage3_mn`) Universal syntax parity (all 10 `examples/universal/*.mn` + `energy.mn`), 3-way fixed point, cross-OS PAL.
+- [PENDING] Phase 3: CPU SIMD kernels, deterministic MLIR/LLVM lowering, Register JIT & AOT/JIT parity.
+- [PENDING] Phase 4: GPU capability contract, MNG3 persistent slab pool, full WGSL/CUDA emitters, OpenVINO SDK-less diagnostic.
+- [PENDING] Phase 5: Unified `mn ai` engine (Transformer, LoRA/rsLoRA/QLoRA, BitNet 1.58b, KV cache, Forward/k3 Reverse KL distillation, atomic MNMF resume, Ring-AllReduce DDP).
+- [PENDING] Phase 6: Unified `mn` CLI (`pkg`, `lint`, `doc`, `lsp`, `debug --dap`, `bench`, `ai`, `sbom`), multi-file LSP, JSON-RPC 2.0 DAP, pure-Rust Ed25519 signing, VS Code extension.
+- [PENDING] Phase 7: Reproducible build check, full verification suite, honest 50-area post-fix scorecard (`docs/audit/04_POST_FIX_GAP_SCORECARD.md`), Mongolian `MORNING_REPORT.md`.
 
-## Final Verified
-- `cargo test --workspace`: **456 passed; 0 failed; 35 ignored** (`mn-core`: 321, `mn-train`: 99, `mn-cli`: 22, `mn-ffi`: 4, `mn-lsp`: 4, `mn-verify`: 3, `mn-cache`: 3, `mn-backend-openvino`: 0)
-- `cargo clippy --workspace --all-targets -- -D warnings`: 0 errors / 0 warnings
-- `mn build --cache` EN/MN canonical SHA-256 parity: `cache miss` -> `cache hit` (`9b355ba3af6d80bb81ca7a8f3ae01a33597676584e3f98f030d291888a1cb7f2`, `entries=1 bytes=3014`)
-- Installed tools: `rustc 1.100.0`, `gcc`, `python3`, `node`
+## Next Action
+Execute Phase 1 core engine fixes (`End::Spawn`, `kernel.rs`, fast VM, `shape.rs`, `autodiff/tape.rs`).

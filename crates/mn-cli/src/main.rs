@@ -90,6 +90,214 @@ mod native;
 mod project;
 mod scaffold;
 
+fn check_not_mnmf(bytes: &[u8], lang: &str) -> Result<(), (u8, String)> {
+    if bytes.starts_with(b"MNMF") {
+        let msg = if lang == "mn" {
+            "E_BINARY_MODEL: энэ нь бинар MNMF checkpoint (.mnmf) байна; 'mn ai inspect' командаар шалгана уу"
+        } else {
+            "E_BINARY_MODEL: binary MNMF checkpoint (.mnmf); inspect with 'mn ai inspect'"
+        };
+        return Err((1, msg.to_owned()));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ReplSession {
+    defs: Vec<String>,
+    lets: Vec<String>,
+}
+
+impl ReplSession {
+    fn is_balanced(input: &str) -> bool {
+        let mut depth: i32 = 0;
+        let bytes = input.as_bytes();
+        let mut i = 0;
+        let mut in_str = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_str {
+                if b == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b == b'"' {
+                    in_str = false;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'"' {
+                in_str = true;
+            } else if b == b'{' || b == b'(' || b == b'[' {
+                depth += 1;
+            } else if b == b'}' || b == b')' || b == b']' {
+                depth -= 1;
+            }
+            i += 1;
+        }
+        !in_str && depth <= 0
+    }
+
+    fn is_top_level_def(trimmed: &str) -> bool {
+        [
+            "fn ",
+            "функц ",
+            "pub ",
+            "нийтийн ",
+            "struct ",
+            "бүтэц ",
+            "enum ",
+            "тоочилт ",
+            "trait ",
+            "шинж ",
+            "impl ",
+            "хэрэгжүүлэх ",
+            "import ",
+            "импорт ",
+            "comptime ",
+            "компиляцийн ",
+            "extern ",
+            "гадаад ",
+            "kernel ",
+            "цөм ",
+            "@",
+        ]
+        .iter()
+        .any(|p| trimmed.starts_with(p))
+    }
+
+    fn is_let_stmt(trimmed: &str) -> bool {
+        trimmed.starts_with("let ") || trimmed.starts_with("хувьсагч ")
+    }
+
+    fn is_main_def(trimmed: &str) -> bool {
+        trimmed.starts_with("fn main(")
+            || trimmed.starts_with("fn main ")
+            || trimmed.starts_with("функц main(")
+            || trimmed.starts_with("функц main ")
+    }
+
+    fn run_source(source: &str) -> Result<String, frontend::Error> {
+        let prog = frontend::parse(source)?;
+        let checked = engine::validate(&prog)?;
+        checked.run()
+    }
+
+    fn eval_line(&mut self, raw: &str, lang: &str) {
+        use std::io::Write as _;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let defs_src = self.defs.join("\n");
+        let lets_src = self.lets.join("\n");
+        let baseline = if self.lets.is_empty() {
+            String::new()
+        } else {
+            Self::run_source(&format!("{defs_src}\nfn main() {{\n{lets_src}\n}}"))
+                .unwrap_or_default()
+        };
+        if Self::is_top_level_def(trimmed) {
+            let candidate = if Self::is_main_def(trimmed) {
+                format!("{defs_src}\n{trimmed}")
+            } else {
+                format!("{defs_src}\n{trimmed}\nfn main() {{\n{lets_src}\n}}")
+            };
+            match frontend::parse(&candidate).and_then(|p| engine::validate(&p).map(|_| ())) {
+                Ok(()) => {
+                    if Self::is_main_def(trimmed) {
+                        if let Ok(out) = Self::run_source(&candidate) {
+                            print!("{out}");
+                            let _ = std::io::stdout().flush();
+                        }
+                    } else {
+                        self.defs.push(trimmed.to_owned());
+                    }
+                }
+                Err(e) => eprintln!(
+                    "{} {}",
+                    e.code,
+                    mn_core::diagnostics::render_detail(&e, lang)
+                ),
+            }
+            return;
+        }
+        if Self::is_let_stmt(trimmed) {
+            let stmt = if trimmed.ends_with(';') || trimmed.ends_with('}') {
+                trimmed.to_owned()
+            } else {
+                format!("{trimmed};")
+            };
+            let candidate = format!("{defs_src}\nfn main() {{\n{lets_src}\n{stmt}\n}}");
+            match Self::run_source(&candidate) {
+                Ok(out) => {
+                    let delta = out.strip_prefix(&baseline).unwrap_or(&out);
+                    print!("{delta}");
+                    let _ = std::io::stdout().flush();
+                    self.lets.push(stmt);
+                }
+                Err(e) => eprintln!(
+                    "{} {}",
+                    e.code,
+                    mn_core::diagnostics::render_detail(&e, lang)
+                ),
+            }
+            return;
+        }
+        let stmt_form = if trimmed.ends_with(';') || trimmed.ends_with('}') {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed};")
+        };
+        let is_print_stmt = trimmed.starts_with("print(")
+            || trimmed.starts_with("хэвлэх(")
+            || trimmed.starts_with("хэвлэ(")
+            || trimmed.starts_with("if ")
+            || trimmed.starts_with("хэрэв ")
+            || trimmed.starts_with("while ")
+            || trimmed.starts_with("зуур ")
+            || trimmed.starts_with("for ")
+            || trimmed.starts_with("бүр ")
+            || trimmed.starts_with("loop ")
+            || trimmed.starts_with("давтах ")
+            || trimmed.starts_with("spawn ")
+            || trimmed.starts_with("ажил ");
+        let candidate = if is_print_stmt {
+            format!("{defs_src}\nfn main() {{\n{lets_src}\n{stmt_form}\n}}")
+        } else {
+            let expr = trimmed.strip_suffix(';').unwrap_or(trimmed).trim();
+            format!("{defs_src}\nfn main() {{\n{lets_src}\nprint({expr});\n}}")
+        };
+        let result = Self::run_source(&candidate).or_else(|first_err| {
+            if !is_print_stmt {
+                Self::run_source(&format!("{defs_src}\nfn main() {{\n{lets_src}\n{stmt_form}\n}}"))
+                    .map_err(|_| first_err)
+            } else {
+                Err(first_err)
+            }
+        });
+        match result {
+            Ok(out) => {
+                let delta = out.strip_prefix(&baseline).unwrap_or(&out);
+                print!("{delta}");
+                let _ = std::io::stdout().flush();
+            }
+            Err(e) => eprintln!(
+                "{} {}",
+                e.code,
+                mn_core::diagnostics::render_detail(&e, lang)
+            ),
+        }
+    }
+}
+
 fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
     execute_with_root(args, None)
 }
@@ -428,6 +636,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             if bytes.len() > frontend::MAX_SOURCE_BYTES {
                 return Err((1, "E_LIMIT: source exceeds 1 MiB limit".into()));
             }
+            check_not_mnmf(&bytes, &lang)?;
             let source = String::from_utf8(bytes).map_err(|e| {
                 (
                     1,
@@ -755,90 +964,32 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             use std::io::{BufRead, Write as _};
             let stdin = std::io::stdin();
             let mut lines = stdin.lock().lines();
-            let mut defs = String::new();
+            let mut session = ReplSession::default();
+            let mut buf = String::new();
             loop {
-                eprint!("> ");
+                eprint!("{}", if buf.is_empty() { "> " } else { "... " });
                 let _ = std::io::stderr().flush();
-                let Some(line) = lines.next() else { break };
+                let Some(line) = lines.next() else {
+                    if !buf.trim().is_empty() {
+                        session.eval_line(&buf, &lang);
+                    }
+                    break;
+                };
                 let Ok(line) = line else { break };
                 let trimmed = line.trim();
-                if trimmed == ".quit" || trimmed == ".exit" {
+                if buf.is_empty() && (trimmed == ".quit" || trimmed == ".exit") {
                     break;
                 }
-                if trimmed.is_empty() {
+                if buf.is_empty() && trimmed.is_empty() {
                     continue;
                 }
-                // function definitions accumulate; statements become print in main
-                let candidate = if trimmed.starts_with("fn ")
-                    || trimmed.starts_with("функц ")
-                    || trimmed.starts_with("struct ")
-                    || trimmed.starts_with("бүтэц ")
-                    || trimmed.starts_with("enum ")
-                    || trimmed.starts_with("тоочилт ")
-                    || trimmed.starts_with("trait ")
-                    || trimmed.starts_with("шинж ")
-                    || trimmed.starts_with("impl ")
-                    || trimmed.starts_with("хэрэгжүүлэх ")
-                    || trimmed.starts_with("import ")
-                    || trimmed.starts_with("импорт ")
-                {
-                    format!("{} \n{}", defs, trimmed)
-                } else if trimmed.starts_with("let ")
-                    || trimmed.starts_with("хувьсагч ")
-                    || trimmed.starts_with("print(")
-                    || trimmed.starts_with("хэвлэх(")
-                {
-                    format!("{} fn main() {{ {} }}", defs, trimmed)
-                } else {
-                    format!("{} fn main() {{ print({}); }}", defs, trimmed)
-                };
-                let parsed = frontend::parse(&candidate);
-                let checked_res = match &parsed {
-                    Ok(prog) => engine::validate(prog).map_err(|e| e.clone()),
-                    Err(e) => Err(e.clone()),
-                };
-                match checked_res {
-                    Ok(checked) => {
-                        match checked.run() {
-                            Ok(out) => {
-                                print!("{out}");
-                                let _ = std::io::stdout().flush();
-                            }
-                            Err(e) => eprintln!(
-                                "{} {}",
-                                e.code,
-                                mn_core::diagnostics::render_detail(&e, &lang)
-                            ),
-                        }
-                        if candidate != format!("{} fn main() {{ {} }}", defs, trimmed)
-                            && !trimmed.starts_with("let ")
-                            && !trimmed.starts_with("хувьсагч ")
-                            && !trimmed.starts_with("print(")
-                            && !trimmed.starts_with("хэвлэх(")
-                        {
-                            // definition-only input: keep defs
-                            if trimmed.starts_with("fn ")
-                                || trimmed.starts_with("функц ")
-                                || trimmed.starts_with("struct ")
-                                || trimmed.starts_with("бүтэц ")
-                                || trimmed.starts_with("enum ")
-                                || trimmed.starts_with("тоочилт ")
-                                || trimmed.starts_with("trait ")
-                                || trimmed.starts_with("шинж ")
-                                || trimmed.starts_with("impl ")
-                                || trimmed.starts_with("хэрэгжүүлэх ")
-                                || trimmed.starts_with("import ")
-                                || trimmed.starts_with("импорт ")
-                            {
-                                defs = format!("{} \n{}", defs, trimmed);
-                            }
-                        }
-                    }
-                    Err(e) => eprintln!(
-                        "{} {}",
-                        e.code,
-                        mn_core::diagnostics::render_detail(&e, &lang)
-                    ),
+                if !buf.is_empty() {
+                    buf.push('\n');
+                }
+                buf.push_str(&line);
+                if ReplSession::is_balanced(&buf) {
+                    session.eval_line(&buf, &lang);
+                    buf.clear();
                 }
             }
             Ok(())
@@ -916,6 +1067,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 };
                 return Err((1, format!("E_LIMIT: {detail}")));
             }
+            check_not_mnmf(&bytes, &lang)?;
             let source = String::from_utf8(bytes).map_err(|e| {
                 let offset = e.utf8_error().valid_up_to();
                 let message = if lang == "mn" {

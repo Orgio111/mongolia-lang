@@ -11,4 +11,6 @@
 *.json text eol=lf
 release/third-party/** -text
 fuzz/seeds/bytecode/** -text
+*.mnmf -text
+data/*.mn -text
 verification/recovery/*.log whitespace=-blank-at-eof
