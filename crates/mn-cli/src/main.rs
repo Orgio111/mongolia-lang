@@ -346,9 +346,15 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
         }
     }
     let mut vm = false;
+    let mut jit = false;
     let mut cuda = false;
     let mut webgpu = false;
     if args.first().is_some_and(|a| a == "run") {
+        if let Some(i) = args.iter().position(|a| a == "--jit") {
+            args.remove(i);
+            jit = true;
+            vm = true;
+        }
         if let Some(i) = args.iter().position(|a| a == "--backend") {
             vm = match args.get(i + 1).and_then(|v| v.to_str()) {
                 Some("webgpu") => {
@@ -359,12 +365,16 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     cuda = true;
                     true
                 }
+                Some("jit") => {
+                    jit = true;
+                    true
+                }
                 Some("vm") => true,
                 Some("interpreter") => false,
                 _ => {
                     return Err((
                         2,
-                        "--backend requires vm, cuda, webgpu or interpreter".into(),
+                        "--backend requires vm, jit, cuda, webgpu or interpreter".into(),
                     ))
                 }
             };
@@ -392,7 +402,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             use_cache = true;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|cuda|webgpu] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|jit|cuda|webgpu] [--jit] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
     mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
@@ -1198,6 +1208,11 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                             ));
                         }
                         image.run_cuda(&path)
+                    } else if jit {
+                        image
+                            .execute_jit(mn_core::engine::machine::Limits::default())
+                            .map(|(out, _, _)| out)
+                            .map_err(|t| t.error)
                     } else {
                         image.run()
                     }

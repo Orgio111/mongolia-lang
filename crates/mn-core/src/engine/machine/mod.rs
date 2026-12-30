@@ -6,10 +6,12 @@ mod codec;
 #[cfg(all(unix, target_endian = "little"))]
 pub(super) mod cuda;
 mod execute;
+mod jit;
 mod lower;
 #[cfg(feature = "mlir")]
-mod mlir;
+pub mod mlir;
 pub use execute::{Limits, Statistics, Trap};
+pub use jit::JitMode;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ITEMS: usize = 250_000;
 
