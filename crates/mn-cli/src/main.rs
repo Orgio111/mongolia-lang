@@ -587,7 +587,126 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     }
                     Ok(())
                 }
-                _ => Err((2, usage.to_owned())),
+                _ => {
+                    let strs: Vec<String> = args[1..]
+                        .iter()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect();
+                    let forwarded = if sub == "train"
+                        && strs.iter().any(|s| s == "--model" || s == "--data" || s == "--out")
+                    {
+                        let mut data = None;
+                        let mut out = None;
+                        let mut steps = "20".to_string();
+                        let mut rate = "0.03".to_string();
+                        let mut seed = "42".to_string();
+                        let mut model_kind = "transformer".to_string();
+                        let mut i = 1usize;
+                        while i < strs.len() {
+                            match strs[i].as_str() {
+                                "--model" if i + 1 < strs.len() => {
+                                    model_kind = strs[i + 1].clone();
+                                    i += 2;
+                                }
+                                "--data" if i + 1 < strs.len() => {
+                                    data = Some(strs[i + 1].clone());
+                                    i += 2;
+                                }
+                                "--out" if i + 1 < strs.len() => {
+                                    out = Some(strs[i + 1].clone());
+                                    i += 2;
+                                }
+                                "--steps" if i + 1 < strs.len() => {
+                                    steps = strs[i + 1].clone();
+                                    i += 2;
+                                }
+                                "--rate" if i + 1 < strs.len() => {
+                                    rate = strs[i + 1].clone();
+                                    i += 2;
+                                }
+                                "--seed" if i + 1 < strs.len() => {
+                                    seed = strs[i + 1].clone();
+                                    i += 2;
+                                }
+                                other => {
+                                    return Err((2, format!("unknown mn ai train option {other}")));
+                                }
+                            }
+                        }
+                        let (Some(d), Some(o)) = (data, out) else {
+                            return Err((
+                                2,
+                                "mn ai train requires --data PATH --out PATH".into(),
+                            ));
+                        };
+                        match model_kind.as_str() {
+                            "transformer" => vec![
+                                "transformer-train".into(),
+                                d,
+                                o,
+                                "--steps".into(),
+                                steps,
+                                "--rate".into(),
+                                rate,
+                                "--seed".into(),
+                                seed,
+                            ],
+                            "nano" => vec![
+                                "nano-train".into(),
+                                d,
+                                o,
+                                "--steps".into(),
+                                steps,
+                                "--rate".into(),
+                                rate,
+                                "--seed".into(),
+                                seed,
+                                "--size".into(),
+                                "tiny".into(),
+                            ],
+                            "linear" => vec![
+                                "train".into(),
+                                d,
+                                o,
+                                "--steps".into(),
+                                steps,
+                                "--rate".into(),
+                                rate,
+                                "--seed".into(),
+                                seed,
+                            ],
+                            other => {
+                                return Err((2, format!("unknown --model {other} (transformer|nano|linear)")));
+                            }
+                        }
+                    } else if sub == "infer" && strs.len() >= 2 {
+                        let mut v = vec!["transformer-generate".to_string()];
+                        v.extend_from_slice(&strs[1..]);
+                        v
+                    } else if sub == "eval" && strs.len() == 3 {
+                        // Auto-detect transformer MNMF checkpoints for `mn ai eval`.
+                        let is_tf = fs::read(&strs[1])
+                            .ok()
+                            .and_then(|b| {
+                                mn_core::model_format::read_model(
+                                    &b,
+                                    &[mn_train::atomic_ckpt::ARCH_TRANSFORMER_V1],
+                                )
+                                .ok()
+                            })
+                            .is_some();
+                        if is_tf {
+                            vec!["transformer-eval".into(), strs[1].clone(), strs[2].clone()]
+                        } else {
+                            strs
+                        }
+                    } else {
+                        strs
+                    };
+                    let msg = mn_train::run_cli(&forwarded)?;
+                    writeln!(std::io::stdout(), "{msg}").map_err(|e| (2, e.to_string()))?;
+                    Ok(())
+                }
             }
         }
         "init" if args.len() <= 2 => {

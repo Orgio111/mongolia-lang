@@ -122,7 +122,7 @@ fn compile_image(m: &Module<Inst>) -> Option<JitImage> {
             block_starts[bi] = code.len();
             let mut stack: Vec<(usize, RegKind)> = Vec::new();
             let mut reg_cursor = g_locals;
-            let mut alloc = |k: RegKind, stk: &mut Vec<(usize, RegKind)>, cur: &mut usize, mx: &mut usize| {
+            let alloc = |k: RegKind, stk: &mut Vec<(usize, RegKind)>, cur: &mut usize, mx: &mut usize| {
                 let r = *cur;
                 *cur += 1;
                 if *cur > *mx {

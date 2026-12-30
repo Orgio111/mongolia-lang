@@ -303,3 +303,90 @@ fn mnmf_files_pass_inspect_and_are_rejected_as_source() {
     }
     assert!(count >= 3, "expected at least 3 valid MNMF files in data/, found {count}");
 }
+
+#[test]
+fn unified_mn_ai_subcommands_end_to_end() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mn-ai-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let corpus = root.join("data/tiny_test.txt");
+    let tf_ckpt = dir.join("tf.mnmf");
+    let nano_ckpt = dir.join("nano.mnmf");
+    let quant_out = dir.join("nano_q.mnmf");
+    let distill_data = dir.join("distill.txt");
+    let distill_out = dir.join("distill.mnmf");
+    fs::write(&distill_data, "01010\n1111\n").unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mn"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let t = run(&[
+        "ai",
+        "train",
+        "--model",
+        "transformer",
+        "--data",
+        corpus.to_str().unwrap(),
+        "--steps",
+        "8",
+        "--out",
+        tf_ckpt.to_str().unwrap(),
+    ]);
+    assert!(t.status.success(), "train failed: {}", String::from_utf8_lossy(&t.stderr));
+    assert!(String::from_utf8_lossy(&t.stdout).contains("model=transformer"));
+
+    let e = run(&["ai", "eval", tf_ckpt.to_str().unwrap(), corpus.to_str().unwrap()]);
+    assert!(e.status.success(), "eval failed: {}", String::from_utf8_lossy(&e.stderr));
+    assert!(String::from_utf8_lossy(&e.stdout).contains("loss="));
+
+    let g = run(&["ai", "infer", tf_ckpt.to_str().unwrap(), "he", "--bytes", "4"]);
+    assert!(g.status.success(), "infer failed: {}", String::from_utf8_lossy(&g.stderr));
+    assert!(!g.stdout.is_empty());
+
+    let nt = run(&[
+        "ai",
+        "nexus-train",
+        corpus.to_str().unwrap(),
+        nano_ckpt.to_str().unwrap(),
+        "--steps",
+        "1",
+    ]);
+    assert!(nt.status.success(), "nexus train failed: {}", String::from_utf8_lossy(&nt.stderr));
+
+    let q = run(&[
+        "ai",
+        "quantize",
+        nano_ckpt.to_str().unwrap(),
+        quant_out.to_str().unwrap(),
+        "--scheme",
+        "int8",
+    ]);
+    assert!(q.status.success(), "quantize failed: {}", String::from_utf8_lossy(&q.stderr));
+
+    let d = run(&[
+        "ai",
+        "distill",
+        "train",
+        distill_data.to_str().unwrap(),
+        "2",
+        distill_out.to_str().unwrap(),
+    ]);
+    assert!(d.status.success(), "distill failed: {}", String::from_utf8_lossy(&d.stderr));
+
+    let b = run(&["ai", "bench", "--json"]);
+    assert!(b.status.success(), "bench failed: {}", String::from_utf8_lossy(&b.stderr));
+    let bs = String::from_utf8_lossy(&b.stdout);
+    assert!(bs.contains("gemm_64_simd_ms") && bs.contains("bitnet_compression_vs_fp32"), "{bs}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
