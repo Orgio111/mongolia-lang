@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mn-0.4.0-dev.3-cargo",
-  "documentNamespace": "urn:mn:spdx:827106cbb63acca6ed3781eae6c6af74bd308ceed36a3ba689085d72aefc613d",
+  "documentNamespace": "urn:mn:spdx:9ff5efa184f516ef87a6dfe0ecac75675f230da3fcaac508f538002ba678d645",
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -486,6 +486,11 @@
       "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-ffi-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-lsp-0.4.0-dev.3"
     },
     {
       "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",

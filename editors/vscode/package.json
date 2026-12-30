@@ -1,0 +1,62 @@
+{
+  "name": "mongolia-lang",
+  "displayName": "Mongolia Programming Language (.mn)",
+  "description": "Bilingual Mongolian Cyrillic & English language support, LSP, and DAP debugger for Mongolia (.mn)",
+  "version": "1.0.0",
+  "publisher": "Orgio111",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Programming Languages", "Debuggers"],
+  "activationEvents": ["onLanguage:mongolia"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "mongolia",
+        "aliases": ["Mongolia", "mongolia", "Монгол хэл"],
+        "extensions": [".mn"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mongolia",
+        "scopeName": "source.mongolia",
+        "path": "./syntaxes/mongolia.tmLanguage.json"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "mongolia-dap",
+        "label": "Mongolia DAP Debugger",
+        "languages": ["mongolia"],
+        "program": "mn",
+        "args": ["debug", "--dap"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Absolute path to the .mn entry file",
+                "default": "${file}"
+              }
+            }
+          }
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Mongolia",
+      "properties": {
+        "mongolia.compilerPath": {
+          "type": "string",
+          "default": "mn",
+          "description": "Path to the mn CLI executable (supports mn lsp and mn debug --dap)"
+        }
+      }
+    }
+  }
+}

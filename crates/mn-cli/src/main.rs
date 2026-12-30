@@ -1,4 +1,9 @@
 #![forbid(unsafe_code)]
+mod bench;
+mod docgen;
+mod lint;
+mod pkg;
+mod sbom_cmd;
 use mn_core::{engine, frontend};
 use std::{
     env,
@@ -302,6 +307,64 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
     execute_with_root(args, None)
 }
 fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8, String)> {
+    if let Some(first) = args.first().and_then(|a| a.to_str()) {
+        if matches!(first, "pkg" | "lint" | "doc" | "lsp" | "debug" | "bench" | "sbom") {
+            let rest: Vec<String> = args[1..]
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            return match first {
+                "pkg" => pkg::run(&rest),
+                "lint" => lint::run(&rest),
+                "doc" => docgen::run(&rest),
+                "bench" => bench::run(&rest),
+                "sbom" => sbom_cmd::run(&rest),
+                "lsp" => {
+                    if rest.iter().any(|a| a == "--help" || a == "-h") {
+                        let _ = writeln!(std::io::stdout(), "mn lsp [--stdio] [--help] [--version]");
+                        Ok(())
+                    } else if rest.iter().any(|a| a == "--version") {
+                        let _ = writeln!(std::io::stdout(), "mn-lsp {}", env!("CARGO_PKG_VERSION"));
+                        Ok(())
+                    } else {
+                        mn_lsp::lsp::run_stdio().map_err(|e| (1, e.to_string()))
+                    }
+                }
+                "debug" => match rest.first().map(String::as_str) {
+                    Some("--help") | Some("-h") | None => {
+                        let _ = writeln!(std::io::stdout(), "mn debug --dap | mn debug FILE");
+                        Ok(())
+                    }
+                    Some("--dap") => mn_lsp::dap::run_stdio().map_err(|e| (1, e)),
+                    Some(file) => {
+                        let src = fs::read_to_string(file).map_err(|e| (1, e.to_string()))?;
+                        let image = frontend::parse(&src)
+                            .and_then(|p| engine::validate(&p)?.mir()?.compile(false))
+                            .map_err(|e| (1, format!("{} {}", e.code, e.detail)))?;
+                        let (out, _) = image
+                            .execute_traced_locals(Default::default(), |f, b, i, span, locals| {
+                                let line = src
+                                    .get(..span.start.min(src.len()))
+                                    .unwrap_or("")
+                                    .bytes()
+                                    .filter(|&x| x == b'\n')
+                                    .count()
+                                    + 1;
+                                let _ = writeln!(
+                                    std::io::stderr(),
+                                    "fn#{f} block#{b} pc={i} line={line} locals={}",
+                                    locals.len()
+                                );
+                            })
+                            .map_err(|e| (1, format!("{} {}", e.error.code, e.error.detail)))?;
+                        let _ = std::io::stdout().write_all(out.as_bytes());
+                        Ok(())
+                    }
+                },
+                _ => unreachable!(),
+            };
+        }
+    }
     let mut args = args;
     let mut error_format_json = false;
     if let Some(i) = args.iter().position(|a| {
@@ -402,8 +465,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             use_cache = true;
         }
     }
-    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|jit|cuda|webgpu] [--jit] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY
-    mn hardware [--json]\nmn ai hardware [--json]\nmn ai devices\nmn ai inspect MODEL.mn\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn repl\nmn --help\nmn --version\nOther commands are not implemented.");
+    let usage = concat!("Mongolia ", env!("CARGO_PKG_VERSION"), "\nmn run FILE [--backend interpreter|vm|jit|cuda|webgpu] [--jit] [--lang en|mn] (VM accepts --no-opt)\nmn build FILE_OR_DIRECTORY [--no-opt] (verified bytecode)\nmn compile FILE [--no-opt]\nmn bootstrap FILE_OR_DIRECTORY [--root DIR] [-- ARGS...]\nmn exec FILE.mnbc\nmn verify FILE.mnbc\nmn disasm FILE.mnbc\nmn check FILE [--lang en|mn]\nmn test DIRECTORY\nmn hardware [--json]\nmn ai <train|eval|infer|quantize|distill|bench|hardware|devices|inspect|...>\nmn pkg <init|add|remove|update|lock|tree|verify|audit|keygen|sign|verify-sig>\nmn lint FILE_OR_DIR [--format=text|json] [--deny-warnings]\nmn doc FILE_OR_DIR [--format=md|html] [-o OUT_DIR]\nmn lsp [--stdio]\nmn debug --dap | FILE\nmn bench FILE [--runs N] [--warmup N] [--backend interpreter|vm|jit] [--format=text|json|md]\nmn sbom [--verify] [--output PATH] [--cyclonedx PATH]\nmn init [DIRECTORY]\nmn fmt FILE [--check|--to-mn|--to-en|--stdout]\nmn verify-contracts FILE [--error-format=json] [--lang en|mn]\nmn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]\nmn cache hash FILE | status [DIR] | clear [DIR]\nmn kernel-ir FILE\nmn repl\nmn --help\nmn --version");
     #[cfg(feature = "mlir")]
     let usage = &*format!("{usage}\nmn emit-mlir FILE (verified MLIR 19.1.7)");
     #[cfg(all(feature = "mlir", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]

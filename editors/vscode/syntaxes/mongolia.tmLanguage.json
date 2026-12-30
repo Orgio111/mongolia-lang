@@ -1,0 +1,78 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Mongolia",
+  "scopeName": "source.mongolia",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#attributes" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#operators" },
+    { "include": "#constants" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.documentation.mongolia", "match": "///.*$" },
+        { "name": "comment.line.double-slash.mongolia", "match": "//.*$" },
+        { "name": "comment.block.mongolia", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.mongolia",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.mongolia", "match": "\\\\." }
+      ]
+    },
+    "attributes": {
+      "name": "meta.annotation.mongolia",
+      "match": "@(?:tile|grad|no_grad|checkpoint|freeze|stack|arena|heap|хавтан|уламжлал|уламжлалгүй|цэг_хадгалах|царцаах|стек|талбар|овоолго|овоо)\\b"
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.mongolia", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.binary.mongolia", "match": "\\b0[bB][01_]+\\b" },
+        { "name": "constant.numeric.float.mongolia", "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*\\b" },
+        { "name": "constant.numeric.integer.mongolia", "match": "\\b[0-9][0-9_]*\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.mongolia",
+          "match": "(?<![\\p{L}\\p{N}_])(?:fn|let|mut|const|if|else|loop|while|for|in|return|break|continue|struct|enum|trait|impl|import|module|as|move|pub|print|match|match_bits|requires|ensures|comptime|kernel|extern|spawn|grad|jvp|vjp|функц|хувьсагч|өөрчлөгдөх|тогтмол|хэрэв|үгүйбол|давтах|зуур|бүр|дотор|буцаах|зогсох|үргэлжлэх|бүтэц|тоочилт|шинж|хэрэгжүүлэх|импорт|модуль|гэж|шилжүүлэх|нийтийн|хэвлэх|хэвлэ|тохируулах|тааруулах|бит_тааруулах|шаардана|батална|компиляцийн|цөм|гадаад|ажил|уламжлал|шүргэгч|хосшүргэгч)(?![\\p{L}\\p{N}_])"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.mongolia",
+          "match": "(?<![\\p{L}\\p{N}_])(?:Tensor|BitSlice|Channel|Allocator|SIMD|Result|Option|Array|Vec|Map|Set|i4|i8|i16|i32|i64|u8|u16|u32|u64|f8_e4m3|f16|f32|f64|bf16|trit|bool|string|unit|Тензор|БитЗүсмэл|Суваг|Хуваарилагч|СИМД|ҮрДүн|Сонголт|бүхэл4|бүхэл8|бүхэл16|бүхэл32|бүхэл64|бүхэл8у|бүхэл16у|бүхэл32у|бүхэл64у|бодит8|бодит16|бодит32|бодит64|бф16|трит|логик|мөр)(?![\\p{L}\\p{N}_])"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.pipe.mongolia", "match": "\\|>" },
+        { "name": "keyword.operator.bitslice.mongolia", "match": "<<|>>" },
+        { "name": "keyword.operator.arrow.mongolia", "match": "->|=>|::" },
+        { "name": "keyword.operator.comparison.mongolia", "match": "<=|>=|==|!=|<|>" },
+        { "name": "keyword.operator.logical.mongolia", "match": "&&|\\|\\||!" },
+        { "name": "keyword.operator.arithmetic.mongolia", "match": "[+\\-*/@=]" }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.mongolia",
+          "match": "(?<![\\p{L}\\p{N}_])(?:true|false|Ok|Err|Some|None|үнэн|худал|Ок|Алдаа|Байгаа|Хоосон)(?![\\p{L}\\p{N}_])"
+        }
+      ]
+    }
+  }
+}
