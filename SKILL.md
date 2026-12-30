@@ -45,7 +45,7 @@ This guide enables AI coding agents to write, verify, format, bind, cache, and r
 
 ## Verified CLI Commands
 ```bash
-mn run FILE --backend interpreter|vm [--lang en|mn]
+mn run FILE --backend interpreter|vm|jit [--jit] [--lang en|mn]
 mn check FILE [--error-format=json] [--lang en|mn]
 mn fmt FILE [--to-mn|--to-en] [--check] [--stdout]
 mn verify-contracts FILE [--error-format=json] [--lang en|mn]
@@ -53,6 +53,15 @@ mn bindgen FILE [--c|--wit|--wasm|--python|--rust|--all] [-o OUT_DIR]
 mn build FILE --cache
 mn cache hash FILE | status [DIR] | clear [DIR]
 mn kernel-ir FILE
+mn ai train|eval|infer|quantize|distill|bench|hardware|devices|inspect
+mn pkg init|add|remove|update|lock|tree|verify|audit|keygen|sign|verify-sig
+mn lint FILE_OR_DIR [--format=text|json] [--deny-warnings]
+mn doc FILE_OR_DIR [--format=md|html] [-o OUT_DIR]
+mn lsp [--stdio]
+mn debug --dap | FILE
+mn bench FILE [--runs N] [--warmup N] [--backend interpreter|vm|jit] [--format=text|json|md]
+mn sbom [--verify] [--output PATH] [--cyclonedx PATH]
+mn repl
 ```
 
 ## Runnable Bilingual Examples
