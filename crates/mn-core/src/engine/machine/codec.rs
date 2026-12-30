@@ -273,10 +273,9 @@ pub(super) fn format_version(m: &Module<Inst>) -> u8 {
                     Some(
                         SetAt | Append | Slice | FileExists | RemoveFile | MakeDir | MonotonicNs
                         | UnixMs | OsRandom | BitExtract | BitSliceTail | MemStack | MemArena
-                        | MemHeap | MemGpu | MemRam | MemAllocVec | SimdSplat4 | SimdVec4
-                        | SimdDot | SimdSum | SimdFma | ChanNew | ChanSend | ChanRecv
-                        | ChanClose | JsonValidate | JsonGetI64 | JsonGetStr | AiRenderPrompt
-                        | StopGrad,
+                        | MemHeap | MemGpu | MemRam | MemAllocVec | SimdSplat4 | SimdVec4 | SimdDot
+                        | SimdSum | SimdFma | ChanNew | ChanSend | ChanRecv | ChanClose
+                        | JsonValidate | JsonGetI64 | JsonGetStr | AiRenderPrompt | StopGrad,
                     ) => 18,
                     _ => 1,
                 });
@@ -601,7 +600,9 @@ impl Executable {
             return Err(invalid("MNBC 17 requires a host file IO primitive"));
         }
         if version == 18 && required < 18 {
-            return Err(invalid("MNBC 18 requires a universal or self-host runtime primitive"));
+            return Err(invalid(
+                "MNBC 18 requires a universal or self-host runtime primitive",
+            ));
         }
         if version == 19 && required < 19 {
             return Err(invalid("MNBC 19 requires a spawn concurrency primitive"));

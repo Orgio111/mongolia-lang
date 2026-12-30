@@ -12,7 +12,9 @@ fn run() -> Result<(), String> {
         Some("--dap") => return mn_lsp::dap::run_stdio(),
         _ => {}
     }
-    let path = args.first().ok_or("usage: mn-debug --dap | mn-debug FILE")?;
+    let path = args
+        .first()
+        .ok_or("usage: mn-debug --dap | mn-debug FILE")?;
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let image = frontend::parse(&src)
         .and_then(|p| engine::validate(&p)?.mir()?.compile(false))

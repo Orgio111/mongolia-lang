@@ -397,12 +397,13 @@ impl Parser {
         Ok(n)
     }
     fn dimension(&mut self) -> Result<usize, Error> {
-        self.comptime_usize(1, 1_000_000, "E_SHAPE").map_err(|mut e| {
-            if e.code == "E_COMPTIME" && e.detail.starts_with("non-comptime identifier") {
-                e.code = "E_SHAPE";
-            }
-            e
-        })
+        self.comptime_usize(1, 1_000_000, "E_SHAPE")
+            .map_err(|mut e| {
+                if e.code == "E_COMPTIME" && e.detail.starts_with("non-comptime identifier") {
+                    e.code = "E_SHAPE";
+                }
+                e
+            })
     }
     #[inline(never)]
     fn parse_contracts(&mut self) -> Result<super::Contracts, Error> {
@@ -596,7 +597,14 @@ impl Parser {
             let val = self.comptime.eval_expr(&x)?;
             self.comptime.vars.insert(name.clone(), val.clone());
             self.local_shadow.push(name.clone());
-            Stmt::Let(name, ty, val.into_expr(Span { start, end: x.span.end }))
+            Stmt::Let(
+                name,
+                ty,
+                val.into_expr(Span {
+                    start,
+                    end: x.span.end,
+                }),
+            )
         } else if self.word("let") {
             let placement = if self.current().kind == TokenKind::Symbol('@') {
                 Some(self.parse_placement_tag()?)
@@ -845,9 +853,9 @@ impl Parser {
                     let tok = self.bump();
                     match tok.kind {
                         TokenKind::Number(num) => {
-                            let value = num.parse::<i64>().map_err(|_| {
-                                error(tok.span, "E_NUMBER", "invalid bit literal")
-                            })?;
+                            let value = num
+                                .parse::<i64>()
+                                .map_err(|_| error(tok.span, "E_NUMBER", "invalid bit literal"))?;
                             self.expect(':')?;
                             let wtok = self.bump();
                             let TokenKind::Number(ws) = wtok.kind else {
@@ -887,11 +895,7 @@ impl Parser {
                             }
                         }
                         _ => {
-                            return Err(error(
-                                tok.span,
-                                "E_PARSE",
-                                "expected bit pattern segment",
-                            ))
+                            return Err(error(tok.span, "E_PARSE", "expected bit pattern segment"))
                         }
                     }
                     if !self.symbol(',') {
@@ -1042,7 +1046,11 @@ impl Parser {
                     format!("unknown memory placement '@{w}'"),
                 )),
             },
-            _ => Err(error(tok.span, "E_ALLOCATOR", "expected placement name after '@'")),
+            _ => Err(error(
+                tok.span,
+                "E_ALLOCATOR",
+                "expected placement name after '@'",
+            )),
         }
     }
     #[inline(never)]
@@ -1542,7 +1550,9 @@ impl Parser {
                 TokenKind::Word(w) => match w.as_str() {
                     "grad" | "уламжлал" => ad_attr = Some(super::AdAttr::Grad),
                     "no_grad" | "уламжлалгүй" => ad_attr = Some(super::AdAttr::NoGrad),
-                    "checkpoint" | "цэг_хадгалах" => ad_attr = Some(super::AdAttr::Checkpoint),
+                    "checkpoint" | "цэг_хадгалах" => {
+                        ad_attr = Some(super::AdAttr::Checkpoint)
+                    }
                     "freeze" | "царцаах" => ad_attr = Some(super::AdAttr::Freeze),
                     "tile" | "хавтан" => {
                         self.expect('(')?;
@@ -1560,7 +1570,13 @@ impl Parser {
                         ))
                     }
                 },
-                _ => return Err(error(tok.span, "E_PARSE", "expected decorator name after '@'")),
+                _ => {
+                    return Err(error(
+                        tok.span,
+                        "E_PARSE",
+                        "expected decorator name after '@'",
+                    ))
+                }
             }
         }
         Ok((ad_attr, kernel_tile))

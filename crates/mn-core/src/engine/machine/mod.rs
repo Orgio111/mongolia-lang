@@ -258,10 +258,58 @@ fn verify<T: Instruction>(
     for (fi, f) in m.functions.iter().enumerate() {
         for ty in f.params.iter().chain([&f.result]) {
             checker::validate_type(ty, &Span::default())?;
+            crate::engine::verifiers::verify_tensor_type(ty, crate::engine::MAX_ELEMENTS)?;
         }
         if f.blocks.is_empty() {
             return Err(invalid("function without entry block"));
         }
+        // Active SSA/CFG terminator & reachability/dominator verification (D04).
+        let has_anon_bind = f
+            .blocks
+            .iter()
+            .flatten()
+            .any(|x| matches!(x.instruction().op, Op::Bind | Op::TryBind));
+        crate::engine::verifiers::verify_cfg_dominance(
+            f.blocks.len(),
+            f.params.len(),
+            |b| match f.blocks[b].last().map(|x| x.instruction().op) {
+                Some(Op::Jump(t)) => vec![t],
+                Some(Op::Branch(y, n)) => vec![y, n],
+                Some(Op::ForEnter(_, body, exit)) | Some(Op::ForNext(_, body, exit)) => {
+                    vec![body, exit]
+                }
+                _ => Vec::new(),
+            },
+            |b| {
+                f.blocks[b]
+                    .last()
+                    .is_some_and(|x| x.instruction().op.terminal())
+            },
+            |b| {
+                let mut defs = Vec::new();
+                for inst in &f.blocks[b] {
+                    match inst.instruction().op {
+                        Op::BindAt(s) | Op::TryBindAt(s) | Op::AssignAt(s) => defs.push(s),
+                        Op::ForEnter(s, ..) | Op::ForNext(s, ..) => defs.push(s),
+                        _ => {}
+                    }
+                }
+                defs
+            },
+            |b| {
+                if has_anon_bind {
+                    return Vec::new();
+                }
+                let mut uses = Vec::new();
+                for inst in &f.blocks[b] {
+                    match inst.instruction().op {
+                        Op::Local(s) | Op::Take(s) => uses.push(s),
+                        _ => {}
+                    }
+                }
+                uses
+            },
+        )?;
         // Verify definite local initialization along every reachable CFG path before
         // checking types. A type discovered in one branch must not make a local look
         // initialized in a sibling branch.

@@ -1,0 +1,1 @@
+fn main() { let A = 1; let А = 2; }

@@ -1,0 +1,1 @@
+fn main() { let café = 7; print(café); }

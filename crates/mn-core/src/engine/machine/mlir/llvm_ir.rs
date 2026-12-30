@@ -12,7 +12,10 @@ fn llvm_ty(ty: &Type, span: Span) -> Result<&'static str, Error> {
         Type::I64 => Ok("i64"),
         Type::F64 => Ok("double"),
         Type::Bool | Type::Unit => Ok("i1"),
-        _ => Err(unsupported(span, format!("unsupported LLVM IR type {ty:?}"))),
+        _ => Err(unsupported(
+            span,
+            format!("unsupported LLVM IR type {ty:?}"),
+        )),
     }
 }
 
@@ -85,7 +88,11 @@ impl Mir {
                 .enumerate()
                 .map(|(i, t)| Ok(format!("{} %p{i}", llvm_ty(t, span)?)))
                 .collect::<Result<Vec<_>, Error>>()?;
-            let _ = writeln!(w.text, "define internal {ret_ty} @f{id}({}) {{", params.join(", "));
+            let _ = writeln!(
+                w.text,
+                "define internal {ret_ty} @f{id}({}) {{",
+                params.join(", ")
+            );
             let mut trap_id = 0usize;
             for (bi, block) in f.blocks.iter().enumerate() {
                 let _ = writeln!(w.text, "bb{bi}:");
@@ -121,7 +128,10 @@ impl Mir {
                                             bits
                                         );
                                     } else {
-                                        let _ = writeln!(w.text, "  {v} = bitcast i64 {bits} to double");
+                                        let _ = writeln!(
+                                            w.text,
+                                            "  {v} = bitcast i64 {bits} to double"
+                                        );
                                     }
                                     v
                                 }
@@ -130,7 +140,12 @@ impl Mir {
                                     let _ = writeln!(w.text, "  {v} = add i1 0, {}", u8::from(*b));
                                     v
                                 }
-                                _ => return Err(unsupported(sp, "LLVM IR string literal unsupported")),
+                                _ => {
+                                    return Err(unsupported(
+                                        sp,
+                                        "LLVM IR string literal unsupported",
+                                    ))
+                                }
                             });
                         }
                         Op::Local(slot) => {
@@ -152,7 +167,8 @@ impl Mir {
                                 let _ = writeln!(w.text, "  {v} = fneg double {x}");
                             } else {
                                 let is_min = w.fresh();
-                                let _ = writeln!(w.text, "  {is_min} = icmp eq i64 {x}, {}", i64::MIN);
+                                let _ =
+                                    writeln!(w.text, "  {is_min} = icmp eq i64 {x}, {}", i64::MIN);
                                 w.trap_if(&is_min, 3, sp, bi, &mut trap_id);
                                 let _ = writeln!(w.text, "  {v} = sub i64 0, {x}");
                             }
@@ -278,18 +294,13 @@ impl Mir {
                                 }
                                 Type::Bool => {
                                     let m = w.fresh();
-                                    let _ = writeln!(
-                                        w.text,
-                                        "  {m} = select i1 {a}, i64 5, i64 4"
-                                    );
+                                    let _ = writeln!(w.text, "  {m} = select i1 {a}, i64 5, i64 4");
                                     let _ = writeln!(w.text, "  call void @mn_mark(i64 {m})");
                                 }
                                 Type::Unit => {
                                     let _ = writeln!(w.text, "  call void @mn_mark(i64 6)");
                                 }
-                                _ => {
-                                    return Err(unsupported(sp, "LLVM IR print type unsupported"))
-                                }
+                                _ => return Err(unsupported(sp, "LLVM IR print type unsupported")),
                             }
                         }
                         Op::Call(callee, _) => {
@@ -312,10 +323,8 @@ impl Mir {
                         }
                         Op::Branch(yes, no) => {
                             let (ref cond, _) = inputs[0];
-                            let _ = writeln!(
-                                w.text,
-                                "  br i1 {cond}, label %bb{yes}, label %bb{no}"
-                            );
+                            let _ =
+                                writeln!(w.text, "  br i1 {cond}, label %bb{yes}, label %bb{no}");
                         }
                         Op::Return => {
                             let (ref a, ref ty) = inputs[0];
@@ -430,7 +439,10 @@ pub fn verify_llvm_ir_structure(text: &str) -> Result<(), String> {
         }
         if line == "}" && in_fn {
             if !cur_block_terminated {
-                return Err(format!("missing terminator before '}}' at line {}", lineno + 1));
+                return Err(format!(
+                    "missing terminator before '}}' at line {}",
+                    lineno + 1
+                ));
             }
             in_fn = false;
             continue;
@@ -455,13 +467,13 @@ pub fn verify_llvm_ir_structure(text: &str) -> Result<(), String> {
                 }
             }
             if lhs.starts_with('%') && !ssa_defs.insert(lhs.to_owned()) {
-                return Err(format!("duplicate SSA definition {lhs} at line {}", lineno + 1));
+                return Err(format!(
+                    "duplicate SSA definition {lhs} at line {}",
+                    lineno + 1
+                ));
             }
         }
-        if line.starts_with("ret ")
-            || line.starts_with("br ")
-            || line == "unreachable"
-        {
+        if line.starts_with("ret ") || line.starts_with("br ") || line == "unreachable" {
             cur_block_terminated = true;
         }
     }

@@ -23,10 +23,12 @@ pub mod resident;
 mod runtime;
 mod tensor;
 pub(crate) mod values;
+pub mod verifiers;
 pub use checker::{check, validate};
 pub use runtime::{run, Arg, PersistentCudaSession};
 use tensor::area;
 pub use values::{with_cancel, CancelToken};
+pub use verifiers::{verify_all_passes, verify_bytecode, verify_mir};
 
 const MAX_ELEMENTS: usize = 1_000_000;
 const MAX_STEPS: usize = 1_000_000;

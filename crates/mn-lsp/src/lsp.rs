@@ -200,15 +200,7 @@ fn edit(s: &mut String, v: &Value, u: bool) -> Option<()> {
     Some(())
 }
 #[allow(clippy::type_complexity)]
-fn fn_defs(
-    s: &str,
-) -> Vec<(
-    String,
-    usize,
-    usize,
-    Vec<(String, String)>,
-    String,
-)> {
+fn fn_defs(s: &str) -> Vec<(String, usize, usize, Vec<(String, String)>, String)> {
     let Ok(tokens) = frontend::lex(s) else {
         return Vec::new();
     };
@@ -230,19 +222,30 @@ fn fn_defs(
     out
 }
 
-fn collect_type_text(s: &str, tokens: &[frontend::Token], i: &mut usize, stop_at_brace: bool) -> String {
+fn collect_type_text(
+    s: &str,
+    tokens: &[frontend::Token],
+    i: &mut usize,
+    stop_at_brace: bool,
+) -> String {
     let mut ttext = String::new();
     let mut depth = 0usize;
     while *i < tokens.len() {
         match &tokens[*i].kind {
             frontend::TokenKind::Symbol('{') if stop_at_brace => break,
-            frontend::TokenKind::Symbol(',') | frontend::TokenKind::Symbol(')') if !stop_at_brace && depth == 0 => {
+            frontend::TokenKind::Symbol(',') | frontend::TokenKind::Symbol(')')
+                if !stop_at_brace && depth == 0 =>
+            {
                 break;
             }
-            frontend::TokenKind::Symbol('=') | frontend::TokenKind::Symbol(';') if stop_at_brace && depth == 0 => {
+            frontend::TokenKind::Symbol('=') | frontend::TokenKind::Symbol(';')
+                if stop_at_brace && depth == 0 =>
+            {
                 break;
             }
-            frontend::TokenKind::Word(k) if stop_at_brace && matches!(k.as_str(), "requires" | "ensures") => {
+            frontend::TokenKind::Word(k)
+                if stop_at_brace && matches!(k.as_str(), "requires" | "ensures") =>
+            {
                 break;
             }
             frontend::TokenKind::Symbol('<') => {
@@ -293,7 +296,11 @@ fn signature_of(
             let ty = if i < tokens.len() && tokens[i].kind == frontend::TokenKind::Symbol(':') {
                 i += 1;
                 let t = collect_type_text(s, tokens, &mut i, false);
-                if t.is_empty() { "unknown".into() } else { t }
+                if t.is_empty() {
+                    "unknown".into()
+                } else {
+                    t
+                }
             } else {
                 "unknown".into()
             };
@@ -311,7 +318,11 @@ fn signature_of(
     let result = if i < tokens.len() && tokens[i].kind == frontend::TokenKind::Arrow {
         i += 1;
         let t = collect_type_text(s, tokens, &mut i, true);
-        if t.is_empty() { "()".into() } else { t }
+        if t.is_empty() {
+            "()".into()
+        } else {
+            t
+        }
     } else {
         "()".into()
     };
@@ -329,7 +340,10 @@ fn let_types(s: &str, tokens: &[frontend::Token]) -> Vec<(String, String)> {
             }
             if let Some(name_tok) = tokens.get(j) {
                 if matches!(name_tok.kind, TokenKind::Word(_))
-                    && matches!(tokens.get(j + 1).map(|t| &t.kind), Some(TokenKind::Symbol(':')))
+                    && matches!(
+                        tokens.get(j + 1).map(|t| &t.kind),
+                        Some(TokenKind::Symbol(':'))
+                    )
                 {
                     let name = s[name_tok.span.start..name_tok.span.end].to_string();
                     let mut k = j + 2;
@@ -348,18 +362,54 @@ fn let_types(s: &str, tokens: &[frontend::Token]) -> Vec<(String, String)> {
 }
 
 const BILINGUAL_COMPLETIONS: &[(&str, u32)] = &[
-    ("fn", 14), ("функц", 14), ("let", 14), ("хувьсагч", 14),
-    ("mut", 14), ("өөрчлөгдөх", 14), ("const", 14), ("if", 14), ("хэрэв", 14),
-    ("else", 14), ("үгүйбол", 14), ("while", 14), ("зуур", 14),
-    ("for", 14), ("бүр", 14), ("in", 14), ("дотор", 14),
-    ("return", 14), ("буцаах", 14), ("struct", 14), ("бүтэц", 14),
-    ("enum", 14), ("match", 14), ("тохируулах", 14),
-    ("match_bits", 14), ("бит_тааруулах", 14), ("import", 14), ("импорт", 14),
-    ("print", 3), ("хэвлэх", 3), ("spawn", 14), ("ажил", 14),
-    ("comptime", 14), ("компиляцийн", 14), ("requires", 14), ("шаардана", 14),
-    ("ensures", 14), ("батална", 14), ("Tensor", 7), ("Array", 7),
-    ("BitSlice", 7), ("БитЗүсмэл", 7), ("Channel", 7), ("Суваг", 7),
-    ("Allocator", 7), ("Хуваарилагч", 7), ("kernel", 14), ("цөм", 14),
+    ("fn", 14),
+    ("функц", 14),
+    ("let", 14),
+    ("хувьсагч", 14),
+    ("mut", 14),
+    ("өөрчлөгдөх", 14),
+    ("const", 14),
+    ("if", 14),
+    ("хэрэв", 14),
+    ("else", 14),
+    ("үгүйбол", 14),
+    ("while", 14),
+    ("зуур", 14),
+    ("for", 14),
+    ("бүр", 14),
+    ("in", 14),
+    ("дотор", 14),
+    ("return", 14),
+    ("буцаах", 14),
+    ("struct", 14),
+    ("бүтэц", 14),
+    ("enum", 14),
+    ("match", 14),
+    ("тохируулах", 14),
+    ("match_bits", 14),
+    ("бит_тааруулах", 14),
+    ("import", 14),
+    ("импорт", 14),
+    ("print", 3),
+    ("хэвлэх", 3),
+    ("spawn", 14),
+    ("ажил", 14),
+    ("comptime", 14),
+    ("компиляцийн", 14),
+    ("requires", 14),
+    ("шаардана", 14),
+    ("ensures", 14),
+    ("батална", 14),
+    ("Tensor", 7),
+    ("Array", 7),
+    ("BitSlice", 7),
+    ("БитЗүсмэл", 7),
+    ("Channel", 7),
+    ("Суваг", 7),
+    ("Allocator", 7),
+    ("Хуваарилагч", 7),
+    ("kernel", 14),
+    ("цөм", 14),
 ];
 
 fn index_workspace_dir(root: &std::path::Path, out: &mut HashMap<String, String>) {
@@ -491,8 +541,9 @@ fn query_with_workspace(
             if other_uri == uri {
                 continue;
             }
-            if let Some((name, _, _, params, result)) =
-                fn_defs(other_src).into_iter().find(|(n, _, _, _, _)| n == sym)
+            if let Some((name, _, _, params, result)) = fn_defs(other_src)
+                .into_iter()
+                .find(|(n, _, _, _, _)| n == sym)
             {
                 let sig = format!(
                     "fn {}({}) -> {}",
@@ -650,15 +701,18 @@ fn query_with_workspace(
         w[0].span.start <= i && i < w[0].span.end && w[1].kind == TokenKind::Symbol('(')
     })?;
     if let Some(d) = defs.iter().find(|d| d.kind == token[0].kind) {
-        return Some(json!({"uri":p["textDocument"]["uri"],"range":range(s,d.span.start,d.span.end,u)}));
+        return Some(
+            json!({"uri":p["textDocument"]["uri"],"range":range(s,d.span.start,d.span.end,u)}),
+        );
     }
     let target_name = &s[token[0].span.start..token[0].span.end];
     for (other_uri, other_src) in workspace {
         if other_uri == uri {
             continue;
         }
-        if let Some((_, a, b, _, _)) =
-            fn_defs(other_src).into_iter().find(|(n, _, _, _, _)| n == target_name)
+        if let Some((_, a, b, _, _)) = fn_defs(other_src)
+            .into_iter()
+            .find(|(n, _, _, _, _)| n == target_name)
         {
             return Some(json!({"uri": other_uri, "range": range(other_src, a, b, u)}));
         }
@@ -719,7 +773,14 @@ pub fn run_stdio() -> Result<()> {
                         r.id,
                         r.params["textDocument"]["uri"].as_str().and_then(|uri| {
                             docs.get(uri).and_then(|(_, s)| {
-                                query_with_workspace(&r.method, uri, s, &workspace_docs, &r.params, u)
+                                query_with_workspace(
+                                    &r.method,
+                                    uri,
+                                    s,
+                                    &workspace_docs,
+                                    &r.params,
+                                    u,
+                                )
                             })
                         }),
                     ),
@@ -852,12 +913,31 @@ mod tests {
 
         let call_col = main_src.lines().nth(1).unwrap().find("matmul23").unwrap();
         let def_params = json!({"textDocument": {"uri": main_uri}, "position": {"line": 1, "character": call_col + 1}});
-        let def = query_with_workspace("textDocument/definition", main_uri, main_src, &ws, &def_params, true).unwrap();
+        let def = query_with_workspace(
+            "textDocument/definition",
+            main_uri,
+            main_src,
+            &ws,
+            &def_params,
+            true,
+        )
+        .unwrap();
         assert_eq!(def["uri"], lib_uri);
 
-        let hov = query_with_workspace("textDocument/hover", main_uri, main_src, &ws, &def_params, true).unwrap();
+        let hov = query_with_workspace(
+            "textDocument/hover",
+            main_uri,
+            main_src,
+            &ws,
+            &def_params,
+            true,
+        )
+        .unwrap();
         let hov_text = hov["contents"]["value"].as_str().unwrap();
-        assert!(hov_text.contains("Tensor<f64,[2,3]>") && hov_text.contains("Tensor<f64,[2,4]>"), "{hov_text}");
+        assert!(
+            hov_text.contains("Tensor<f64,[2,3]>") && hov_text.contains("Tensor<f64,[2,4]>"),
+            "{hov_text}"
+        );
 
         let let_col = main_src.lines().nth(1).unwrap().find("x:").unwrap();
         let let_hov = query_with_workspace(
@@ -868,7 +948,10 @@ mod tests {
             &json!({"textDocument": {"uri": main_uri}, "position": {"line": 1, "character": let_col}}),
             true,
         ).unwrap();
-        assert!(let_hov["contents"]["value"].as_str().unwrap().contains("Tensor<f64,[2,3]>"));
+        assert!(let_hov["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Tensor<f64,[2,3]>"));
 
         let comp = query_with_workspace(
             "textDocument/completion",
@@ -877,9 +960,19 @@ mod tests {
             &ws,
             &json!({"textDocument": {"uri": main_uri}, "position": {"line": 1, "character": 0}}),
             true,
-        ).unwrap();
-        let labels: Vec<&str> = comp.as_array().unwrap().iter().filter_map(|v| v["label"].as_str()).collect();
+        )
+        .unwrap();
+        let labels: Vec<&str> = comp
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["label"].as_str())
+            .collect();
         assert!(labels.contains(&"matmul23"));
-        assert!(labels.contains(&"функц") && labels.contains(&"хувьсагч") && labels.contains(&"BitSlice"));
+        assert!(
+            labels.contains(&"функц")
+                && labels.contains(&"хувьсагч")
+                && labels.contains(&"BitSlice")
+        );
     }
 }

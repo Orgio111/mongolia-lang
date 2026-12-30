@@ -112,7 +112,10 @@ impl Builder {
         }
         let body = module.functions.get(id).ok_or_else(|| invalid(site))?;
         if body.ad_attr == Some(crate::frontend::AdAttr::NoGrad) {
-            return Err(unsupported(site, "cannot differentiate a @no_grad function"));
+            return Err(unsupported(
+                site,
+                "cannot differentiate a @no_grad function",
+            ));
         }
         let freeze_ret = body.ad_attr == Some(crate::frontend::AdAttr::Freeze);
         if !is_real(&body.result) || !body.params.iter().all(is_real) {
