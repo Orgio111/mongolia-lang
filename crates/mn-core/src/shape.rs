@@ -31,7 +31,7 @@ pub struct ShapeIR {
 
 impl ShapeIR {
     pub fn static_shape(dims: Vec<usize>) -> Result<Self, String> {
-        if dims.iter().any(|&d| d == 0) {
+        if dims.contains(&0) {
             return Err("E_SHAPE: tensor dimensions must be positive".into());
         }
         Ok(Self {
@@ -105,7 +105,9 @@ pub fn broadcast_shape_ir(lhs: &ShapeIR, rhs: &ShapeIR) -> Result<ShapeIR, Strin
                 return Err(format!("E_SHAPE: cannot broadcast axis {a} with {b}"));
             }
             (a, b) => {
-                return Err(format!("E_SHAPE: unverified symbolic broadcast {a:?} vs {b:?}"));
+                return Err(format!(
+                    "E_SHAPE: unverified symbolic broadcast {a:?} vs {b:?}"
+                ));
             }
         };
         out.push(dim);
@@ -132,7 +134,9 @@ pub fn matmul_shapes(lhs: &[usize], rhs: &[usize]) -> Result<Vec<usize>, String>
     let k2 = rhs[rhs.len() - 2];
     let n = rhs[rhs.len() - 1];
     if k1 != k2 {
-        return Err(format!("E_SHAPE: matmul inner dimensions {k1} and {k2} mismatch"));
+        return Err(format!(
+            "E_SHAPE: matmul inner dimensions {k1} and {k2} mismatch"
+        ));
     }
     let mut batch = broadcast_shapes(&lhs[..lhs.len() - 2], &rhs[..rhs.len() - 2])?;
     batch.push(m);
@@ -141,12 +145,20 @@ pub fn matmul_shapes(lhs: &[usize], rhs: &[usize]) -> Result<Vec<usize>, String>
 }
 
 /// Reduction shape along optional axis (keeping reduced axis at 1 when `keepdim` is true).
-pub fn reduction_shape(shape: &[usize], axis: Option<usize>, keepdim: bool) -> Result<Vec<usize>, String> {
-    if shape.iter().any(|&d| d == 0) {
+pub fn reduction_shape(
+    shape: &[usize],
+    axis: Option<usize>,
+    keepdim: bool,
+) -> Result<Vec<usize>, String> {
+    if shape.contains(&0) {
         return Err("E_SHAPE: zero dimension".into());
     }
     match axis {
-        None => Ok(if keepdim { vec![1; shape.len()] } else { vec![1] }),
+        None => Ok(if keepdim {
+            vec![1; shape.len()]
+        } else {
+            vec![1]
+        }),
         Some(ax) if ax < shape.len() => {
             let mut out = shape.to_vec();
             if keepdim {
@@ -159,7 +171,10 @@ pub fn reduction_shape(shape: &[usize], axis: Option<usize>, keepdim: bool) -> R
             }
             Ok(out)
         }
-        Some(ax) => Err(format!("E_SHAPE: reduction axis {ax} out of bounds for rank {}", shape.len())),
+        Some(ax) => Err(format!(
+            "E_SHAPE: reduction axis {ax} out of bounds for rank {}",
+            shape.len()
+        )),
     }
 }
 
@@ -203,15 +218,24 @@ mod tests {
 
     #[test]
     fn nd_broadcast_and_batched_matmul() {
-        assert_eq!(broadcast_shapes(&[2, 1, 4], &[3, 4]).unwrap(), vec![2, 3, 4]);
+        assert_eq!(
+            broadcast_shapes(&[2, 1, 4], &[3, 4]).unwrap(),
+            vec![2, 3, 4]
+        );
         assert!(broadcast_shapes(&[2, 3], &[2, 4]).is_err());
         assert_eq!(
             matmul_shapes(&[2, 1, 3, 4], &[5, 4, 6]).unwrap(),
             vec![2, 5, 3, 6]
         );
         assert!(matmul_shapes(&[2, 3], &[4, 5]).is_err());
-        assert_eq!(reduction_shape(&[2, 3, 4], Some(1), true).unwrap(), vec![2, 1, 4]);
-        assert_eq!(reduction_shape(&[2, 3, 4], Some(1), false).unwrap(), vec![2, 4]);
+        assert_eq!(
+            reduction_shape(&[2, 3, 4], Some(1), true).unwrap(),
+            vec![2, 1, 4]
+        );
+        assert_eq!(
+            reduction_shape(&[2, 3, 4], Some(1), false).unwrap(),
+            vec![2, 4]
+        );
         assert_eq!(validate_strided_layout(&[3, 2], &[1, 3], 0, 6).unwrap(), 6);
         assert!(validate_strided_layout(&[3, 2], &[1, 3], 1, 6).is_err());
     }
@@ -221,10 +245,15 @@ mod tests {
         let b = Dimension::Symbol { binder: 0, axis: 0 };
         let k = Dimension::Known(1);
         let lhs = ShapeIR { dims: vec![b, k] };
-        let rhs = ShapeIR { dims: vec![Dimension::Known(8)] };
+        let rhs = ShapeIR {
+            dims: vec![Dimension::Known(8)],
+        };
         let out = broadcast_shape_ir(&lhs, &rhs).unwrap();
         assert_eq!(out.dims, vec![b, Dimension::Known(8)]);
         assert_eq!(require_equal(b, b), Equality::Proven);
-        assert_eq!(require_equal(Dimension::Known(2), Dimension::Known(3)), Equality::Contradiction);
+        assert_eq!(
+            require_equal(Dimension::Known(2), Dimension::Known(3)),
+            Equality::Contradiction
+        );
     }
 }

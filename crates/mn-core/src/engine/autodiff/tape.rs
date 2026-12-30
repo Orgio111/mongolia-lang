@@ -40,7 +40,12 @@ fn numel(shape: &[usize]) -> usize {
     shape.iter().copied().product()
 }
 
-fn broadcast_index(out_idx: usize, out_shape: &[usize], in_shape: &[usize], in_strides: &[usize]) -> usize {
+fn broadcast_index(
+    out_idx: usize,
+    out_shape: &[usize],
+    in_shape: &[usize],
+    in_strides: &[usize],
+) -> usize {
     let mut rem = out_idx;
     let rank_diff = out_shape.len() - in_shape.len();
     let mut in_flat = 0usize;
@@ -87,7 +92,7 @@ fn sigmoid(x: f64) -> f64 {
 
 /// Numerically stable softmax over the last axis (row-wise).
 pub fn stable_softmax_f64(logits: &[f64], last_dim: usize) -> Vec<f64> {
-    assert!(last_dim > 0 && logits.len() % last_dim == 0);
+    assert!(last_dim > 0 && logits.len().is_multiple_of(last_dim));
     let mut out = vec![0.0f64; logits.len()];
     for (src, dst) in logits.chunks(last_dim).zip(out.chunks_mut(last_dim)) {
         let m = src.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -148,10 +153,10 @@ impl Tape {
         let sb = compute_strides(&self.nodes[b.0].shape);
         let n = numel(&out_shape);
         let mut out = vec![0.0f64; n];
-        for i in 0..n {
+        for (i, dst) in out.iter_mut().enumerate() {
             let ia = broadcast_index(i, &out_shape, &self.nodes[a.0].shape, &sa);
             let ib = broadcast_index(i, &out_shape, &self.nodes[b.0].shape, &sb);
-            out[i] = self.nodes[a.0].data[ia] + self.nodes[b.0].data[ib];
+            *dst = self.nodes[a.0].data[ia] + self.nodes[b.0].data[ib];
         }
         let id = NodeId(self.nodes.len());
         self.nodes.push(TapeNode {
@@ -169,10 +174,10 @@ impl Tape {
         let sb = compute_strides(&self.nodes[b.0].shape);
         let n = numel(&out_shape);
         let mut out = vec![0.0f64; n];
-        for i in 0..n {
+        for (i, dst) in out.iter_mut().enumerate() {
             let ia = broadcast_index(i, &out_shape, &self.nodes[a.0].shape, &sa);
             let ib = broadcast_index(i, &out_shape, &self.nodes[b.0].shape, &sb);
-            out[i] = self.nodes[a.0].data[ia] * self.nodes[b.0].data[ib];
+            *dst = self.nodes[a.0].data[ia] * self.nodes[b.0].data[ib];
         }
         let id = NodeId(self.nodes.len());
         self.nodes.push(TapeNode {
@@ -193,15 +198,27 @@ impl Tape {
         let k = ash[ash.len() - 1];
         let n = bsh[bsh.len() - 1];
         let out_batch_shape = &out_shape[..out_shape.len() - 2];
-        let batches = if out_batch_shape.is_empty() { 1 } else { numel(out_batch_shape) };
+        let batches = if out_batch_shape.is_empty() {
+            1
+        } else {
+            numel(out_batch_shape)
+        };
         let a_bsh = &ash[..ash.len() - 2];
         let b_bsh = &bsh[..bsh.len() - 2];
         let a_bs = compute_strides(a_bsh);
         let b_bs = compute_strides(b_bsh);
         let mut out = vec![0.0f64; batches * m * n];
         for bi in 0..batches {
-            let ai = if a_bsh.is_empty() { 0 } else { broadcast_index(bi, out_batch_shape, a_bsh, &a_bs) };
-            let bj = if b_bsh.is_empty() { 0 } else { broadcast_index(bi, out_batch_shape, b_bsh, &b_bs) };
+            let ai = if a_bsh.is_empty() {
+                0
+            } else {
+                broadcast_index(bi, out_batch_shape, a_bsh, &a_bs)
+            };
+            let bj = if b_bsh.is_empty() {
+                0
+            } else {
+                broadcast_index(bi, out_batch_shape, b_bsh, &b_bs)
+            };
             let a_off = ai * m * k;
             let b_off = bj * k * n;
             let o_off = bi * m * n;
@@ -226,7 +243,9 @@ impl Tape {
 
     pub fn rmsnorm(&mut self, x: NodeId, w: NodeId, eps: f64) -> Result<NodeId, String> {
         let xsh = self.nodes[x.0].shape.clone();
-        let d = *xsh.last().ok_or_else(|| "E_SHAPE: empty shape".to_owned())?;
+        let d = *xsh
+            .last()
+            .ok_or_else(|| "E_SHAPE: empty shape".to_owned())?;
         if self.nodes[w.0].shape != [d] {
             return Err("E_SHAPE: rmsnorm weight must have shape [last_dim]".into());
         }
@@ -254,7 +273,9 @@ impl Tape {
 
     pub fn softmax(&mut self, x: NodeId) -> Result<NodeId, String> {
         let xsh = self.nodes[x.0].shape.clone();
-        let d = *xsh.last().ok_or_else(|| "E_SHAPE: empty shape".to_owned())?;
+        let d = *xsh
+            .last()
+            .ok_or_else(|| "E_SHAPE: empty shape".to_owned())?;
         let out = stable_softmax_f64(&self.nodes[x.0].data, d);
         let id = NodeId(self.nodes.len());
         self.nodes.push(TapeNode {
@@ -285,7 +306,11 @@ impl Tape {
 
     pub fn gelu(&mut self, x: NodeId) -> NodeId {
         let xsh = self.nodes[x.0].shape.clone();
-        let out: Vec<f64> = self.nodes[x.0].data.iter().map(|&v| gelu_scalar(v)).collect();
+        let out: Vec<f64> = self.nodes[x.0]
+            .data
+            .iter()
+            .map(|&v| gelu_scalar(v))
+            .collect();
         let id = NodeId(self.nodes.len());
         self.nodes.push(TapeNode {
             shape: xsh,
@@ -382,14 +407,26 @@ impl Tape {
                     let k = ash[ash.len() - 1];
                     let n = bsh[bsh.len() - 1];
                     let out_bsh = &node.shape[..node.shape.len() - 2];
-                    let batches = if out_bsh.is_empty() { 1 } else { numel(out_bsh) };
+                    let batches = if out_bsh.is_empty() {
+                        1
+                    } else {
+                        numel(out_bsh)
+                    };
                     let a_bsh = &ash[..ash.len() - 2];
                     let b_bsh = &bsh[..bsh.len() - 2];
                     let a_bs = compute_strides(a_bsh);
                     let b_bs = compute_strides(b_bsh);
                     for bi in 0..batches {
-                        let ai = if a_bsh.is_empty() { 0 } else { broadcast_index(bi, out_bsh, a_bsh, &a_bs) };
-                        let bj = if b_bsh.is_empty() { 0 } else { broadcast_index(bi, out_bsh, b_bsh, &b_bs) };
+                        let ai = if a_bsh.is_empty() {
+                            0
+                        } else {
+                            broadcast_index(bi, out_bsh, a_bsh, &a_bs)
+                        };
+                        let bj = if b_bsh.is_empty() {
+                            0
+                        } else {
+                            broadcast_index(bi, out_bsh, b_bsh, &b_bs)
+                        };
                         let a_off = ai * m * k;
                         let b_off = bj * k * n;
                         let o_off = bi * m * n;
@@ -397,8 +434,10 @@ impl Tape {
                             for j in 0..n {
                                 let g = dout[o_off + i * n + j];
                                 for kk in 0..k {
-                                    grads[a.0][a_off + i * k + kk] += g * self.nodes[b.0].data[b_off + kk * n + j];
-                                    grads[b.0][b_off + kk * n + j] += self.nodes[a.0].data[a_off + i * k + kk] * g;
+                                    grads[a.0][a_off + i * k + kk] +=
+                                        g * self.nodes[b.0].data[b_off + kk * n + j];
+                                    grads[b.0][b_off + kk * n + j] +=
+                                        self.nodes[a.0].data[a_off + i * k + kk] * g;
                                 }
                             }
                         }
@@ -564,7 +603,9 @@ mod tests {
 
     #[test]
     fn batched_matmul_grad_check() {
-        let a = vec![0.1, 0.2, -0.3, 0.4, 0.5, -0.6, 0.2, -0.1, 0.3, 0.7, -0.2, 0.4]; // [2, 2, 3]
+        let a = vec![
+            0.1, 0.2, -0.3, 0.4, 0.5, -0.6, 0.2, -0.1, 0.3, 0.7, -0.2, 0.4,
+        ]; // [2, 2, 3]
         let b = vec![0.3, -0.4, 0.5, 0.2, -0.1, 0.6]; // [1, 3, 2] broadcast batch
         let params = vec![a, b];
         let run = |ps: &[Vec<f64>]| {
@@ -577,6 +618,11 @@ mod tests {
             (tape.value(loss)[0], grads)
         };
         let (_, grads) = run(&params);
-        check_fd(&params, &[grads[0].clone(), grads[1].clone()], |ps| run(ps).0, "batched_matmul");
+        check_fd(
+            &params,
+            &[grads[0].clone(), grads[1].clone()],
+            |ps| run(ps).0,
+            "batched_matmul",
+        );
     }
 }

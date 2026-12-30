@@ -3,6 +3,9 @@
 
 use mn_core::simd;
 
+/// Retained `(position, key_f32, value_f32)` entry from a KV cache layer.
+pub type KvLayerItem = (usize, Vec<f32>, Vec<f32>);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KvCacheMode {
     Contiguous,
@@ -53,7 +56,10 @@ impl VecStore {
     fn to_f32(&self) -> Vec<f32> {
         match self {
             Self::Fp32(v) => v.clone(),
-            Self::Bf16(v) => v.iter().map(|&b| f32::from_bits(u32::from(b) << 16)).collect(),
+            Self::Bf16(v) => v
+                .iter()
+                .map(|&b| f32::from_bits(u32::from(b) << 16))
+                .collect(),
             Self::Int8 { data, scale } => data.iter().map(|&q| q as f32 * *scale).collect(),
         }
     }
@@ -207,7 +213,7 @@ impl KvCache {
     }
 
     /// Read all retained `(pos, k_f32, v_f32)` entries for `layer`.
-    pub fn read_layer(&self, layer: usize) -> Result<Vec<(usize, Vec<f32>, Vec<f32>)>, String> {
+    pub fn read_layer(&self, layer: usize) -> Result<Vec<KvLayerItem>, String> {
         let Some(cache) = self.layers.get(layer) else {
             return Err("KV cache layer out of range".into());
         };
@@ -225,7 +231,9 @@ impl KvCache {
         self.layers
             .iter()
             .map(|l| match l {
-                LayerCache::Linear(vec) => vec.iter().map(|e| e.k.byte_len() + e.v.byte_len()).sum(),
+                LayerCache::Linear(vec) => {
+                    vec.iter().map(|e| e.k.byte_len() + e.v.byte_len()).sum()
+                }
                 LayerCache::Paged(pool) => pool.byte_len(),
             })
             .sum()

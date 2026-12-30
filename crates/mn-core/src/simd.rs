@@ -1254,7 +1254,9 @@ pub fn quantize_nf4_grouped(
     group_size: usize,
 ) -> Result<(Vec<u8>, Vec<f32>), SimdError> {
     if group_size == 0 {
-        return Err(SimdError::ShapeMismatch("NF4 group_size must be > 0".into()));
+        return Err(SimdError::ShapeMismatch(
+            "NF4 group_size must be > 0".into(),
+        ));
     }
     let expected = rows
         .checked_mul(cols)
@@ -1281,7 +1283,7 @@ pub fn quantize_nf4_grouped(
             for c in c0..c1 {
                 let idx = r * cols + c;
                 let code = nearest_nf4_code((w[idx] / scale).clamp(-1.0, 1.0));
-                if idx % 2 == 0 {
+                if idx.is_multiple_of(2) {
                     packed[idx / 2] |= code & 0x0F;
                 } else {
                     packed[idx / 2] |= (code & 0x0F) << 4;
@@ -1301,7 +1303,9 @@ pub fn dequantize_nf4_grouped(
     group_size: usize,
 ) -> Result<Vec<f32>, SimdError> {
     if group_size == 0 {
-        return Err(SimdError::ShapeMismatch("NF4 group_size must be > 0".into()));
+        return Err(SimdError::ShapeMismatch(
+            "NF4 group_size must be > 0".into(),
+        ));
     }
     let expected = rows
         .checked_mul(cols)
@@ -1324,7 +1328,11 @@ pub fn dequantize_nf4_grouped(
         for c in 0..cols {
             let idx = r * cols + c;
             let byte = packed[idx / 2];
-            let nibble = if idx % 2 == 0 { byte & 0x0F } else { byte >> 4 };
+            let nibble = if idx.is_multiple_of(2) {
+                byte & 0x0F
+            } else {
+                byte >> 4
+            };
             let scale = scales[r * groups_per_row + c / group_size];
             out[idx] = NF4_TABLE[nibble as usize] * scale;
         }
@@ -1572,13 +1580,13 @@ pub fn matmul_ternary_f32(
     let mut w_row = vec![0.0f32; k];
     for o in 0..out_n {
         let base = o * k;
-        for j in 0..k {
+        for (j, slot) in w_row.iter_mut().enumerate() {
             let idx = base + j;
             let code = ((packed_w[idx / 4] >> ((idx % 4) * 2)) & 0b11) as i8;
             if code == 3 {
                 return Err(SimdError::ShapeMismatch("invalid ternary code 3".into()));
             }
-            w_row[j] = (code - 1) as f32;
+            *slot = (code - 1) as f32;
         }
         let s = scales[o];
         for r in 0..m {
@@ -1590,6 +1598,7 @@ pub fn matmul_ternary_f32(
 }
 
 /// Group-wise 4-bit NF4 matrix multiplication: `Y[m, out_n] = X[m, k] @ W_nf4[out_n, k]^T`.
+#[allow(clippy::too_many_arguments)]
 pub fn matmul_nf4_f32(
     packed_w: &[u8],
     scales: &[f32],
@@ -1601,14 +1610,21 @@ pub fn matmul_nf4_f32(
     f: &CpuFeatures,
 ) -> Result<Vec<f32>, SimdError> {
     if group_size == 0 {
-        return Err(SimdError::ShapeMismatch("NF4 group_size must be > 0".into()));
+        return Err(SimdError::ShapeMismatch(
+            "NF4 group_size must be > 0".into(),
+        ));
     }
     let w_elems = out_n
         .checked_mul(k)
         .ok_or_else(|| SimdError::ShapeMismatch("NF4 W overflow".into()))?;
     let groups_per_row = k.div_ceil(group_size);
-    if packed_w.len() < w_elems.div_ceil(2) || scales.len() != out_n * groups_per_row || x.len() != m * k {
-        return Err(SimdError::ShapeMismatch("NF4 matmul length mismatch".into()));
+    if packed_w.len() < w_elems.div_ceil(2)
+        || scales.len() != out_n * groups_per_row
+        || x.len() != m * k
+    {
+        return Err(SimdError::ShapeMismatch(
+            "NF4 matmul length mismatch".into(),
+        ));
     }
     let mut y = vec![0.0f32; m * out_n];
     let mut w_row = vec![0.0f32; k];
@@ -1617,7 +1633,11 @@ pub fn matmul_nf4_f32(
         for j in 0..k {
             let idx = base + j;
             let byte = packed_w[idx / 2];
-            let nib = if idx % 2 == 0 { byte & 0x0F } else { byte >> 4 };
+            let nib = if idx.is_multiple_of(2) {
+                byte & 0x0F
+            } else {
+                byte >> 4
+            };
             let scale = scales[o * groups_per_row + j / group_size];
             w_row[j] = NF4_TABLE[nib as usize] * scale;
         }
@@ -1631,14 +1651,7 @@ pub fn matmul_nf4_f32(
 
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_code)]
-unsafe fn gemm_f32_avx2_fma(
-    a: &[f32],
-    b: &[f32],
-    c: &mut [f32],
-    m: usize,
-    k: usize,
-    n: usize,
-) {
+unsafe fn gemm_f32_avx2_fma(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
     #[target_feature(enable = "avx2,fma")]
     unsafe fn inner(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
         use std::arch::x86_64::*;
@@ -1667,14 +1680,7 @@ unsafe fn gemm_f32_avx2_fma(
 
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_code)]
-unsafe fn gemm_f64_avx2_fma(
-    a: &[f64],
-    b: &[f64],
-    c: &mut [f64],
-    m: usize,
-    k: usize,
-    n: usize,
-) {
+unsafe fn gemm_f64_avx2_fma(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
     #[target_feature(enable = "avx2,fma")]
     unsafe fn inner(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
         use std::arch::x86_64::*;
@@ -2181,21 +2187,30 @@ mod tests {
             }
         }
 
-        let w_nf4: Vec<f32> = (0..4 * 16).map(|i| ((i as f32) * 0.31).sin() * 2.0).collect();
+        let w_nf4: Vec<f32> = (0..4 * 16)
+            .map(|i| ((i as f32) * 0.31).sin() * 2.0)
+            .collect();
         let (packed_n, scales_n) = quantize_nf4_grouped(&w_nf4, 4, 16, 8).unwrap();
         assert_eq!(packed_n.len(), 32);
         let deq = dequantize_nf4_grouped(&packed_n, &scales_n, 4, 16, 8).unwrap();
         let x_n: Vec<f32> = (0..2 * 16).map(|i| (i as f32) * 0.05).collect();
         let yn = matmul_nf4_f32(&packed_n, &scales_n, 8, &x_n, 2, 4, 16, &f).unwrap();
-        let yn_ref = gemm_f32_scalar(&x_n, &{
-            let mut wt = vec![0.0f32; 16 * 4];
-            for o in 0..4 {
-                for j in 0..16 {
-                    wt[j * 4 + o] = deq[o * 16 + j];
+        let yn_ref = gemm_f32_scalar(
+            &x_n,
+            &{
+                let mut wt = vec![0.0f32; 16 * 4];
+                for o in 0..4 {
+                    for j in 0..16 {
+                        wt[j * 4 + o] = deq[o * 16 + j];
+                    }
                 }
-            }
-            wt
-        }, 2, 16, 4).unwrap();
+                wt
+            },
+            2,
+            16,
+            4,
+        )
+        .unwrap();
         for (a, b) in yn.iter().zip(&yn_ref) {
             assert!((a - b).abs() < 1e-5, "nf4 diff {a} vs {b}");
         }

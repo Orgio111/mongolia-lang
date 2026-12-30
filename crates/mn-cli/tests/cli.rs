@@ -258,13 +258,28 @@ sq(base)
 нэмэх(sq(z), base)
 .quit
 ";
-    child.stdin.as_mut().unwrap().write_all(script.as_bytes()).unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8(out.stdout).unwrap();
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(!stderr.contains("E_MAIN"), "unexpected E_MAIN in REPL stderr: {stderr}");
-    assert!(!stderr.contains("E_NAME"), "unexpected E_NAME in REPL stderr: {stderr}");
+    assert!(
+        !stderr.contains("E_MAIN"),
+        "unexpected E_MAIN in REPL stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("E_NAME"),
+        "unexpected E_NAME in REPL stderr: {stderr}"
+    );
     assert_eq!(stdout, "49\n32\n");
 }
 
@@ -297,11 +312,18 @@ fn mnmf_files_pass_inspect_and_are_rejected_as_source() {
                 .unwrap();
             assert_eq!(run.status.code(), Some(1), "{}", path.display());
             let err = String::from_utf8(run.stderr).unwrap();
-            assert!(err.contains("E_BINARY_MODEL"), "expected E_BINARY_MODEL for {}: {err}", path.display());
+            assert!(
+                err.contains("E_BINARY_MODEL"),
+                "expected E_BINARY_MODEL for {}: {err}",
+                path.display()
+            );
             count += 1;
         }
     }
-    assert!(count >= 3, "expected at least 3 valid MNMF files in data/, found {count}");
+    assert!(
+        count >= 3,
+        "expected at least 3 valid MNMF files in data/, found {count}"
+    );
 }
 
 #[test]
@@ -341,15 +363,39 @@ fn unified_mn_ai_subcommands_end_to_end() {
         "--out",
         tf_ckpt.to_str().unwrap(),
     ]);
-    assert!(t.status.success(), "train failed: {}", String::from_utf8_lossy(&t.stderr));
+    assert!(
+        t.status.success(),
+        "train failed: {}",
+        String::from_utf8_lossy(&t.stderr)
+    );
     assert!(String::from_utf8_lossy(&t.stdout).contains("model=transformer"));
 
-    let e = run(&["ai", "eval", tf_ckpt.to_str().unwrap(), corpus.to_str().unwrap()]);
-    assert!(e.status.success(), "eval failed: {}", String::from_utf8_lossy(&e.stderr));
+    let e = run(&[
+        "ai",
+        "eval",
+        tf_ckpt.to_str().unwrap(),
+        corpus.to_str().unwrap(),
+    ]);
+    assert!(
+        e.status.success(),
+        "eval failed: {}",
+        String::from_utf8_lossy(&e.stderr)
+    );
     assert!(String::from_utf8_lossy(&e.stdout).contains("loss="));
 
-    let g = run(&["ai", "infer", tf_ckpt.to_str().unwrap(), "he", "--bytes", "4"]);
-    assert!(g.status.success(), "infer failed: {}", String::from_utf8_lossy(&g.stderr));
+    let g = run(&[
+        "ai",
+        "infer",
+        tf_ckpt.to_str().unwrap(),
+        "he",
+        "--bytes",
+        "4",
+    ]);
+    assert!(
+        g.status.success(),
+        "infer failed: {}",
+        String::from_utf8_lossy(&g.stderr)
+    );
     assert!(!g.stdout.is_empty());
 
     let nt = run(&[
@@ -360,7 +406,11 @@ fn unified_mn_ai_subcommands_end_to_end() {
         "--steps",
         "1",
     ]);
-    assert!(nt.status.success(), "nexus train failed: {}", String::from_utf8_lossy(&nt.stderr));
+    assert!(
+        nt.status.success(),
+        "nexus train failed: {}",
+        String::from_utf8_lossy(&nt.stderr)
+    );
 
     let q = run(&[
         "ai",
@@ -370,7 +420,11 @@ fn unified_mn_ai_subcommands_end_to_end() {
         "--scheme",
         "int8",
     ]);
-    assert!(q.status.success(), "quantize failed: {}", String::from_utf8_lossy(&q.stderr));
+    assert!(
+        q.status.success(),
+        "quantize failed: {}",
+        String::from_utf8_lossy(&q.stderr)
+    );
 
     let d = run(&[
         "ai",
@@ -380,12 +434,23 @@ fn unified_mn_ai_subcommands_end_to_end() {
         "2",
         distill_out.to_str().unwrap(),
     ]);
-    assert!(d.status.success(), "distill failed: {}", String::from_utf8_lossy(&d.stderr));
+    assert!(
+        d.status.success(),
+        "distill failed: {}",
+        String::from_utf8_lossy(&d.stderr)
+    );
 
     let b = run(&["ai", "bench", "--json"]);
-    assert!(b.status.success(), "bench failed: {}", String::from_utf8_lossy(&b.stderr));
+    assert!(
+        b.status.success(),
+        "bench failed: {}",
+        String::from_utf8_lossy(&b.stderr)
+    );
     let bs = String::from_utf8_lossy(&b.stdout);
-    assert!(bs.contains("gemm_64_simd_ms") && bs.contains("bitnet_compression_vs_fp32"), "{bs}");
+    assert!(
+        bs.contains("gemm_64_simd_ms") && bs.contains("bitnet_compression_vs_fp32"),
+        "{bs}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -416,11 +481,26 @@ fn unified_phase6_ecosystem_cli_end_to_end() {
     let app = dir.join("app");
     let lib = app.join("vendor/mlib");
     fs::create_dir_all(lib.join("src")).unwrap();
-    fs::write(lib.join("mn.toml"), "[package]\nname = \"mlib\"\nversion = \"1.2.0\"\n").unwrap();
-    fs::write(lib.join("src/lib.mn"), "/// Add two ints\npub fn add2(a: i64, b: i64) -> i64 { return a + b; }\n").unwrap();
+    fs::write(
+        lib.join("mn.toml"),
+        "[package]\nname = \"mlib\"\nversion = \"1.2.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        lib.join("src/lib.mn"),
+        "/// Add two ints\npub fn add2(a: i64, b: i64) -> i64 { return a + b; }\n",
+    )
+    .unwrap();
 
-    assert!(run_in(&dir, &["pkg", "init", app.to_str().unwrap()]).status.success());
-    assert!(run_in(&app, &["pkg", "add", "mlib@^1.0.0", "--path", "vendor/mlib"]).status.success());
+    assert!(run_in(&dir, &["pkg", "init", app.to_str().unwrap()])
+        .status
+        .success());
+    assert!(run_in(
+        &app,
+        &["pkg", "add", "mlib@^1.0.0", "--path", "vendor/mlib"]
+    )
+    .status
+    .success());
     assert!(run_in(&app, &["pkg", "lock"]).status.success());
     let tree = run_in(&app, &["pkg", "tree"]);
     assert!(tree.status.success() && String::from_utf8_lossy(&tree.stdout).contains("mlib v1.2.0"));
@@ -428,50 +508,125 @@ fn unified_phase6_ecosystem_cli_end_to_end() {
     assert!(run_in(&app, &["pkg", "audit"]).status.success());
 
     let key_prefix = dir.join("release_ed25519");
-    let kg = run_in(&dir, &["pkg", "keygen", "--out", key_prefix.to_str().unwrap(), "--seed", "test-seed"]);
-    assert!(kg.status.success(), "{}", String::from_utf8_lossy(&kg.stderr));
+    let kg = run_in(
+        &dir,
+        &[
+            "pkg",
+            "keygen",
+            "--out",
+            key_prefix.to_str().unwrap(),
+            "--seed",
+            "test-seed",
+        ],
+    );
+    assert!(
+        kg.status.success(),
+        "{}",
+        String::from_utf8_lossy(&kg.stderr)
+    );
     let target_file = app.join("src/main.mn");
     let sig_file = dir.join("main.mn.sig");
-    assert!(run_in(&dir, &[
-        "pkg", "sign", target_file.to_str().unwrap(),
-        "--key", key_prefix.with_extension("key").to_str().unwrap(),
-        "--out", sig_file.to_str().unwrap(),
-    ]).status.success());
-    assert!(run_in(&dir, &[
-        "pkg", "verify-sig", target_file.to_str().unwrap(),
-        "--sig", sig_file.to_str().unwrap(),
-        "--pubkey", key_prefix.with_extension("pub").to_str().unwrap(),
-    ]).status.success());
+    assert!(run_in(
+        &dir,
+        &[
+            "pkg",
+            "sign",
+            target_file.to_str().unwrap(),
+            "--key",
+            key_prefix.with_extension("key").to_str().unwrap(),
+            "--out",
+            sig_file.to_str().unwrap(),
+        ]
+    )
+    .status
+    .success());
+    assert!(run_in(
+        &dir,
+        &[
+            "pkg",
+            "verify-sig",
+            target_file.to_str().unwrap(),
+            "--sig",
+            sig_file.to_str().unwrap(),
+            "--pubkey",
+            key_prefix.with_extension("pub").to_str().unwrap(),
+        ]
+    )
+    .status
+    .success());
     // 1-byte tamper must fail verification.
     let orig = fs::read(&target_file).unwrap();
     let mut tampered = orig.clone();
     tampered[0] ^= 0x01;
     fs::write(&target_file, &tampered).unwrap();
-    assert_eq!(run_in(&dir, &[
-        "pkg", "verify-sig", target_file.to_str().unwrap(),
-        "--sig", sig_file.to_str().unwrap(),
-        "--pubkey", key_prefix.with_extension("pub").to_str().unwrap(),
-    ]).status.code(), Some(1));
+    assert_eq!(
+        run_in(
+            &dir,
+            &[
+                "pkg",
+                "verify-sig",
+                target_file.to_str().unwrap(),
+                "--sig",
+                sig_file.to_str().unwrap(),
+                "--pubkey",
+                key_prefix.with_extension("pub").to_str().unwrap(),
+            ]
+        )
+        .status
+        .code(),
+        Some(1)
+    );
     fs::write(&target_file, &orig).unwrap();
 
     // 2. mn lint (text + json)
     let lint_file = dir.join("lint_sample.mn");
-    fs::write(&lint_file, "pub fn helper() {\n    let unused_x: i64 = 1;  \n}\n").unwrap();
+    fs::write(
+        &lint_file,
+        "pub fn helper() {\n    let unused_x: i64 = 1;  \n}\n",
+    )
+    .unwrap();
     let lint_t = run_in(&dir, &["lint", lint_file.to_str().unwrap()]);
     assert!(lint_t.status.success());
     assert!(String::from_utf8_lossy(&lint_t.stdout).contains("L_UNUSED_VAR"));
-    let lint_j = run_in(&dir, &["lint", lint_file.to_str().unwrap(), "--format=json"]);
+    let lint_j = run_in(
+        &dir,
+        &["lint", lint_file.to_str().unwrap(), "--format=json"],
+    );
     assert!(lint_j.status.success());
-    assert!(String::from_utf8_lossy(&lint_j.stdout).trim().starts_with('['));
+    assert!(String::from_utf8_lossy(&lint_j.stdout)
+        .trim()
+        .starts_with('['));
 
     // 3. mn doc (md + html)
     let doc_out = dir.join("docs_out");
-    let doc_md = run_in(&dir, &["doc", lib.to_str().unwrap(), "--format=md", "-o", doc_out.to_str().unwrap()]);
+    let doc_md = run_in(
+        &dir,
+        &[
+            "doc",
+            lib.to_str().unwrap(),
+            "--format=md",
+            "-o",
+            doc_out.to_str().unwrap(),
+        ],
+    );
     assert!(doc_md.status.success());
-    assert!(fs::read_to_string(doc_out.join("API.md")).unwrap().contains("Add two ints"));
-    let doc_html = run_in(&dir, &["doc", lib.to_str().unwrap(), "--format=html", "-o", doc_out.to_str().unwrap()]);
+    assert!(fs::read_to_string(doc_out.join("API.md"))
+        .unwrap()
+        .contains("Add two ints"));
+    let doc_html = run_in(
+        &dir,
+        &[
+            "doc",
+            lib.to_str().unwrap(),
+            "--format=html",
+            "-o",
+            doc_out.to_str().unwrap(),
+        ],
+    );
     assert!(doc_html.status.success());
-    assert!(fs::read_to_string(doc_out.join("index.html")).unwrap().contains("<!DOCTYPE html>"));
+    assert!(fs::read_to_string(doc_out.join("index.html"))
+        .unwrap()
+        .contains("<!DOCTYPE html>"));
 
     // 4. mn lsp --help
     assert!(run_in(&dir, &["lsp", "--help"]).status.success());
@@ -485,30 +640,66 @@ fn unified_phase6_ecosystem_cli_end_to_end() {
         .spawn()
         .unwrap();
     let frame = |s: &str| format!("Content-Length: {}\r\n\r\n{s}", s.len());
-    let init = frame(r#"{"seq":1,"type":"request","command":"initialize","arguments":{"adapterID":"mn"}}"#);
+    let init = frame(
+        r#"{"seq":1,"type":"request","command":"initialize","arguments":{"adapterID":"mn"}}"#,
+    );
     let disc = frame(r#"{"seq":2,"type":"request","command":"disconnect"}"#);
-    child.stdin.as_mut().unwrap().write_all(init.as_bytes()).unwrap();
-    child.stdin.as_mut().unwrap().write_all(disc.as_bytes()).unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(init.as_bytes())
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(disc.as_bytes())
+        .unwrap();
     let dap_out = child.wait_with_output().unwrap();
-    assert!(dap_out.status.success(), "{}", String::from_utf8_lossy(&dap_out.stderr));
+    assert!(
+        dap_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dap_out.stderr)
+    );
     let dap_txt = String::from_utf8_lossy(&dap_out.stdout);
     assert!(dap_txt.contains("supportsConfigurationDoneRequest") && dap_txt.contains("disconnect"));
 
     // 6. mn bench --runs 3 --format=json
     let bench_src = dir.join("b.mn");
     fs::write(&bench_src, "fn main() { print(2 + 2); }\n").unwrap();
-    let bench = run_in(&dir, &["bench", bench_src.to_str().unwrap(), "--runs", "3", "--backend", "vm", "--format=json"]);
-    assert!(bench.status.success(), "{}", String::from_utf8_lossy(&bench.stderr));
+    let bench = run_in(
+        &dir,
+        &[
+            "bench",
+            bench_src.to_str().unwrap(),
+            "--runs",
+            "3",
+            "--backend",
+            "vm",
+            "--format=json",
+        ],
+    );
+    assert!(
+        bench.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bench.stderr)
+    );
     assert!(String::from_utf8_lossy(&bench.stdout).contains("\"median_ms\""));
 
     // 7. mn sbom --verify and --cyclonedx
     let cdx = dir.join("sbom.cdx.json");
-    let sbom = run_in(root, &["sbom", "--verify", "--cyclonedx", cdx.to_str().unwrap()]);
-    assert!(sbom.status.success(), "{}", String::from_utf8_lossy(&sbom.stderr));
+    let sbom = run_in(
+        root,
+        &["sbom", "--verify", "--cyclonedx", cdx.to_str().unwrap()],
+    );
+    assert!(
+        sbom.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sbom.stderr)
+    );
     assert!(String::from_utf8_lossy(&sbom.stdout).contains("SBOM OK:"));
     assert!(fs::read_to_string(&cdx).unwrap().contains("\"CycloneDX\""));
 
     let _ = fs::remove_dir_all(&dir);
 }
-
-

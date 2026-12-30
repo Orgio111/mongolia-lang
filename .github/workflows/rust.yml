@@ -11,18 +11,20 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Host ~/.cargo/config.toml injects nightly -Zshare-generics + sccache.
   CARGO_ENCODED_RUSTFLAGS: ''
   RUSTC_WRAPPER: ''
 
 jobs:
   build:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      with:
-        persist-credentials: false
-    - name: Build
-      run: cargo build --verbose --workspace --locked
-    - name: Run tests
-      run: cargo test --verbose --workspace --locked
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: cargo build --verbose --workspace --locked
+      - name: Run tests
+        run: cargo test --verbose --workspace --locked

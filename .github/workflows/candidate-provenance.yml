@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository_owner == 'Orgio111' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -20,6 +20,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Security gates
+        run: |
+          python3 scripts/security/check_workflows.py
+          python3 scripts/release/check_sbom.py
+          python3 scripts/security/scan_secrets.py --fail-on-findings
       - run: cargo fetch --locked
       - run: python3 scripts/release/build_binary.py x86_64-unknown-linux-gnu dist
       - run: python3 scripts/release/verify_binary.py dist/mn-*-x86_64-unknown-linux-gnu.zip

@@ -1,0 +1,84 @@
+name: Self-hosted trusted qualification
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_ENCODED_RUSTFLAGS: ''
+  RUSTC_WRAPPER: ''
+
+jobs:
+  fuzz-and-advisories:
+    if: github.repository_owner == 'Orgio111' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Clean ephemeral working directory
+        run: |
+          rm -rf "$RUNNER_TEMP/mn-fuzz-work"
+          mkdir -p "$RUNNER_TEMP/mn-fuzz-work"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          clean: true
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-11-12 --profile minimal
+      - run: cargo install --locked cargo-fuzz --version 0.13.2
+      - run: cargo install --locked cargo-audit --version 0.22.1
+      - run: cargo audit --file Cargo.lock
+      - run: cargo audit --file rust_core/Cargo.lock
+      - run: cargo audit --file fuzz/Cargo.lock
+      - run: cargo fetch --manifest-path fuzz/Cargo.toml --locked
+      - name: Bounded ASan and leak campaigns
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          ASAN_OPTIONS: detect_leaks=1
+        run: |
+          for t in lexer parser runtime bytecode project typecheck shape_check ir_verifier ffi checkpoint_decoder kernel_input; do
+            mkdir -p "fuzz/corpus/$t"
+            cargo +nightly-2026-11-12 fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- -runs=50000 -seed=20261118 -max_len=4096 -timeout=10
+          done
+          git diff --exit-code -- fuzz/Cargo.lock
+
+  mlir-conformance:
+    if: github.repository_owner == 'Orgio111' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          clean: true
+          persist-credentials: false
+      - name: Locate preinstalled LLVM 19 tools
+        run: |
+          found=""
+          for d in "$HOME/mn-toolchains/LLVM-19.1.7-Linux-X64/bin" "$HOME/tools/llvm19/bin" /usr/lib/llvm-19/bin; do
+            if [ -x "$d/mlir-opt" ] && [ -x "$d/mlir-cpu-runner" ]; then
+              found="$d"
+              echo "MN_LLVM19=$d" >> "$GITHUB_ENV"
+              "$d/mlir-opt" --version
+              break
+            fi
+          done
+          test -n "$found"
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --locked --release -p mn-cli --features mlir
+      - run: python3 scripts/phase16_mlir.py target/release/mn "$MN_LLVM19"
+      - run: python3 scripts/phase17_native.py target/release/mn "$MN_LLVM19" --all-levels
+      - run: python3 scripts/phase18_kernel_check.py
+      - name: Compare explicit MIR branch paths
+        env:
+          MN_MLIR_RUNNER_LIB: /tmp/libmn16_runner.so
+        run: |
+          MN_MLIR_TOOLS="$MN_LLVM19" rustc --edition=2021 --crate-type=cdylib -O tools/mlir/runner.rs -o "$MN_MLIR_RUNNER_LIB"
+          MN_MLIR_TOOLS="$MN_LLVM19" cargo test --locked -p mn-core --features mlir mlir_cfg_runner_differential -- --ignored

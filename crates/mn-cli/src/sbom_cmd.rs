@@ -16,15 +16,16 @@ fn parse_cargo_lock(text: &str) -> Vec<LockPkg> {
     let mut name = String::new();
     let mut version = String::new();
     let mut checksum = None;
-    let flush = |pkgs: &mut Vec<LockPkg>, name: &mut String, ver: &mut String, ck: &mut Option<String>| {
-        if !name.is_empty() && !ver.is_empty() {
-            pkgs.push(LockPkg {
-                name: std::mem::take(name),
-                version: std::mem::take(ver),
-                checksum: ck.take(),
-            });
-        }
-    };
+    let flush =
+        |pkgs: &mut Vec<LockPkg>, name: &mut String, ver: &mut String, ck: &mut Option<String>| {
+            if !name.is_empty() && !ver.is_empty() {
+                pkgs.push(LockPkg {
+                    name: std::mem::take(name),
+                    version: std::mem::take(ver),
+                    checksum: ck.take(),
+                });
+            }
+        };
     for raw in text.lines() {
         let line = raw.trim();
         if line == "[[package]]" {
@@ -146,7 +147,10 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             if let Some(ref ck) = p.checksum {
                 if !sbom_text.contains(ck) {
-                    return Err((1, format!("SBOM digest mismatch for {}@{}", p.name, p.version)));
+                    return Err((
+                        1,
+                        format!("SBOM digest mismatch for {}@{}", p.name, p.version),
+                    ));
                 }
             }
         }
@@ -165,7 +169,11 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
     if let Some(cdx) = cyclonedx {
         let json = build_cyclonedx_json(&pkgs);
         fs::write(&cdx, json).map_err(|e| (1, e.to_string()))?;
-        let _ = writeln!(std::io::stdout(), "Wrote CycloneDX SBOM to {}", cdx.display());
+        let _ = writeln!(
+            std::io::stdout(),
+            "Wrote CycloneDX SBOM to {}",
+            cdx.display()
+        );
     }
     Ok(())
 }

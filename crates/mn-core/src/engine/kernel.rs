@@ -59,7 +59,7 @@ fn lower_expr_to_op(expr: &Expr, params: &[(String, Type)]) -> Option<KernelOp> 
     }
 }
 
-fn extract_return_expr<'a>(body: &'a [Stmt]) -> Option<&'a Expr> {
+fn extract_return_expr(body: &[Stmt]) -> Option<&Expr> {
     for stmt in body.iter().rev() {
         match stmt {
             Stmt::Return(Some(e)) | Stmt::Expr(e) => return Some(e),
@@ -144,7 +144,7 @@ pub fn build_tile_plan(f: &Function) -> Option<TileKernelPlan> {
     let tile = f.meta.kernel_tile?;
     let expr = extract_return_expr(&f.body)
         .and_then(|e| lower_expr_to_op(e, &f.params))
-        .unwrap_or_else(|| {
+        .unwrap_or({
             if f.params.is_empty() {
                 KernelOp::Const(0.0)
             } else {
@@ -342,7 +342,11 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
             f.name,
             hw.features.avx2,
             hw.features.fma,
-            if plan.is_matmul { "tiled_gemm" } else { "tiled_map" }
+            if plan.is_matmul {
+                "tiled_gemm"
+            } else {
+                "tiled_map"
+            }
         );
         let _ = writeln!(cpu_simd_ir, "  for row_tile in 0..M step {tm}:");
         let _ = writeln!(cpu_simd_ir, "    for col_tile in 0..N step {tn}:");
@@ -361,7 +365,11 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
         }
 
         let mut gpu_wgsl_ir = String::new();
-        let _ = writeln!(gpu_wgsl_ir, "// Lowered WGSL compute tile kernel `{}`", f.name);
+        let _ = writeln!(
+            gpu_wgsl_ir,
+            "// Lowered WGSL compute tile kernel `{}`",
+            f.name
+        );
         let _ = writeln!(gpu_wgsl_ir, "struct TileDims {{");
         let _ = writeln!(gpu_wgsl_ir, "  m: u32,");
         let _ = writeln!(gpu_wgsl_ir, "  n: u32,");
@@ -402,27 +410,55 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
                 "fn {}(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {{",
                 f.name
             );
-            let _ = writeln!(gpu_wgsl_ir, "  // shared memory = {} bytes", shared_mem_bytes * 2);
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "  // shared memory = {} bytes",
+                shared_mem_bytes * 2
+            );
             let _ = writeln!(gpu_wgsl_ir, "  let row = gid.y;");
             let _ = writeln!(gpu_wgsl_ir, "  let col = gid.x;");
             let _ = writeln!(gpu_wgsl_ir, "  var acc: {ret_ty} = {ret_ty}(0);");
-            let _ = writeln!(gpu_wgsl_ir, "  let num_tiles = (dims.k + {tn}u - 1u) / {tn}u;");
-            let _ = writeln!(gpu_wgsl_ir, "  for (var t: u32 = 0u; t < num_tiles; t = t + 1u) {{");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "  let num_tiles = (dims.k + {tn}u - 1u) / {tn}u;"
+            );
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "  for (var t: u32 = 0u; t < num_tiles; t = t + 1u) {{"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    let a_col = t * {tn}u + lid.x;");
             let _ = writeln!(gpu_wgsl_ir, "    let b_row = t * {tm}u + lid.y;");
             let _ = writeln!(gpu_wgsl_ir, "    if (row < dims.m && a_col < dims.k) {{");
-            let _ = writeln!(gpu_wgsl_ir, "      tile_buf[lid.y * {tn}u + lid.x] = {a_name}[row * dims.k + a_col];");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "      tile_buf[lid.y * {tn}u + lid.x] = {a_name}[row * dims.k + a_col];"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    }} else {{");
-            let _ = writeln!(gpu_wgsl_ir, "      tile_buf[lid.y * {tn}u + lid.x] = {elem_ty}(0);");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "      tile_buf[lid.y * {tn}u + lid.x] = {elem_ty}(0);"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    }}");
             let _ = writeln!(gpu_wgsl_ir, "    if (b_row < dims.k && col < dims.n) {{");
-            let _ = writeln!(gpu_wgsl_ir, "      tile_rhs[lid.y * {tn}u + lid.x] = {b_name}[b_row * dims.n + col];");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "      tile_rhs[lid.y * {tn}u + lid.x] = {b_name}[b_row * dims.n + col];"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    }} else {{");
-            let _ = writeln!(gpu_wgsl_ir, "      tile_rhs[lid.y * {tn}u + lid.x] = {elem_ty}(0);");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "      tile_rhs[lid.y * {tn}u + lid.x] = {elem_ty}(0);"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    }}");
             let _ = writeln!(gpu_wgsl_ir, "    workgroupBarrier();");
-            let _ = writeln!(gpu_wgsl_ir, "    for (var kk: u32 = 0u; kk < {tn}u; kk = kk + 1u) {{");
-            let _ = writeln!(gpu_wgsl_ir, "      acc = acc + tile_buf[lid.y * {tn}u + kk] * tile_rhs[kk * {tn}u + lid.x];");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "    for (var kk: u32 = 0u; kk < {tn}u; kk = kk + 1u) {{"
+            );
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "      acc = acc + tile_buf[lid.y * {tn}u + kk] * tile_rhs[kk * {tn}u + lid.x];"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    }}");
             let _ = writeln!(gpu_wgsl_ir, "    workgroupBarrier();");
             let _ = writeln!(gpu_wgsl_ir, "  }}");
@@ -491,7 +527,10 @@ fn main() {}
         let irs = lower_kernels(&prog);
         assert_eq!(irs.len(), 1);
         let wgsl = &irs[0].gpu_wgsl_ir;
-        assert!(!wgsl.contains("tile_buf[tid] = tile_buf[tid]"), "no-op leaked: {wgsl}");
+        assert!(
+            !wgsl.contains("tile_buf[tid] = tile_buf[tid]"),
+            "no-op leaked: {wgsl}"
+        );
         assert!(wgsl.contains("@group(0) @binding(0) var<storage, read> x: array<f32>;"));
         assert!(wgsl.contains("@group(0) @binding(1) var<storage, read> y: array<f32>;"));
         assert!(wgsl.contains("var<storage, read_write> out_buf: array<f32>;"));
@@ -522,7 +561,9 @@ fn main() {}
         let irs = lower_kernels(&prog);
         assert_eq!(irs.len(), 1);
         assert!(irs[0].gpu_wgsl_ir.contains("tile_rhs"));
-        assert!(irs[0].gpu_wgsl_ir.contains("out_buf[row * dims.n + col] = acc;"));
+        assert!(irs[0]
+            .gpu_wgsl_ir
+            .contains("out_buf[row * dims.n + col] = acc;"));
         let plan = build_tile_plan(&prog[0]).unwrap();
         let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         let b = [7.0, 8.0, 9.0, 10.0, 11.0, 12.0];

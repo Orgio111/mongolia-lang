@@ -63,7 +63,12 @@ fn extract_docs(path: &Path, items: &mut Vec<DocItem>) {
         .iter()
         .find(|(prefix, _)| trimmed.starts_with(prefix));
         if let Some((_, kind)) = decl {
-            let sig = trimmed.split('{').next().unwrap_or(trimmed).trim().to_string();
+            let sig = trimmed
+                .split('{')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .to_string();
             items.push(DocItem {
                 kind: (*kind).into(),
                 signature: sig,
@@ -145,7 +150,10 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
     } else {
         let mut s = String::from("# Mongolia API Documentation\n\n");
         for it in &items {
-            s.push_str(&format!("## `{}`\n\n- **Kind:** `{}`\n- **File:** `{}`\n", it.signature, it.kind, it.file));
+            s.push_str(&format!(
+                "## `{}`\n\n- **Kind:** `{}`\n- **File:** `{}`\n",
+                it.signature, it.kind, it.file
+            ));
             if !it.doc.is_empty() {
                 s.push_str(&format!("\n{}\n", it.doc));
             }

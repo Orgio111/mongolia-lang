@@ -814,7 +814,10 @@ fn transformer_execute(cmd: &str, rest: &[String]) -> Result<String, Failure> {
             let model = atomic_ckpt::load_atomic(Path::new(model_path)).map_err(failed)?;
             let data = std::fs::read(data_path).map_err(|e| failed(format!("{data_path}: {e}")))?;
             let loss = model.eval_bytes(&data).map_err(failed)?;
-            Ok(format!("model=transformer step={} loss={loss:.6}", model.step))
+            Ok(format!(
+                "model=transformer step={} loss={loss:.6}",
+                model.step
+            ))
         }
         _ => {
             let [model_path, prefix, flags @ ..] = rest else {
@@ -862,14 +865,16 @@ fn ai_bench_execute(rest: &[String]) -> Result<String, Failure> {
     let t0 = Instant::now();
     let mut checksum = 0.0f32;
     for _ in 0..iters {
-        let c = mn_core::simd::gemm_f32_scalar(&a, &b, m, k, n).map_err(|e| failed(e.to_string()))?;
+        let c =
+            mn_core::simd::gemm_f32_scalar(&a, &b, m, k, n).map_err(|e| failed(e.to_string()))?;
         checksum += c[0];
     }
     let scalar_ms = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
     let t1 = Instant::now();
     let mut checksum_simd = 0.0f32;
     for _ in 0..iters {
-        let c = mn_core::simd::gemm_f32(&a, &b, m, k, n, feats).map_err(|e| failed(e.to_string()))?;
+        let c =
+            mn_core::simd::gemm_f32(&a, &b, m, k, n, feats).map_err(|e| failed(e.to_string()))?;
         checksum_simd += c[0];
     }
     let simd_ms = t1.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
