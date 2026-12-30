@@ -17,3 +17,14 @@ __pycache__/
 *.oslot
 .pytest_cache/
 /benchmarks/omni_results/
+
+# Secrets & local environment files (VXNQR-MN-034 / F03)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
