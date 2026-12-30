@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mn-0.4.0-dev.3-cargo-complete",
-  "documentNamespace": "urn:mn:spdx:complete:3508b6f865cd32fcaf0e706c81da817e7db611eeab63035fe53f814a86a1830a",
+  "documentNamespace": "urn:mn:spdx:complete:6cdcdee15d29876177287669252a0277c4fe1edef20d5321f1f7c94fd6cfd337",
   "creationInfo": {
     "created": "2026-12-30T00:00:00Z",
     "creators": [
@@ -260,9 +260,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-lockfile-fuzz-Cargo.lock-409f944d3dfa",
+      "SPDXID": "SPDXRef-lockfile-fuzz-Cargo.lock-7b287f57dba3",
       "name": "lockfile-fuzz-Cargo.lock",
-      "versionInfo": "409f944d3dfa",
+      "versionInfo": "7b287f57dba3",
       "downloadLocation": "file://fuzz/Cargo.lock",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -271,7 +271,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "409f944d3dfab370fdfd302fe6b762b11f78a7e8dadcab9ec892721262a6d10f"
+          "checksumValue": "7b287f57dba3f191f4f2aa197ba5cb6c716d33f76f6da83cbe68b54280aab4bb"
         }
       ]
     },
@@ -805,7 +805,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-lockfile-fuzz-Cargo.lock-409f944d3dfa"
+      "relatedSpdxElement": "SPDXRef-lockfile-fuzz-Cargo.lock-7b287f57dba3"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",

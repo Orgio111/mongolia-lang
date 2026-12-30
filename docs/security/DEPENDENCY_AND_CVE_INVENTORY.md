@@ -17,7 +17,7 @@
 |---|---|---|---|---|
 | `Cargo.lock` | `9ff5efa184f516ef…` | 28 | none | none |
 | `rust_core/Cargo.lock` | `2617b17cefbac5be…` | 1 | none | none |
-| `fuzz/Cargo.lock` | `409f944d3dfab370…` | 21 | none | none |
+| `fuzz/Cargo.lock` | `7b287f57dba3f191…` | 22 | none | none |
 
 ## Known Pin Check (Offline)
 
@@ -81,6 +81,7 @@ Checks root `Cargo.lock` against historical remediation baseline (`serde_json >=
 | `fuzz/Cargo.lock` | `libfuzzer-sys` | `0.4.13` | `a9fd2f41a1cba099…` |
 | `fuzz/Cargo.lock` | `mn-core` | `0.4.0-dev.3` | workspace/local |
 | `fuzz/Cargo.lock` | `mn-fuzz` | `0.0.0` | workspace/local |
+| `fuzz/Cargo.lock` | `omni_rust_core` | `0.1.0` | workspace/local |
 | `fuzz/Cargo.lock` | `proc-macro2` | `1.0.107` | `985e7ec9bb745e6c…` |
 | `fuzz/Cargo.lock` | `quote` | `1.0.47` | `1fbf4db142a473a8…` |
 | `fuzz/Cargo.lock` | `r-efi` | `6.0.0` | `f8dcc9c7d52a8116…` |

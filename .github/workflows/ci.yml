@@ -48,6 +48,16 @@ jobs:
             bootstrap/runtime/mn_runtime.c tests/native/test_mn_runtime_safety.c \
             -o "$RUNNER_TEMP/test_mn_runtime_asan"
           "$RUNNER_TEMP/test_mn_runtime_asan"
+      - name: Python security, checkpoint, supply chain, and cross-platform suites
+        run: |
+          python3 -m unittest discover -s tests/ai_security -v
+          python3 -m unittest discover -s tests/checkpoint -v
+          python3 -m unittest discover -s tests/supply_chain -v
+          python3 -m unittest discover -s tests/cross_platform -v
+          python3 scripts/security/audit_dependencies.py
+      - name: Fuzz targets compile check
+        run: cargo check --manifest-path fuzz/Cargo.toml
+
 
   test:
     needs: security-gates
