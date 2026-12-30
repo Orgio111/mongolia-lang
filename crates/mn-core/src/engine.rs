@@ -13,7 +13,8 @@ mod hir;
 mod host;
 pub mod kernel;
 pub use host::{
-    clear_host_directory, run_bootstrap, run_with_args, set_host_directory, BootstrapBudget,
+    cap_mkdir, cap_read, cap_remove, cap_write, clear_host_directory, run_bootstrap, run_with_args,
+    set_host_directory, with_capability, BootstrapBudget, CapabilityToken, HostApiPermissions,
 };
 pub mod machine;
 mod match_lower;
@@ -25,6 +26,7 @@ pub(crate) mod values;
 pub use checker::{check, validate};
 pub use runtime::{run, Arg, PersistentCudaSession};
 use tensor::area;
+pub use values::{with_cancel, CancelToken};
 
 const MAX_ELEMENTS: usize = 1_000_000;
 const MAX_STEPS: usize = 1_000_000;

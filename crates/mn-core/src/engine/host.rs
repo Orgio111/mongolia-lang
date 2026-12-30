@@ -7,7 +7,125 @@ use std::{
     io::{Read, Write},
     path::Path,
     rc::Rc,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::Instant,
 };
+
+static NEXT_CAP_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Explicit per-operation allowlist for a scoped host capability token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostApiPermissions {
+    pub allow_read: bool,
+    pub allow_write: bool,
+    pub allow_exists: bool,
+    pub allow_remove: bool,
+    pub allow_mkdir: bool,
+    pub max_file_bytes: usize,
+}
+
+impl Default for HostApiPermissions {
+    fn default() -> Self {
+        Self {
+            allow_read: true,
+            allow_write: false,
+            allow_exists: true,
+            allow_remove: false,
+            allow_mkdir: false,
+            max_file_bytes: COLLECTION_LIMIT,
+        }
+    }
+}
+
+impl HostApiPermissions {
+    pub fn read_write(max_file_bytes: usize) -> Self {
+        Self {
+            allow_read: true,
+            allow_write: true,
+            allow_exists: true,
+            allow_remove: true,
+            allow_mkdir: true,
+            max_file_bytes,
+        }
+    }
+}
+
+struct CapabilityInner {
+    id: u64,
+    vm_id: u64,
+    permissions: HostApiPermissions,
+    expires_at: Option<Instant>,
+    revoked: AtomicBool,
+    root: Option<File>,
+}
+
+/// Thread-safe, revocable, expiring, VM-scoped host capability token (VXN-073).
+#[derive(Clone)]
+pub struct CapabilityToken(Arc<CapabilityInner>);
+
+impl CapabilityToken {
+    /// Mint a capability scoped to `vm_id`, `path`, `permissions`, and optional expiry.
+    /// Fails closed on unsupported platforms or invalid directories.
+    pub fn new(
+        vm_id: u64,
+        path: &Path,
+        permissions: HostApiPermissions,
+        expires_at: Option<Instant>,
+    ) -> Result<Self, Error> {
+        let root = platform::directory(path).map_err(|_| {
+            error(
+                &Span::default(),
+                "E_CAPABILITY",
+                "capability directory denied",
+            )
+        })?;
+        Ok(Self(Arc::new(CapabilityInner {
+            id: NEXT_CAP_ID.fetch_add(1, Ordering::Relaxed),
+            vm_id,
+            permissions,
+            expires_at,
+            revoked: AtomicBool::new(false),
+            root: Some(root),
+        })))
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+
+    pub fn vm_id(&self) -> u64 {
+        self.0.vm_id
+    }
+
+    pub fn permissions(&self) -> HostApiPermissions {
+        self.0.permissions
+    }
+
+    /// Immediately revoke this token across all threads.
+    pub fn revoke(&self) {
+        self.0.revoked.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_valid(&self, expected_vm: Option<u64>) -> bool {
+        if self.0.revoked.load(Ordering::SeqCst) {
+            return false;
+        }
+        if let Some(exp) = self.0.expires_at {
+            if Instant::now() >= exp {
+                return false;
+            }
+        }
+        if let Some(vm) = expected_vm {
+            if self.0.vm_id != vm {
+                return false;
+            }
+        }
+        self.0.root.is_some()
+    }
+}
 
 /// Explicit resource budget for running the self-hosted compiler via `mn bootstrap`.
 /// Default sandbox limits (`COLLECTION_LIMIT`, `MAX_STEPS`, `MAX_DEPTH`) remain
@@ -38,8 +156,33 @@ struct BootstrapState {
 
 thread_local! {
  static ROOT: RefCell<Option<File>> = const { RefCell::new(None) };
+ static CAPABILITY: RefCell<Option<(u64, CapabilityToken)>> = const { RefCell::new(None) };
  static BOOTSTRAP: RefCell<Option<BootstrapState>> = const { RefCell::new(None) };
  static ARGS: RefCell<Rc<Vec<u8>>> = RefCell::default();
+}
+
+/// Execute `run` with a scoped, revocable, expiring capability bound strictly to `vm_id`.
+/// The previous capability slot is unconditionally restored on return or panic (RAII).
+pub fn with_capability<T>(
+    vm_id: u64,
+    token: &CapabilityToken,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if !token.is_valid(Some(vm_id)) {
+        return Err(error(
+            &Span::default(),
+            "E_CAPABILITY",
+            "capability revoked, expired, or bound to another VM",
+        ));
+    }
+    struct RestoreCap(Option<(u64, CapabilityToken)>);
+    impl Drop for RestoreCap {
+        fn drop(&mut self) {
+            CAPABILITY.set(self.0.take());
+        }
+    }
+    let _guard = RestoreCap(CAPABILITY.replace(Some((vm_id, token.clone()))));
+    run()
 }
 
 pub(crate) fn active_collection_limit() -> usize {
@@ -50,6 +193,11 @@ pub(crate) fn active_collection_limit() -> usize {
 }
 
 pub(crate) fn active_max_file_bytes() -> usize {
+    if let Some(limit) =
+        CAPABILITY.with_borrow(|c| c.as_ref().map(|(_, t)| t.0.permissions.max_file_bytes))
+    {
+        return limit;
+    }
     BOOTSTRAP.with_borrow(|b| {
         b.as_ref()
             .map_or(COLLECTION_LIMIT, |s| s.budget.max_file_bytes)
@@ -159,7 +307,47 @@ fn with_args_limit(
     run()
 }
 
+fn open_with_cap(
+    name: &str,
+    write: bool,
+    executable: bool,
+    span: &Span,
+) -> Option<Result<File, Error>> {
+    CAPABILITY.with_borrow(|slot| {
+        let (vm_id, token) = slot.as_ref()?;
+        let denied = || {
+            error(
+                span,
+                "E_CAPABILITY",
+                "capability denied, revoked, or expired",
+            )
+        };
+        if !token.is_valid(Some(*vm_id)) {
+            return Some(Err(denied()));
+        }
+        if (write && !token.0.permissions.allow_write)
+            || (!write && !token.0.permissions.allow_read)
+        {
+            return Some(Err(denied()));
+        }
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+            return Some(Err(error(span, "E_IO", "host file unavailable or denied")));
+        }
+        let mode = if executable { 0o755 } else { 0o600 };
+        let Some(root) = token.0.root.as_ref() else {
+            return Some(Err(denied()));
+        };
+        Some(
+            platform::open(root, name, write, mode)
+                .map_err(|_| error(span, "E_IO", "host file unavailable or denied")),
+        )
+    })
+}
+
 fn open(name: &str, write: bool, executable: bool, span: &Span) -> Result<File, Error> {
+    if let Some(res) = open_with_cap(name, write, executable, span) {
+        return res;
+    }
     let denied = || error(span, "E_IO", "host file unavailable or denied");
     let has_boot = is_bootstrap();
     if has_boot {
@@ -214,6 +402,25 @@ pub(super) fn write(name: &str, data: &[u8], span: &Span) -> Result<(), Error> {
 }
 
 pub(super) fn exists(name: &str, span: &Span) -> Result<bool, Error> {
+    if let Some(res) = CAPABILITY.with_borrow(|slot| {
+        let (vm_id, token) = slot.as_ref()?;
+        if !token.is_valid(Some(*vm_id)) || !token.0.permissions.allow_exists {
+            return Some(Err(error(
+                span,
+                "E_CAPABILITY",
+                "capability denied, revoked, or expired",
+            )));
+        }
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+            return Some(Err(error(span, "E_IO", "host file unavailable or denied")));
+        }
+        Some(
+            platform::exists(token.0.root.as_ref()?, name)
+                .map_err(|_| error(span, "E_IO", "host file unavailable or denied")),
+        )
+    }) {
+        return res;
+    }
     let denied = || error(span, "E_IO", "host file unavailable or denied");
     if is_bootstrap() {
         return BOOTSTRAP.with_borrow(|b| {
@@ -230,6 +437,25 @@ pub(super) fn exists(name: &str, span: &Span) -> Result<bool, Error> {
 }
 
 pub(super) fn remove(name: &str, span: &Span) -> Result<bool, Error> {
+    if let Some(res) = CAPABILITY.with_borrow(|slot| {
+        let (vm_id, token) = slot.as_ref()?;
+        if !token.is_valid(Some(*vm_id)) || !token.0.permissions.allow_remove {
+            return Some(Err(error(
+                span,
+                "E_CAPABILITY",
+                "capability denied, revoked, or expired",
+            )));
+        }
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+            return Some(Err(error(span, "E_IO", "host file unavailable or denied")));
+        }
+        Some(
+            platform::remove(token.0.root.as_ref()?, name)
+                .map_err(|_| error(span, "E_IO", "host file unavailable or denied")),
+        )
+    }) {
+        return res;
+    }
     let denied = || error(span, "E_IO", "host file unavailable or denied");
     if is_bootstrap() {
         return BOOTSTRAP.with_borrow(|b| {
@@ -246,6 +472,25 @@ pub(super) fn remove(name: &str, span: &Span) -> Result<bool, Error> {
 }
 
 pub(super) fn mkdir(name: &str, span: &Span) -> Result<bool, Error> {
+    if let Some(res) = CAPABILITY.with_borrow(|slot| {
+        let (vm_id, token) = slot.as_ref()?;
+        if !token.is_valid(Some(*vm_id)) || !token.0.permissions.allow_mkdir {
+            return Some(Err(error(
+                span,
+                "E_CAPABILITY",
+                "capability denied, revoked, or expired",
+            )));
+        }
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+            return Some(Err(error(span, "E_IO", "host file unavailable or denied")));
+        }
+        Some(
+            platform::mkdir(token.0.root.as_ref()?, name)
+                .map_err(|_| error(span, "E_IO", "host file unavailable or denied")),
+        )
+    }) {
+        return res;
+    }
     let denied = || error(span, "E_IO", "host file unavailable or denied");
     if is_bootstrap() {
         return BOOTSTRAP.with_borrow(|b| {
@@ -259,6 +504,20 @@ pub(super) fn mkdir(name: &str, span: &Span) -> Result<bool, Error> {
     ROOT.with_borrow(|root| {
         platform::mkdir(root.as_ref().ok_or_else(denied)?, name).map_err(|_| denied())
     })
+}
+
+/// Public scoped-capability test helpers wrapping `read`/`write`/`remove`/`mkdir`/`exists`.
+pub fn cap_read(name: &str, span: &Span) -> Result<Vec<u8>, Error> {
+    read(name, span)
+}
+pub fn cap_write(name: &str, data: &[u8], span: &Span) -> Result<(), Error> {
+    write(name, data, span)
+}
+pub fn cap_remove(name: &str, span: &Span) -> Result<bool, Error> {
+    remove(name, span)
+}
+pub fn cap_mkdir(name: &str, span: &Span) -> Result<bool, Error> {
+    mkdir(name, span)
 }
 
 #[cfg(all(

@@ -252,9 +252,33 @@ pub fn write_model(model: &Model) -> Result<Vec<u8>, MnmfError> {
     Ok(out)
 }
 
+/// Maximum allowed raw MNMF model byte size (512 MiB default).
+pub const MAX_MODEL_BYTES: usize = 512 * 1024 * 1024;
+
+/// Parse and validate an MNMF model with an explicit maximum byte budget.
+pub fn read_model_bounded(
+    bytes: &[u8],
+    allowed_architectures: &[&str],
+    max_bytes: usize,
+) -> Result<Model, MnmfError> {
+    if bytes.len() > max_bytes {
+        return Err(MnmfError::InvalidDirectory(format!(
+            "model size {} exceeds budget {max_bytes}",
+            bytes.len()
+        )));
+    }
+    read_model(bytes, allowed_architectures)
+}
+
 /// Parse and validate an MNMF model from bytes. `allowed_architectures`
 /// restricts accepted architecture identifiers (empty = accept any).
 pub fn read_model(bytes: &[u8], allowed_architectures: &[&str]) -> Result<Model, MnmfError> {
+    if bytes.len() > MAX_MODEL_BYTES {
+        return Err(MnmfError::InvalidDirectory(format!(
+            "model size {} exceeds limit {MAX_MODEL_BYTES}",
+            bytes.len()
+        )));
+    }
     if bytes.len() < HEADER_FIXED + 4 {
         return Err(MnmfError::Truncated);
     }

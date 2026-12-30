@@ -96,11 +96,8 @@ fn join_spawned(handles: Vec<SpawnHandle<'_>>, output: &mut String) -> Result<()
             Ok(Ok(child_out)) => {
                 if first_err.is_none() && !child_out.is_empty() {
                     if child_out.len() > super::MAX_OUTPUT.saturating_sub(output.len()) {
-                        first_err = Some(error(
-                            &Span::default(),
-                            "E_LIMIT",
-                            "output budget exceeded",
-                        ));
+                        first_err =
+                            Some(error(&Span::default(), "E_LIMIT", "output budget exceeded"));
                     } else {
                         output.push_str(&child_out);
                     }
@@ -113,7 +110,11 @@ fn join_spawned(handles: Vec<SpawnHandle<'_>>, output: &mut String) -> Result<()
             }
             Err(_) => {
                 if first_err.is_none() {
-                    first_err = Some(error(&Span::default(), "E_PANIC", "spawned thread panicked"));
+                    first_err = Some(error(
+                        &Span::default(),
+                        "E_PANIC",
+                        "spawned thread panicked",
+                    ));
                 }
             }
         }
@@ -202,6 +203,10 @@ impl CheckedProgram<'_> {
                 (Ok(_), Err(e)) => Err(e),
             }
         })
+    }
+    /// Execute with a cooperative cancellation / deadline token, cleanly releasing resources.
+    pub fn run_with_cancel(&self, cancel: &values::CancelToken) -> Result<String, Error> {
+        values::with_cancel(cancel, || self.run())
     }
     pub fn run_cuda(&self, worker: &Path) -> Result<String, Error> {
         let span = Span { start: 0, end: 0 };
@@ -776,36 +781,44 @@ where
                         let derivatives = self.derivatives;
                         let spawn_span = *span;
                         let next_depth = depth + 1;
+                        let parent_cancel = values::current_cancel_token();
                         let handle = scope.spawn(move || {
-                            let mut child_env = Scope {
-                                bindings: snapshot
-                                    .into_iter()
-                                    .map(|(n, v)| (n, v.map(values::OwnedValue::into_value)))
-                                    .collect(),
-                            };
-                            std::thread::scope(|inner_scope| {
-                                let mut child = Machine {
-                                    signatures,
-                                    derivatives,
-                                    fuel: Fuel(MAX_STEPS),
-                                    output: String::new(),
-                                    worker: None,
-                                    spawn_scope: Some(inner_scope),
-                                    spawned: Vec::new(),
+                            let run_child = || {
+                                let mut child_env = Scope {
+                                    bindings: snapshot
+                                        .into_iter()
+                                        .map(|(n, v)| (n, v.map(values::OwnedValue::into_value)))
+                                        .collect(),
                                 };
-                                let flow = child.exec_block(body, &mut child_env, next_depth);
-                                let children = std::mem::take(&mut child.spawned);
-                                let mut out = child.output;
-                                let join_res = join_spawned(children, &mut out);
-                                match flow? {
-                                    Flow::Normal => join_res.map(|()| out),
-                                    _ => Err(error(
-                                        &spawn_span,
-                                        "E_CONTROL",
-                                        "return/break/continue cannot escape spawn block",
-                                    )),
-                                }
-                            })
+                                std::thread::scope(|inner_scope| {
+                                    let mut child = Machine {
+                                        signatures,
+                                        derivatives,
+                                        fuel: Fuel(MAX_STEPS),
+                                        output: String::new(),
+                                        worker: None,
+                                        spawn_scope: Some(inner_scope),
+                                        spawned: Vec::new(),
+                                    };
+                                    let flow = child.exec_block(body, &mut child_env, next_depth);
+                                    let children = std::mem::take(&mut child.spawned);
+                                    let mut out = child.output;
+                                    let join_res = join_spawned(children, &mut out);
+                                    match flow? {
+                                        Flow::Normal => join_res.map(|()| out),
+                                        _ => Err(error(
+                                            &spawn_span,
+                                            "E_CONTROL",
+                                            "return/break/continue cannot escape spawn block",
+                                        )),
+                                    }
+                                })
+                            };
+                            if let Some(tok) = parent_cancel {
+                                values::with_cancel(&tok, run_child)
+                            } else {
+                                run_child()
+                            }
                         });
                         self.spawned.push(handle);
                         Flow::Normal
@@ -1007,16 +1020,13 @@ where
                 if let Some(v) = matched_val {
                     Ok(v)
                 } else {
-                    let wild = arms
-                        .iter()
-                        .find(|a| a.segments.is_none())
-                        .ok_or_else(|| {
-                            error(
-                                &expr.span,
-                                "E_EXHAUSTIVE",
-                                "match_bits requires a wildcard '_' fallback arm",
-                            )
-                        })?;
+                    let wild = arms.iter().find(|a| a.segments.is_none()).ok_or_else(|| {
+                        error(
+                            &expr.span,
+                            "E_EXHAUSTIVE",
+                            "match_bits requires a wildcard '_' fallback arm",
+                        )
+                    })?;
                     self.eval(&wild.body, env, depth + 1)
                 }
             }
