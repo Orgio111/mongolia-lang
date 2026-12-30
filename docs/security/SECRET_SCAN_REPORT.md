@@ -4,8 +4,8 @@
 
 ## Scanner Coverage
 
-- Built-in deterministic scanner (working tree): `1257` files scanned, `0` finding(s)
-- Built-in deterministic scanner (git history): `EXECUTED` (90 commits, `0` finding(s))
+- Built-in deterministic scanner (working tree): `1276` files scanned, `0` finding(s)
+- Built-in deterministic scanner (git history): `EXECUTED` (94 commits, `0` finding(s))
 - `gitleaks`: `NOT EXECUTED (HOST LIMIT)`
 - `trufflehog`: `NOT EXECUTED (HOST LIMIT)`
 
