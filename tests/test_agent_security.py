@@ -4,6 +4,11 @@ sandboxed PTY execution, Epistemic Uncertainty Trigger, and Browser Delta-Tile i
 
 from __future__ import annotations
 
+import importlib.util as _mn_ilu
+import unittest as _mn_unittest
+if any(_mn_ilu.find_spec(m) is None for m in ('torch', 'numpy', 'pytest')):
+    raise _mn_unittest.SkipTest('requires optional torch/numpy/pytest')
+
 import http.server
 import threading
 

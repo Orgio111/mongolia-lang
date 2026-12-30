@@ -33,6 +33,45 @@ fn is_sym(toks: Vec<i64>, pos: i64, b: i64) -> bool {
     return lx::tok_kind(toks, pos) == 4 && lx::tok_off(toks, pos) == b;
 }
 
+fn has_single_colon(path: string) -> bool {
+    let b = a::str_to_bytes(path);
+    let n = c::len(b);
+    let mut i = 0;
+    while i < n {
+        if a::gu(b, i) == 58 {
+            if i + 1 < n && a::gu(b, i + 1) == 58 {
+                i = i + 2;
+            } else {
+                return true;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    return false;
+}
+
+fn is_ad_word(toks: Vec<i64>, pos: i64) -> i64 {
+    if lx::tok_kind(toks, pos) != 0 { return 0; }
+    if lx::tok_eq_str(toks, pos, "grad") { return 1; }
+    if lx::tok_eq_str(toks, pos, "jvp") || lx::tok_eq_str(toks, pos, "шүргэгч") { return 2; }
+    if lx::tok_eq_str(toks, pos, "vjp") || lx::tok_eq_str(toks, pos, "хосшүргэгч") { return 3; }
+    return 0;
+}
+
+fn skip_balanced_parens(toks: Vec<i64>, pos: i64) -> i64 {
+    if !is_sym(toks, pos, 40) { return pos; }
+    let mut p = pos + 1;
+    let mut d = 1;
+    let n = lx::tok_count(toks);
+    while p < n && d > 0 {
+        if is_sym(toks, p, 40) { d = d + 1; }
+        else if is_sym(toks, p, 41) { d = d - 1; }
+        p = p + 1;
+    }
+    return p;
+}
+
 fn is_word(toks: Vec<i64>, pos: i64, w: string) -> bool {
     return lx::tok_kind(toks, pos) == 0 && lx::tok_eq_str(toks, pos, w);
 }
@@ -72,78 +111,113 @@ fn parse_type(toks: Vec<i64>, pos: i64) -> Vec<i64> {
     if lx::tok_eq_str(toks, pos, "i64") || lx::tok_eq_str(toks, pos, "i8")
         || lx::tok_eq_str(toks, pos, "i16") || lx::tok_eq_str(toks, pos, "i32")
         || lx::tok_eq_str(toks, pos, "u8") || lx::tok_eq_str(toks, pos, "u16")
-        || lx::tok_eq_str(toks, pos, "u32") || lx::tok_eq_str(toks, pos, "u64") {
+        || lx::tok_eq_str(toks, pos, "u32") || lx::tok_eq_str(toks, pos, "u64")
+        || lx::tok_eq_str(toks, pos, "i4") || lx::tok_eq_str(toks, pos, "trit")
+        || lx::tok_eq_str(toks, pos, "Allocator") {
         return c::vector([pos + 1, 1]);
     }
     if lx::tok_eq_str(toks, pos, "f64") || lx::tok_eq_str(toks, pos, "f32")
-        || lx::tok_eq_str(toks, pos, "f16") || lx::tok_eq_str(toks, pos, "bf16") {
+        || lx::tok_eq_str(toks, pos, "f16") || lx::tok_eq_str(toks, pos, "bf16")
+        || lx::tok_eq_str(toks, pos, "f8_e4m3") {
         return c::vector([pos + 1, 2]);
     }
     if lx::tok_eq_str(toks, pos, "bool") { return c::vector([pos + 1, 3]); }
     if lx::tok_eq_str(toks, pos, "string") { return c::vector([pos + 1, 4]); }
+    if lx::tok_eq_str(toks, pos, "BitSlice") { return c::vector([pos + 1, 6]); }
     if lx::tok_eq_str(toks, pos, "unit") { return c::vector([pos + 1, 0]); }
     if lx::tok_eq_str(toks, pos, "Vec") {
-        if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
         let is_u8 = is_word(toks, pos + 2, "u8");
-        if !is_sym(toks, pos + 3, 62) { return make_err(1, lx::tok_start(toks, pos + 3), lx::tok_end(toks, pos + 3)); }
+        if !is_sym(toks, pos + 3, close_b) { return make_err(1, lx::tok_start(toks, pos + 3), lx::tok_end(toks, pos + 3)); }
         if is_u8 { return c::vector([pos + 4, 6]); }
         return c::vector([pos + 4, 5]);
     }
     if lx::tok_eq_str(toks, pos, "Map") {
-        if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
         let is_str = is_word(toks, pos + 2, "string");
-        if !is_sym(toks, pos + 3, 44) || !is_sym(toks, pos + 5, 62) {
+        if !is_sym(toks, pos + 3, 44) || !is_sym(toks, pos + 5, close_b) {
             return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos));
         }
         if is_str { return c::vector([pos + 6, 8]); }
         return c::vector([pos + 6, 7]);
     }
     if lx::tok_eq_str(toks, pos, "Set") {
-        if !is_sym(toks, pos + 1, 60) || !is_sym(toks, pos + 3, 62) {
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        if !is_sym(toks, pos + 3, close_b) {
             return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos));
         }
         return c::vector([pos + 4, 9]);
     }
     if lx::tok_eq_str(toks, pos, "Option") {
-        if !is_sym(toks, pos + 1, 60) || !is_sym(toks, pos + 3, 62) {
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        if !is_sym(toks, pos + 3, close_b) {
             return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos));
         }
         return c::vector([pos + 4, 10]);
     }
     if lx::tok_eq_str(toks, pos, "Result") {
-        if !is_sym(toks, pos + 1, 60) || !is_sym(toks, pos + 3, 44) || !is_sym(toks, pos + 5, 62) {
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        if !is_sym(toks, pos + 3, 44) || !is_sym(toks, pos + 5, close_b) {
             return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos));
         }
         return c::vector([pos + 6, 11]);
     }
     if lx::tok_eq_str(toks, pos, "Array") {
-        if !is_sym(toks, pos + 1, 60) || !is_sym(toks, pos + 3, 44) || lx::tok_kind(toks, pos + 4) != 1 || !is_sym(toks, pos + 5, 62) {
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        let lk = lx::tok_kind(toks, pos + 4);
+        if !is_sym(toks, pos + 3, 44) || (lk != 1 && lk != 0) || !is_sym(toks, pos + 5, close_b) {
             return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos));
         }
-        let ab = lx::tok_bytes(toks, pos + 4);
-        let alen = a::parse_i64_slice(ab, 0, c::len(ab));
+        let mut alen = 0;
+        if lk == 1 {
+            let ab = lx::tok_bytes(toks, pos + 4);
+            alen = a::parse_i64_slice(ab, 0, c::len(ab));
+        }
         return c::vector([pos + 6, 14, alen]);
     }
     if lx::tok_eq_str(toks, pos, "Tensor") {
-        if !is_sym(toks, pos + 1, 60) || !is_sym(toks, pos + 3, 44) {
+        let mut close_b = 62;
+        if is_sym(toks, pos + 1, 91) { close_b = 93; }
+        else if !is_sym(toks, pos + 1, 60) { return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos)); }
+        if lx::tok_kind(toks, pos + 2) != 0 || !is_sym(toks, pos + 3, 44) {
             return make_err(1, lx::tok_start(toks, pos), lx::tok_end(toks, pos));
         }
         if !is_sym(toks, pos + 4, 91) {
             return make_err(1, lx::tok_start(toks, pos + 4), lx::tok_end(toks, pos + 4));
         }
-        if is_sym(toks, pos + 5, 93) && is_sym(toks, pos + 6, 62) {
+        if is_sym(toks, pos + 5, 93) && is_sym(toks, pos + 6, close_b) {
             return c::vector([pos + 7, 12, 0, 0]);
         }
-        if lx::tok_kind(toks, pos + 5) != 1 || !is_sym(toks, pos + 6, 44)
-            || lx::tok_kind(toks, pos + 7) != 1 || !is_sym(toks, pos + 8, 93)
-            || !is_sym(toks, pos + 9, 62) {
+        if lx::tok_kind(toks, pos + 5) == 1 && is_sym(toks, pos + 6, 44)
+            && lx::tok_kind(toks, pos + 7) == 1 && is_sym(toks, pos + 8, 93)
+            && is_sym(toks, pos + 9, close_b) {
+            let rb = lx::tok_bytes(toks, pos + 5);
+            let cb = lx::tok_bytes(toks, pos + 7);
+            return c::vector([pos + 10, 12, a::parse_i64_slice(rb, 0, c::len(rb)), a::parse_i64_slice(cb, 0, c::len(cb))]);
+        }
+        let mut tp = pos + 5;
+        let tn = lx::tok_count(toks);
+        while tp < tn && !is_sym(toks, tp, 93) {
+            tp = tp + 1;
+        }
+        if !is_sym(toks, tp, 93) || !is_sym(toks, tp + 1, close_b) {
             return make_err(1, lx::tok_start(toks, pos + 5), lx::tok_end(toks, pos + 5));
         }
-        let rb = lx::tok_bytes(toks, pos + 5);
-        let cb = lx::tok_bytes(toks, pos + 7);
-        return c::vector([pos + 10, 12, a::parse_i64_slice(rb, 0, c::len(rb)), a::parse_i64_slice(cb, 0, c::len(cb))]);
+        return c::vector([tp + 2, 12, 0, 0]);
     }
-    // Nominal / generic type (optional :: path and <T> args skipped after recording name).
+    // Nominal / generic type (optional :: path and <T> or [T] args skipped after recording name).
     let mut p = pos;
     let mut nm = lx::tok_bytes(toks, p);
     p = p + 1;
@@ -153,12 +227,15 @@ fn parse_type(toks: Vec<i64>, pos: i64) -> Vec<i64> {
         nm = c::append(nm, lx::tok_bytes(toks, p + 1));
         p = p + 2;
     }
-    if is_sym(toks, p, 60) {
+    if is_sym(toks, p, 60) || is_sym(toks, p, 91) {
+        let open_b = lx::tok_off(toks, p);
+        let mut close_b = 62;
+        if open_b == 91 { close_b = 93; }
         let mut d = 1;
         p = p + 1;
         while p < lx::tok_count(toks) && d > 0 {
-            if is_sym(toks, p, 60) { d = d + 1; }
-            else if is_sym(toks, p, 62) { d = d - 1; }
+            if is_sym(toks, p, open_b) { d = d + 1; }
+            else if is_sym(toks, p, close_b) { d = d - 1; }
             p = p + 1;
         }
     }
@@ -172,11 +249,13 @@ fn is_cast_word(toks: Vec<i64>, pos: i64) -> i64 {
     if lx::tok_eq_str(toks, pos, "i64") || lx::tok_eq_str(toks, pos, "i32")
         || lx::tok_eq_str(toks, pos, "i16") || lx::tok_eq_str(toks, pos, "i8")
         || lx::tok_eq_str(toks, pos, "u64") || lx::tok_eq_str(toks, pos, "u32")
-        || lx::tok_eq_str(toks, pos, "u16") || lx::tok_eq_str(toks, pos, "u8") {
+        || lx::tok_eq_str(toks, pos, "u16") || lx::tok_eq_str(toks, pos, "u8")
+        || lx::tok_eq_str(toks, pos, "i4") || lx::tok_eq_str(toks, pos, "trit") {
         return 1;
     }
     if lx::tok_eq_str(toks, pos, "f64") || lx::tok_eq_str(toks, pos, "f32")
-        || lx::tok_eq_str(toks, pos, "f16") || lx::tok_eq_str(toks, pos, "bf16") {
+        || lx::tok_eq_str(toks, pos, "f16") || lx::tok_eq_str(toks, pos, "bf16")
+        || lx::tok_eq_str(toks, pos, "f8_e4m3") {
         return 2;
     }
     return 0;
@@ -209,6 +288,190 @@ fn parse_primary(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
     }
     if is_word(toks, pos, "None") && !is_sym(toks, pos + 1, 40) {
         return c::vector([pos + 1, 116]);
+    }
+    if is_sym(toks, pos, 64) && (is_word(toks, pos + 1, "freeze") || is_word(toks, pos + 1, "царцаах")) {
+        if !is_sym(toks, pos + 2, 40) { return make_err(1, lx::tok_start(toks, pos + 2), lx::tok_end(toks, pos + 2)); }
+        let inner = parse_expr(toks, pos + 3, depth + 1);
+        if ast_is_err(inner) { return inner; }
+        let p = a::gi(inner, 0);
+        if !is_sym(toks, p, 41) { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+        let mut out: Vec<i64> = c::vector([p + 1, 105]);
+        out = push_bytes_str(out, a::str_to_bytes("std::ad::freeze"));
+        out = c::push(out, 1);
+        out = c::append(out, c::slice(inner, 1, c::len(inner)));
+        return out;
+    }
+    if is_word(toks, pos, "match_bits") {
+        let sc = parse_expr(toks, pos + 1, depth + 1);
+        if ast_is_err(sc) { return sc; }
+        let sc_body = c::slice(sc, 1, c::len(sc));
+        let mut p = a::gi(sc, 0);
+        if !is_sym(toks, p, 123) { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+        p = p + 1;
+        // Collect arms: store segment descriptors and body AST slices flatly.
+        let mut has_fb = false;
+        let mut fb_expr: Vec<i64> = c::vector([100, 0]);
+        let mut arm_offs: Vec<i64> = c::vector([]);
+        let mut arm_lens: Vec<i64> = c::vector([]);
+        let mut seg_kind: Vec<i64> = c::vector([]);
+        let mut seg_val: Vec<i64> = c::vector([]);
+        let mut seg_bitoff: Vec<i64> = c::vector([]);
+        let mut seg_width: Vec<i64> = c::vector([]);
+        let mut seg_name_off: Vec<i64> = c::vector([]);
+        let mut seg_name_len: Vec<i64> = c::vector([]);
+        let mut seg_name_pool: Vec<u8> = c::byte_vec();
+        let mut body_offs: Vec<i64> = c::vector([]);
+        let mut body_lens: Vec<i64> = c::vector([]);
+        let mut body_pool: Vec<i64> = c::vector([]);
+        while !is_sym(toks, p, 125) {
+            if lx::tok_kind(toks, p) == 14 { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+            if is_word(toks, p, "_") {
+                p = p + 1;
+                if lx::tok_kind(toks, p) != 6 { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+                p = p + 1;
+                let bd = parse_expr(toks, p, depth + 1);
+                if ast_is_err(bd) { return bd; }
+                p = a::gi(bd, 0);
+                fb_expr = c::slice(bd, 1, c::len(bd));
+                has_fb = true;
+            } else {
+                if !is_sym(toks, p, 60) || !is_sym(toks, p + 1, 60) {
+                    return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p));
+                }
+                p = p + 2;
+                let a_start = c::len(seg_kind);
+                let mut bit_off = 0;
+                while !(is_sym(toks, p, 62) && is_sym(toks, p + 1, 62)) {
+                    if lx::tok_kind(toks, p) == 14 { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+                    let sk = lx::tok_kind(toks, p);
+                    if sk == 1 {
+                        let nb = lx::tok_bytes(toks, p);
+                        let lval = a::parse_i64_slice(nb, 0, c::len(nb));
+                        if !is_sym(toks, p + 1, 58) || lx::tok_kind(toks, p + 2) != 1 {
+                            return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p));
+                        }
+                        let wb = lx::tok_bytes(toks, p + 2);
+                        let bw = a::parse_i64_slice(wb, 0, c::len(wb));
+                        if bw < 1 || bw > 63 { return make_err(1, lx::tok_start(toks, p + 2), lx::tok_end(toks, p + 2)); }
+                        seg_kind = c::push(seg_kind, 0);
+                        seg_val = c::push(seg_val, lval);
+                        seg_bitoff = c::push(seg_bitoff, bit_off);
+                        seg_width = c::push(seg_width, bw);
+                        seg_name_off = c::push(seg_name_off, 0);
+                        seg_name_len = c::push(seg_name_len, 0);
+                        bit_off = bit_off + bw;
+                        p = p + 3;
+                    } else if sk == 0 {
+                        let bname = lx::tok_bytes(toks, p);
+                        if !is_sym(toks, p + 1, 58) {
+                            return make_err(1, lx::tok_start(toks, p + 1), lx::tok_end(toks, p + 1));
+                        }
+                        if is_word(toks, p + 2, "bytes") {
+                            if a::imod(bit_off, 8) != 0 {
+                                return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p));
+                            }
+                            seg_kind = c::push(seg_kind, 2);
+                            seg_val = c::push(seg_val, 0);
+                            seg_bitoff = c::push(seg_bitoff, bit_off);
+                            seg_width = c::push(seg_width, 0);
+                            seg_name_off = c::push(seg_name_off, c::len(seg_name_pool));
+                            seg_name_len = c::push(seg_name_len, c::len(bname));
+                            seg_name_pool = c::append(seg_name_pool, bname);
+                            p = p + 3;
+                        } else if lx::tok_kind(toks, p + 2) == 1 {
+                            let wb = lx::tok_bytes(toks, p + 2);
+                            let bw = a::parse_i64_slice(wb, 0, c::len(wb));
+                            if bw < 1 || bw > 63 { return make_err(1, lx::tok_start(toks, p + 2), lx::tok_end(toks, p + 2)); }
+                            seg_kind = c::push(seg_kind, 1);
+                            seg_val = c::push(seg_val, 0);
+                            seg_bitoff = c::push(seg_bitoff, bit_off);
+                            seg_width = c::push(seg_width, bw);
+                            seg_name_off = c::push(seg_name_off, c::len(seg_name_pool));
+                            seg_name_len = c::push(seg_name_len, c::len(bname));
+                            seg_name_pool = c::append(seg_name_pool, bname);
+                            bit_off = bit_off + bw;
+                            p = p + 3;
+                        } else {
+                            return make_err(1, lx::tok_start(toks, p + 2), lx::tok_end(toks, p + 2));
+                        }
+                    } else {
+                        return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p));
+                    }
+                    if is_sym(toks, p, 44) { p = p + 1; }
+                }
+                p = p + 2;
+                if lx::tok_kind(toks, p) != 6 { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+                p = p + 1;
+                let bd = parse_expr(toks, p, depth + 1);
+                if ast_is_err(bd) { return bd; }
+                p = a::gi(bd, 0);
+                let bsl = c::slice(bd, 1, c::len(bd));
+                arm_offs = c::push(arm_offs, a_start);
+                arm_lens = c::push(arm_lens, c::len(seg_kind) - a_start);
+                body_offs = c::push(body_offs, c::len(body_pool));
+                body_lens = c::push(body_lens, c::len(bsl));
+                body_pool = c::append(body_pool, bsl);
+            }
+            if is_sym(toks, p, 44) { p = p + 1; }
+        }
+        if !has_fb { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+        p = p + 1;
+        let mut cur_expr = fb_expr;
+        let mut ai = c::len(arm_offs) - 1;
+        while ai >= 0 {
+            let a_off = a::gi(arm_offs, ai);
+            let a_len = a::gi(arm_lens, ai);
+            let bo = a::gi(body_offs, ai);
+            let bl = a::gi(body_lens, ai);
+            let mut inner = c::slice(body_pool, bo, bo + bl);
+            let mut si = a_len - 1;
+            while si >= 0 {
+                let gi = a_off + si;
+                let sk = a::gi(seg_kind, gi);
+                let boff = a::gi(seg_bitoff, gi);
+                let bw = a::gi(seg_width, gi);
+                let lval = a::gi(seg_val, gi);
+                let noff = a::gi(seg_name_off, gi);
+                let nlen = a::gi(seg_name_len, gi);
+                let mut call: Vec<i64> = c::vector([105]);
+                let mut bind_b: Vec<u8> = c::byte_vec();
+                if sk == 0 {
+                    call = push_bytes_str(call, a::str_to_bytes("std::bits::expect"));
+                    call = c::push(call, 4);
+                    call = c::append(call, sc_body);
+                    call = c::push(call, 100); call = c::push(call, boff);
+                    call = c::push(call, 100); call = c::push(call, bw);
+                    call = c::push(call, 100); call = c::push(call, lval);
+                } else if sk == 1 {
+                    call = push_bytes_str(call, a::str_to_bytes("std::bits::extract"));
+                    call = c::push(call, 3);
+                    call = c::append(call, sc_body);
+                    call = c::push(call, 100); call = c::push(call, boff);
+                    call = c::push(call, 100); call = c::push(call, bw);
+                    bind_b = c::slice(seg_name_pool, noff, noff + nlen);
+                } else {
+                    call = push_bytes_str(call, a::str_to_bytes("std::bits::tail_opt"));
+                    call = c::push(call, 2);
+                    call = c::append(call, sc_body);
+                    call = c::push(call, 100); call = c::push(call, boff);
+                    bind_b = c::slice(seg_name_pool, noff, noff + nlen);
+                }
+                let mut wrapped: Vec<i64> = c::vector([114]);
+                wrapped = c::append(wrapped, call);
+                wrapped = c::push(wrapped, 2);
+                wrapped = push_bytes_str(wrapped, a::str_to_bytes("Some"));
+                wrapped = push_bytes_str(wrapped, bind_b);
+                wrapped = c::append(wrapped, inner);
+                wrapped = push_bytes_str(wrapped, a::str_to_bytes("None"));
+                wrapped = push_bytes_str(wrapped, c::byte_vec());
+                wrapped = c::append(wrapped, cur_expr);
+                inner = wrapped;
+                si = si - 1;
+            }
+            cur_expr = inner;
+            ai = ai - 1;
+        }
+        return c::append(c::vector([p]), cur_expr);
     }
     if is_word(toks, pos, "move") {
         let inner = parse_unary(toks, pos + 1, depth + 1);
@@ -355,6 +618,37 @@ fn parse_primary(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
                 if is_sym(toks, p, 44) { p = p + 1; }
             }
             p = p + 1;
+            let ad_kind = is_ad_word(toks, pos);
+            if ad_kind != 0 && argc == 1 && is_sym(toks, p, 40) && a::gi(args, 0) == 104 {
+                let tgt_len = a::gi(args, 1);
+                let mut tgt_b: Vec<u8> = c::byte_vec();
+                let mut ti = 0;
+                while ti < tgt_len {
+                    tgt_b = c::push(tgt_b, a::gi(args, 2 + ti));
+                    ti = ti + 1;
+                }
+                let mut marker = a::str_to_bytes("$ad_grad$");
+                if ad_kind == 2 { marker = a::str_to_bytes("$ad_jvp$"); }
+                else if ad_kind == 3 { marker = a::str_to_bytes("$ad_vjp$"); }
+                marker = c::append(marker, tgt_b);
+                p = p + 1;
+                let mut ad_args: Vec<i64> = c::vector([]);
+                let mut ad_argc = 0;
+                while !is_sym(toks, p, 41) {
+                    let arg2 = parse_expr(toks, p, depth + 1);
+                    if ast_is_err(arg2) { return arg2; }
+                    p = a::gi(arg2, 0);
+                    ad_args = c::append(ad_args, c::slice(arg2, 1, c::len(arg2)));
+                    ad_argc = ad_argc + 1;
+                    if is_sym(toks, p, 44) { p = p + 1; }
+                }
+                p = p + 1;
+                let mut out: Vec<i64> = c::vector([p, 105]);
+                out = push_bytes_str(out, marker);
+                out = c::push(out, ad_argc);
+                out = c::append(out, ad_args);
+                return out;
+            }
             let mut out: Vec<i64> = c::vector([p, 105]);
             out = push_bytes_str(out, nm);
             out = c::push(out, argc);
@@ -524,7 +818,7 @@ fn parse_and(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
     return left;
 }
 
-fn parse_expr(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
+fn parse_or(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
     let mut left = parse_and(toks, pos, depth);
     if ast_is_err(left) { return left; }
     let mut p = a::gi(left, 0);
@@ -536,6 +830,57 @@ fn parse_expr(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
         comb = c::append(comb, c::slice(left, 1, c::len(left)));
         comb = c::append(comb, c::slice(right, 1, c::len(right)));
         left = comb;
+    }
+    return left;
+}
+
+fn parse_expr(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
+    let mut left = parse_or(toks, pos, depth);
+    if ast_is_err(left) { return left; }
+    let mut p = a::gi(left, 0);
+    while lx::tok_kind(toks, p) == 15 {
+        let lhs_body = c::slice(left, 1, c::len(left));
+        if is_word(toks, p + 1, "print") {
+            let mut np = p + 2;
+            if is_sym(toks, np, 40) {
+                if !is_sym(toks, np + 1, 41) {
+                    return make_err(1, lx::tok_start(toks, np + 1), lx::tok_end(toks, np + 1));
+                }
+                np = np + 2;
+            }
+            let mut comb: Vec<i64> = c::vector([np, 105]);
+            comb = push_bytes_str(comb, a::str_to_bytes("$pipe_print"));
+            comb = c::push(comb, 1);
+            comb = c::append(comb, lhs_body);
+            left = comb;
+            p = np;
+        } else {
+            let rhs = parse_or(toks, p + 1, depth + 1);
+            if ast_is_err(rhs) { return rhs; }
+            p = a::gi(rhs, 0);
+            let rtag = a::gi(rhs, 1);
+            if rtag == 105 {
+                let nlen = a::gi(rhs, 2);
+                let argc_idx = 3 + nlen;
+                let argc = a::gi(rhs, argc_idx);
+                let mut comb: Vec<i64> = c::vector([p, 105]);
+                comb = c::append(comb, c::slice(rhs, 2, argc_idx));
+                comb = c::push(comb, argc + 1);
+                comb = c::append(comb, lhs_body);
+                if argc_idx + 1 < c::len(rhs) {
+                    comb = c::append(comb, c::slice(rhs, argc_idx + 1, c::len(rhs)));
+                }
+                left = comb;
+            } else if rtag == 104 {
+                let mut comb: Vec<i64> = c::vector([p, 105]);
+                comb = c::append(comb, c::slice(rhs, 2, c::len(rhs)));
+                comb = c::push(comb, 1);
+                comb = c::append(comb, lhs_body);
+                left = comb;
+            } else {
+                return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p));
+            }
+        }
     }
     return left;
 }
@@ -559,7 +904,23 @@ fn parse_block(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
     return out;
 }
 
-fn parse_stmt(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
+fn parse_stmt(toks: Vec<i64>, raw_pos: i64, depth: i64) -> Vec<i64> {
+    let mut pos = raw_pos;
+    if is_sym(toks, pos, 64) && lx::tok_kind(toks, pos + 1) == 0 {
+        if is_word(toks, pos + 1, "stack") || is_word(toks, pos + 1, "стек")
+            || is_word(toks, pos + 1, "arena") || is_word(toks, pos + 1, "талбар")
+            || is_word(toks, pos + 1, "heap") || is_word(toks, pos + 1, "овоолго")
+            || is_word(toks, pos + 1, "овоо") {
+            pos = pos + 2;
+        }
+    }
+    if is_word(toks, pos, "spawn") {
+        let sb = parse_block(toks, pos + 1, depth + 1);
+        if ast_is_err(sb) { return sb; }
+        let mut out: Vec<i64> = c::vector([a::gi(sb, 0), 213]);
+        out = c::append(out, c::slice(sb, 1, c::len(sb)));
+        return out;
+    }
     if is_word(toks, pos, "let") {
         let mut p = pos + 1;
         let mut is_mut = false;
@@ -696,6 +1057,19 @@ fn parse_stmt(toks: Vec<i64>, pos: i64, depth: i64) -> Vec<i64> {
     if ast_is_err(ex) { return ex; }
     let p = a::gi(ex, 0);
     if !is_sym(toks, p, 59) { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+    if c::len(ex) >= 16 && a::gi(ex, 1) == 105 && a::gi(ex, 2) == 11 {
+        let mut pnb: Vec<u8> = c::byte_vec();
+        let mut k = 0;
+        while k < 11 {
+            pnb = c::push(pnb, a::gi(ex, 3 + k));
+            k = k + 1;
+        }
+        if s::from_bytes(pnb) == "$pipe_print" && a::gi(ex, 14) == 1 {
+            let mut out: Vec<i64> = c::vector([p + 1, 210]);
+            out = c::append(out, c::slice(ex, 15, c::len(ex)));
+            return out;
+        }
+    }
     let mut out: Vec<i64> = c::vector([p + 1, 211]);
     out = c::append(out, c::slice(ex, 1, c::len(ex)));
     return out;
@@ -747,16 +1121,76 @@ fn parse_fn_decl(toks: Vec<i64>, pos: i64, is_pub: i64) -> Vec<i64> {
         p = a::gi(rt, 0);
         ret_ty = c::slice(rt, 1, c::len(rt));
     }
-    let body = parse_block(toks, p, 0);
-    if ast_is_err(body) { return body; }
-    let mut out: Vec<i64> = c::vector([a::gi(body, 0), 302, is_pub]);
+    let mut pre_stmts: Vec<i64> = c::vector([]);
+    let mut pre_cnt = 0;
+    let mut post_stmts: Vec<i64> = c::vector([]);
+    let mut post_cnt = 0;
+    while is_word(toks, p, "requires") || is_word(toks, p, "ensures") {
+        let is_req = is_word(toks, p, "requires");
+        p = p + 1;
+        while !is_sym(toks, p, 123) && !is_word(toks, p, "requires") && !is_word(toks, p, "ensures") && !is_sym(toks, p, 59) {
+            let cex = parse_expr(toks, p, 0);
+            if ast_is_err(cex) { return cex; }
+            p = a::gi(cex, 0);
+            let mut assert_st: Vec<i64> = c::vector([211, 105]);
+            assert_st = push_bytes_str(assert_st, a::str_to_bytes("std::core::assert"));
+            assert_st = c::push(assert_st, 1);
+            assert_st = c::append(assert_st, c::slice(cex, 1, c::len(cex)));
+            if is_req {
+                pre_stmts = c::append(pre_stmts, assert_st);
+                pre_cnt = pre_cnt + 1;
+            } else {
+                post_stmts = c::append(post_stmts, assert_st);
+                post_cnt = post_cnt + 1;
+            }
+            if is_sym(toks, p, 44) { p = p + 1; }
+        }
+    }
+    let mut end_pos = p;
+    let mut body_slice: Vec<i64> = c::vector([220, 0]);
+    if is_sym(toks, p, 59) {
+        end_pos = p + 1;
+    } else {
+        let body = parse_block(toks, p, 0);
+        if ast_is_err(body) { return body; }
+        end_pos = a::gi(body, 0);
+        body_slice = c::slice(body, 1, c::len(body));
+    }
+    let mut extra_cnt = pre_cnt;
+    let mut extra_stmts = pre_stmts;
+    if post_cnt > 0 {
+        let rt_tag = a::gi(ret_ty, 0);
+        let mut def_ty = rt_tag;
+        if def_ty < 1 || def_ty > 4 { def_ty = 1; }
+        let mut tb: Vec<i64> = c::vector([220, 1 + post_cnt, 200]);
+        tb = push_bytes_str(tb, a::str_to_bytes("result"));
+        tb = c::push(tb, def_ty);
+        if def_ty == 2 { tb = c::push(tb, 101); tb = c::push(tb, 0); }
+        else if def_ty == 3 { tb = c::push(tb, 102); tb = c::push(tb, 0); }
+        else if def_ty == 4 { tb = c::push(tb, 103); tb = c::push(tb, 0); }
+        else { tb = c::push(tb, 100); tb = c::push(tb, 0); }
+        tb = c::append(tb, post_stmts);
+        let mut guard: Vec<i64> = c::vector([203, 102, 0]);
+        guard = c::append(guard, tb);
+        guard = c::push(guard, 220);
+        guard = c::push(guard, 0);
+        extra_stmts = c::append(extra_stmts, guard);
+        extra_cnt = extra_cnt + 1;
+    }
+    let orig_sc = a::gi(body_slice, 1);
+    let mut merged_body: Vec<i64> = c::vector([220, orig_sc + extra_cnt]);
+    merged_body = c::append(merged_body, extra_stmts);
+    if c::len(body_slice) > 2 {
+        merged_body = c::append(merged_body, c::slice(body_slice, 2, c::len(body_slice)));
+    }
+    let mut out: Vec<i64> = c::vector([end_pos, 302, is_pub]);
     out = push_bytes_str(out, fname);
     out = c::push(out, gcount);
     out = c::append(out, gens);
     out = c::push(out, pcount);
     out = c::append(out, params);
     out = c::append(out, ret_ty);
-    out = c::append(out, c::slice(body, 1, c::len(body)));
+    out = c::append(out, merged_body);
     return out;
 }
 
@@ -803,10 +1237,21 @@ pub fn parse_single_module(src: Vec<u8>, mod_id: i64, mod_name: Vec<u8>) -> Vec<
         if !is_word(toks, ip, "import") {
             break;
         }
-        let pr = parse_path(toks, ip + 1);
-        if ast_is_err(pr) { return pr; }
-        p = a::gi(pr, 0);
-        let pbytes = c::slice(pr, 2, c::len(pr));
+        let mut pbytes: Vec<u8> = c::byte_vec();
+        if lx::tok_kind(toks, ip + 1) == 3 {
+            pbytes = lx::tok_bytes(toks, ip + 1);
+            p = ip + 2;
+        } else {
+            let pr = parse_path(toks, ip + 1);
+            if ast_is_err(pr) { return pr; }
+            p = a::gi(pr, 0);
+            let prb = c::slice(pr, 2, c::len(pr));
+            let mut pk = 0;
+            while pk < c::len(prb) {
+                pbytes = c::push(pbytes, a::gi(prb, pk));
+                pk = pk + 1;
+            }
+        }
         let mut abytes: Vec<u8> = c::byte_vec();
         if is_word(toks, p, "as") {
             if lx::tok_kind(toks, p + 1) != 0 { return make_err(1, lx::tok_start(toks, p + 1), lx::tok_end(toks, p + 1)); }
@@ -817,12 +1262,12 @@ pub fn parse_single_module(src: Vec<u8>, mod_id: i64, mod_name: Vec<u8>) -> Vec<
             let mut last_colon = -1;
             let mut k = 0;
             while k < c::len(pbytes) {
-                if a::gi(pbytes, k) == 58 { last_colon = k; }
+                if a::gu(pbytes, k) == 58 { last_colon = k; }
                 k = k + 1;
             }
             let mut s0 = last_colon + 1;
             while s0 < c::len(pbytes) {
-                abytes = c::push(abytes, a::gi(pbytes, s0));
+                abytes = c::push(abytes, a::gu(pbytes, s0));
                 s0 = s0 + 1;
             }
         }
@@ -832,7 +1277,7 @@ pub fn parse_single_module(src: Vec<u8>, mod_id: i64, mod_name: Vec<u8>) -> Vec<
         imps = c::push(imps, c::len(pbytes));
         let mut m = 0;
         while m < c::len(pbytes) {
-            imps = c::push(imps, a::gi(pbytes, m));
+            imps = c::push(imps, a::gu(pbytes, m));
             m = m + 1;
         }
         imps = c::push(imps, ipub);
@@ -841,13 +1286,57 @@ pub fn parse_single_module(src: Vec<u8>, mod_id: i64, mod_name: Vec<u8>) -> Vec<
     let mut decls: Vec<i64> = c::vector([]);
     let mut dcount = 0;
     while lx::tok_kind(toks, p) != 14 {
+        while is_sym(toks, p, 64) && lx::tok_kind(toks, p + 1) == 0 {
+            p = p + 2;
+            if is_sym(toks, p, 40) {
+                p = skip_balanced_parens(toks, p);
+            }
+        }
         let mut is_pub = 0;
         if is_word(toks, p, "pub") { is_pub = 1; p = p + 1; }
-        if is_word(toks, p, "fn") {
+        if is_word(toks, p, "comptime") { p = p + 1; }
+        if is_word(toks, p, "extern") {
+            p = p + 1;
+            if lx::tok_kind(toks, p) == 3 { p = p + 1; }
+        }
+        if is_word(toks, p, "fn") || is_word(toks, p, "kernel") {
             let fn_r = parse_fn_decl(toks, p + 1, is_pub);
             if ast_is_err(fn_r) { return fn_r; }
             p = a::gi(fn_r, 0);
             decls = c::append(decls, c::slice(fn_r, 1, c::len(fn_r)));
+            dcount = dcount + 1;
+        } else if is_word(toks, p, "let") {
+            p = p + 1;
+            if is_word(toks, p, "mut") { p = p + 1; }
+            if lx::tok_kind(toks, p) != 0 { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+            let cname = lx::tok_bytes(toks, p);
+            p = p + 1;
+            let mut cty: Vec<i64> = c::vector([1]);
+            if is_sym(toks, p, 58) {
+                let tr = parse_type(toks, p + 1);
+                if ast_is_err(tr) { return tr; }
+                p = a::gi(tr, 0);
+                cty = c::slice(tr, 1, c::len(tr));
+            }
+            if !is_sym(toks, p, 61) { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+            let cex = parse_expr(toks, p + 1, 0);
+            if ast_is_err(cex) { return cex; }
+            p = a::gi(cex, 0);
+            if !is_sym(toks, p, 59) { return make_err(1, lx::tok_start(toks, p), lx::tok_end(toks, p)); }
+            p = p + 1;
+            let mut hname = a::str_to_bytes("__ct_");
+            hname = c::append(hname, cname);
+            let mut cd: Vec<i64> = c::vector([302, is_pub]);
+            cd = push_bytes_str(cd, hname);
+            cd = c::push(cd, 0);
+            cd = c::push(cd, 0);
+            cd = c::append(cd, cty);
+            cd = c::push(cd, 220);
+            cd = c::push(cd, 1);
+            cd = c::push(cd, 209);
+            cd = c::push(cd, 1);
+            cd = c::append(cd, c::slice(cex, 1, c::len(cex)));
+            decls = c::append(decls, cd);
             dcount = dcount + 1;
         } else if is_word(toks, p, "struct") {
             p = p + 1;
@@ -975,14 +1464,18 @@ pub fn parse_single_module(src: Vec<u8>, mod_id: i64, mod_name: Vec<u8>) -> Vec<
 }
 
 pub fn is_virtual_std(path: string) -> bool {
+    if has_single_colon(path) { return true; }
     return path == "std::collections" || path == "std::error" || path == "std::string"
         || path == "std::io" || path == "std::process" || path == "std::hardware"
         || path == "std::tensor" || path == "std::fs" || path == "std::time"
-        || path == "std::random";
+        || path == "std::random" || path == "std::mem" || path == "std::simd"
+        || path == "std::bits" || path == "std::json" || path == "std::ai"
+        || path == "std::ad" || path == "std::sync" || path == "std::ai::structured";
 }
 
 fn is_optional_std(path: string) -> bool {
-    return path == "std::fs" || path == "std::time" || path == "std::random";
+    return path == "std::fs" || path == "std::time" || path == "std::random"
+        || path == "std::math" || path == "std::core";
 }
 
 fn dir_of_path(path: Vec<u8>) -> Vec<u8> {

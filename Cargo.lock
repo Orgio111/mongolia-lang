@@ -86,6 +86,8 @@ dependencies = [
  "mn-cache",
  "mn-core",
  "mn-ffi",
+ "mn-lsp",
+ "mn-train",
  "mn-verify",
 ]
 

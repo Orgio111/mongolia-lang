@@ -70,6 +70,273 @@ pub(super) enum Value<'ast> {
     #[cfg(all(unix, target_endian = "little"))]
     Cuda(std::rc::Rc<super::machine::cuda::Buffer>, bool),
 }
+
+pub(super) type SharedChannel = std::sync::Arc<(
+    std::sync::Mutex<std::collections::VecDeque<i64>>,
+    std::sync::Condvar,
+    std::sync::atomic::AtomicBool,
+)>;
+
+#[derive(Clone, Debug)]
+pub(super) enum OwnedTensorData {
+    F64 {
+        shape: Vec<usize>,
+        strides: Vec<usize>,
+        offset: usize,
+        buffer: Vec<f64>,
+    },
+    BF16 {
+        shape: Vec<usize>,
+        strides: Vec<usize>,
+        offset: usize,
+        buffer: Vec<u16>,
+    },
+    FP16 {
+        shape: Vec<usize>,
+        strides: Vec<usize>,
+        offset: usize,
+        buffer: Vec<u16>,
+    },
+}
+
+/// Deeply owned `Send + 'static` snapshot of a [`Value`] used to pass captured
+/// bindings across real OS threads in `spawn` / `ажил` blocks while sharing live
+/// [`Value::Channel`] `Arc` handles.
+#[derive(Clone, Debug)]
+pub(super) enum OwnedValue {
+    Int(i64),
+    I8(i8),
+    I16(i16),
+    I32(i32),
+    Float(f64),
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+    F16(u16),
+    F32(f32),
+    BF16(u16),
+    Bool(bool),
+    Str(String),
+    Seq(Vec<i64>),
+    Bytes(Vec<u8>),
+    StrMap(Vec<(String, i64)>),
+    Set(Vec<i64>),
+    Map(Vec<(i64, i64)>),
+    Maybe(Option<i64>),
+    Outcome(Result<i64, i64>),
+    Nominal(u8, Vec<OwnedValue>),
+    Unit,
+    Tensor {
+        rows: usize,
+        cols: usize,
+        data: Vec<f64>,
+    },
+    TensorBF16 {
+        rows: usize,
+        cols: usize,
+        data: Vec<u16>,
+    },
+    TensorFP16 {
+        rows: usize,
+        cols: usize,
+        data: Vec<u16>,
+    },
+    Dyn(OwnedTensorData),
+    Allocator(u8),
+    F8E4M3(u8),
+    I4(i8),
+    Trit(i8),
+    Simd(Vec<f64>),
+    Channel(SharedChannel),
+}
+
+impl<'ast> Value<'ast> {
+    pub(super) fn to_owned_send(&self, span: &Span) -> Result<OwnedValue, Error> {
+        Ok(match self {
+            Value::Int(v) => OwnedValue::Int(*v),
+            Value::I8(v) => OwnedValue::I8(*v),
+            Value::I16(v) => OwnedValue::I16(*v),
+            Value::I32(v) => OwnedValue::I32(*v),
+            Value::Float(v) => OwnedValue::Float(*v),
+            Value::U8(v) => OwnedValue::U8(*v),
+            Value::U16(v) => OwnedValue::U16(*v),
+            Value::U32(v) => OwnedValue::U32(*v),
+            Value::U64(v) => OwnedValue::U64(*v),
+            Value::F16(v) => OwnedValue::F16(*v),
+            Value::F32(v) => OwnedValue::F32(*v),
+            Value::BF16(v) => OwnedValue::BF16(*v),
+            Value::Bool(v) => OwnedValue::Bool(*v),
+            Value::Str(s) => OwnedValue::Str(s.as_ref().to_owned()),
+            Value::Seq(v) => OwnedValue::Seq((**v).clone()),
+            Value::Bytes(v) => OwnedValue::Bytes((**v).clone()),
+            Value::StrMap(v) => OwnedValue::StrMap(
+                v.iter().map(|(k, val)| (k.as_ref().to_owned(), *val)).collect(),
+            ),
+            Value::Set(v) => OwnedValue::Set((**v).clone()),
+            Value::Map(v) => OwnedValue::Map((**v).clone()),
+            Value::Maybe(v) => OwnedValue::Maybe(*v),
+            Value::Outcome(v) => OwnedValue::Outcome(*v),
+            Value::Nominal(tag, fields) => OwnedValue::Nominal(
+                *tag,
+                fields
+                    .iter()
+                    .map(|f| f.to_owned_send(span))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Value::Unit => OwnedValue::Unit,
+            Value::Tensor { rows, cols, data } => OwnedValue::Tensor {
+                rows: *rows,
+                cols: *cols,
+                data: data.clone(),
+            },
+            Value::TensorBF16 { rows, cols, data } => OwnedValue::TensorBF16 {
+                rows: *rows,
+                cols: *cols,
+                data: data.clone(),
+            },
+            Value::TensorFP16 { rows, cols, data } => OwnedValue::TensorFP16 {
+                rows: *rows,
+                cols: *cols,
+                data: data.clone(),
+            },
+            Value::Dyn(td) => OwnedValue::Dyn(match td {
+                tensor::TensorData::F64 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer,
+                } => OwnedTensorData::F64 {
+                    shape: shape.clone(),
+                    strides: strides.clone(),
+                    offset: *offset,
+                    buffer: (**buffer).clone(),
+                },
+                tensor::TensorData::BF16 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer,
+                } => OwnedTensorData::BF16 {
+                    shape: shape.clone(),
+                    strides: strides.clone(),
+                    offset: *offset,
+                    buffer: (**buffer).clone(),
+                },
+                tensor::TensorData::FP16 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer,
+                } => OwnedTensorData::FP16 {
+                    shape: shape.clone(),
+                    strides: strides.clone(),
+                    offset: *offset,
+                    buffer: (**buffer).clone(),
+                },
+            }),
+            Value::Allocator(a) => OwnedValue::Allocator(*a),
+            Value::F8E4M3(v) => OwnedValue::F8E4M3(*v),
+            Value::I4(v) => OwnedValue::I4(*v),
+            Value::Trit(v) => OwnedValue::Trit(*v),
+            Value::Simd(v) => OwnedValue::Simd(v.clone()),
+            Value::Channel(arc) => OwnedValue::Channel(std::sync::Arc::clone(arc)),
+            #[cfg(all(unix, target_endian = "little"))]
+            Value::Cuda(..) => {
+                return Err(error(
+                    span,
+                    "E_CUDA",
+                    "CUDA buffer cannot cross spawn thread boundary",
+                ))
+            }
+        })
+    }
+}
+
+impl OwnedValue {
+    pub(super) fn into_value<'ast>(self) -> Value<'ast> {
+        match self {
+            OwnedValue::Int(v) => Value::Int(v),
+            OwnedValue::I8(v) => Value::I8(v),
+            OwnedValue::I16(v) => Value::I16(v),
+            OwnedValue::I32(v) => Value::I32(v),
+            OwnedValue::Float(v) => Value::Float(v),
+            OwnedValue::U8(v) => Value::U8(v),
+            OwnedValue::U16(v) => Value::U16(v),
+            OwnedValue::U32(v) => Value::U32(v),
+            OwnedValue::U64(v) => Value::U64(v),
+            OwnedValue::F16(v) => Value::F16(v),
+            OwnedValue::F32(v) => Value::F32(v),
+            OwnedValue::BF16(v) => Value::BF16(v),
+            OwnedValue::Bool(v) => Value::Bool(v),
+            OwnedValue::Str(s) => Value::Str(Cow::Owned(s)),
+            OwnedValue::Seq(v) => Value::Seq(std::rc::Rc::new(v)),
+            OwnedValue::Bytes(v) => Value::Bytes(std::rc::Rc::new(v)),
+            OwnedValue::StrMap(v) => Value::StrMap(std::rc::Rc::new(
+                v.into_iter()
+                    .map(|(k, val)| (std::rc::Rc::from(k.as_str()), val))
+                    .collect(),
+            )),
+            OwnedValue::Set(v) => Value::Set(std::rc::Rc::new(v)),
+            OwnedValue::Map(v) => Value::Map(std::rc::Rc::new(v)),
+            OwnedValue::Maybe(v) => Value::Maybe(v),
+            OwnedValue::Outcome(v) => Value::Outcome(v),
+            OwnedValue::Nominal(tag, fields) => Value::Nominal(
+                tag,
+                std::rc::Rc::new(fields.into_iter().map(OwnedValue::into_value).collect()),
+            ),
+            OwnedValue::Unit => Value::Unit,
+            OwnedValue::Tensor { rows, cols, data } => Value::Tensor { rows, cols, data },
+            OwnedValue::TensorBF16 { rows, cols, data } => {
+                Value::TensorBF16 { rows, cols, data }
+            }
+            OwnedValue::TensorFP16 { rows, cols, data } => {
+                Value::TensorFP16 { rows, cols, data }
+            }
+            OwnedValue::Dyn(td) => Value::Dyn(match td {
+                OwnedTensorData::F64 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer,
+                } => tensor::TensorData::F64 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer: std::rc::Rc::new(buffer),
+                },
+                OwnedTensorData::BF16 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer,
+                } => tensor::TensorData::BF16 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer: std::rc::Rc::new(buffer),
+                },
+                OwnedTensorData::FP16 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer,
+                } => tensor::TensorData::FP16 {
+                    shape,
+                    strides,
+                    offset,
+                    buffer: std::rc::Rc::new(buffer),
+                },
+            }),
+            OwnedValue::Allocator(a) => Value::Allocator(a),
+            OwnedValue::F8E4M3(v) => Value::F8E4M3(v),
+            OwnedValue::I4(v) => Value::I4(v),
+            OwnedValue::Trit(v) => Value::Trit(v),
+            OwnedValue::Simd(v) => Value::Simd(v),
+            OwnedValue::Channel(arc) => Value::Channel(arc),
+        }
+    }
+}
 /// Append only the bytes that fit the documented output budget. The machine and
 /// its partial output are dropped if a print or any later instruction fails.
 fn append_output(out: &mut String, text: &str, span: &Span) -> Result<(), Error> {

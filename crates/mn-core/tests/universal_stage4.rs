@@ -163,6 +163,10 @@ fn main() {
         Some(v) => v,
         None => 0
     };
+    let _eof = match sync::recv(ch) {
+        Some(v) => v,
+        None => 0
+    };
     let sent_after_close = sync::send(ch, 99);
     print(a + b);
     print(sent_after_close);
@@ -185,6 +189,10 @@ fn main() {
         Байгаа(v) => v,
         Хоосон => 0
     };
+    хувьсагч _eof = тохируулах sync::recv(ch) {
+        Байгаа(v) => v,
+        Хоосон => 0
+    };
     хувьсагч sent_after_close = sync::send(ch, 99);
     хэвлэх(a + b);
     хэвлэх(sent_after_close);
@@ -203,6 +211,95 @@ fn main() {
             .code,
         "E_CONTROL"
     );
+}
+
+#[test]
+fn concurrent_ping_pong_rendezvous_mnbc19_and_fan_in() {
+    let ping_en = r#"
+import std::sync;
+fn main() {
+    let req: Channel[i64] = sync::channel();
+    let resp: Channel[i64] = sync::channel();
+    spawn {
+        let v = match sync::recv(req) {
+            Some(x) => x,
+            None => 0
+        };
+        let _ok = sync::send(resp, v * 3);
+        sync::close(resp);
+    }
+    let _sent = sync::send(req, 14);
+    sync::close(req);
+    let out = match sync::recv(resp) {
+        Some(x) => x,
+        None => -1
+    };
+    print(out);
+}
+"#;
+    let ping_mn = r#"
+импорт std::sync;
+функц main() {
+    хувьсагч req: Суваг[бүхэл64] = sync::channel();
+    хувьсагч resp: Суваг[бүхэл64] = sync::channel();
+    ажил {
+        хувьсагч v = тохируулах sync::recv(req) {
+            Байгаа(x) => x,
+            Хоосон => 0
+        };
+        хувьсагч _ok = sync::send(resp, v * 3);
+        sync::close(resp);
+    }
+    хувьсагч _sent = sync::send(req, 14);
+    sync::close(req);
+    хувьсагч out = тохируулах sync::recv(resp) {
+        Байгаа(x) => x,
+        Хоосон => -1
+    };
+    хэвлэх(out);
+}
+"#;
+    let out_en = run_both(ping_en);
+    let out_mn = run_both(ping_mn);
+    assert_eq!(out_en, "42\n");
+    assert_eq!(out_mn, "42\n");
+
+    let mut sources = frontend::project::Sources::default();
+    let program = sources
+        .parse(ping_en.into(), |m| Err(format!("missing module {m}")))
+        .unwrap();
+    let checked = engine::validate(&program).unwrap();
+    let mir = checked.mir().unwrap();
+    let exec = mir.compile(true).unwrap();
+    let wire = exec.encode().unwrap();
+    assert_eq!(&wire[..6], b"MNBC\x13\x00", "Op::Spawn must emit MNBC 19");
+    let decoded = engine::machine::Executable::decode(&wire).unwrap();
+    let (vm_out, _) = decoded.execute(engine::machine::Limits::default()).unwrap();
+    assert_eq!(vm_out, "42\n");
+
+    let fan_in = r#"
+import std::sync;
+fn main() {
+    let ch: Channel[i64] = sync::channel();
+    spawn {
+        let _a = sync::send(ch, 19);
+    }
+    spawn {
+        let _b = sync::send(ch, 23);
+    }
+    let x = match sync::recv(ch) {
+        Some(v) => v,
+        None => 0
+    };
+    let y = match sync::recv(ch) {
+        Some(v) => v,
+        None => 0
+    };
+    sync::close(ch);
+    print(x + y);
+}
+"#;
+    assert_eq!(run_both(fan_in), "42\n");
 }
 
 #[test]

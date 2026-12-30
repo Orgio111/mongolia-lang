@@ -1109,6 +1109,15 @@ pub fn lower_program(ast: Vec<i64>) -> Vec<i64> {
                                     insts_out = c::push(insts_out, 0);
                                     insts_out = c::push(insts_out, rty);
                                 }
+                            } else if stag == 213 {
+                                let bd = sp + 1;
+                                let um = c::len(undo_meta) / 4;
+                                st_k = c::push(st_k, 0);
+                                st_a = c::push(st_a, bd + 2);
+                                st_b = c::push(st_b, a::gi(ast, bd + 1));
+                                st_c = c::push(st_c, 0);
+                                st_d = c::push(st_d, 0);
+                                st_u = c::push(st_u, um);
                             }
                         }
                     }
@@ -1695,7 +1704,8 @@ fn lower_expr_simple(
         let mut ai = 0;
         while ai < ac {
             let vb = sm::read_str_from(ast, p); p = sm::skip_str_at(ast, p);
-            let vtag = e::unwrap_or(c::lookup(enum_var_map, s::from_bytes(vb)), ai);
+            let mut vtag = e::unwrap_or(c::lookup(enum_var_map, s::from_bytes(vb)), ai);
+            if s::from_bytes(vb) == "_" { vtag = -1; }
             let bb = sm::read_str_from(ast, p); p = sm::skip_str_at(ast, p);
             let mut av_slot = var_slot;
             let mut av_ty = var_ty;
@@ -1754,7 +1764,9 @@ fn lower_expr_simple(
         let mut rem_insts = 0;
         ai = 0;
         while ai < ac {
-            rem_insts = rem_insts + 1 + a::gi(arm_lens, ai * 2 + 1) + 1;
+            let mut hdr_ic = 1;
+            if a::gi(arm_lens, ai * 2) < 0 { hdr_ic = 0; }
+            rem_insts = rem_insts + hdr_ic + a::gi(arm_lens, ai * 2 + 1) + 1;
             ai = ai + 1;
         }
         ai = 0;
@@ -1762,10 +1774,14 @@ fn lower_expr_simple(
             let vtag = a::gi(arm_lens, ai * 2);
             let bic = a::gi(arm_lens, ai * 2 + 1);
             let skip_arm = bic + 1;
-            rem_insts = rem_insts - (bic + 2);
-            insts = c::push(insts, 52); insts = c::push(insts, tag_sl);
-            insts = c::push(insts, vtag); insts = c::push(insts, skip_arm);
-            insts = c::push(insts, 0); insts = c::push(insts, 1);
+            let mut hdr_ic = 1;
+            if vtag < 0 { hdr_ic = 0; }
+            rem_insts = rem_insts - (bic + hdr_ic + 1);
+            if vtag >= 0 {
+                insts = c::push(insts, 52); insts = c::push(insts, tag_sl);
+                insts = c::push(insts, vtag); insts = c::push(insts, skip_arm);
+                insts = c::push(insts, 0); insts = c::push(insts, 1);
+            }
             insts = c::append(insts, c::slice(arm_blobs, cursor, cursor + bic * 6));
             insts = c::push(insts, 53); insts = c::push(insts, 0);
             insts = c::push(insts, rem_insts); insts = c::push(insts, 0);
@@ -1857,6 +1873,17 @@ fn lower_expr_simple(
                 let c0 = a::imod(recv_ty - 100000, 1000);
                 rty = 100000 + c0 * 1000 + r0;
             }
+            else if bid == 67 || bid == 82 || bid == 85 || bid == 89 { rty = 10; }
+            else if bid == 90 { rty = 17; }
+            else if bid == 68 { rty = 6; }
+            else if (bid >= 69 && bid <= 73) || bid == 80 { rty = 1; }
+            else if bid == 74 { rty = 5; }
+            else if bid == 75 || bid == 76 || bid == 79 { rty = -1; }
+            else if bid == 77 || bid == 78 { rty = 2; }
+            else if bid == 81 || bid == 84 { rty = 3; }
+            else if bid == 83 { rty = 0; }
+            else if bid == 86 || bid == 87 { rty = 4; }
+            else if bid == 88 { rty = recv_ty; }
             insts = c::push(insts, 32); insts = c::push(insts, d);
             insts = c::push(insts, bid); insts = c::push(insts, off);
             insts = c::push(insts, argc); insts = c::push(insts, recv_ty);

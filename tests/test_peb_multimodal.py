@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util as _mn_ilu
+import unittest as _mn_unittest
+if any(_mn_ilu.find_spec(m) is None for m in ('torch', 'numpy')):
+    raise _mn_unittest.SkipTest('requires optional torch/numpy')
+
 import numpy as np
 import torch
 

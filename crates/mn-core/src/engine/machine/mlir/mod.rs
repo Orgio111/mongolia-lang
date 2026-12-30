@@ -2,8 +2,10 @@
 use super::*;
 use std::collections::BTreeSet;
 
+pub mod llvm_ir;
 mod ops;
 use crate::frontend::Scalar;
+pub use llvm_ir::{try_external_mlir_opt, verify_llvm_ir_structure, verify_mlir_structure};
 
 fn unsupported(span: Span, detail: impl Into<String>) -> Error {
     error(&span, "E_MLIR", detail)
@@ -45,6 +47,9 @@ fn admit(
             })?;
             match op {
                 Op::Call(next, d) => admit(m, next, depth + 2 + d, path, remaining, used, span)?,
+                Op::Spawn(..) => {
+                    return Err(unsupported(span, "MLIR spawn concurrency is unsupported"))
+                }
                 Op::Case(a, z, d) => {
                     admit(m, a, depth + 2 + d, path, remaining, used, span)?;
                     admit(m, z, depth + 2 + d, path, remaining, used, span)?;

@@ -81,3 +81,21 @@ def test_python_cli_all_subcommands():
     r_be = _run([py, "-m", "omni_peb.cli", "bench", "--quick"], timeout=180)
     assert r_be.returncode == 0, r_be.stderr
     assert "syncslot" in r_be.stdout
+
+
+import importlib.util as _ilu
+import unittest as _unittest
+
+
+class CliE2EUnitTests(_unittest.TestCase):
+    def test_rust_cli(self):
+        if not RUST_BIN.exists():
+            self.skipTest("rust_core release binary not built")
+        test_rust_cli_subcommands()
+
+    @_unittest.skipUnless(
+        _ilu.find_spec("numpy") is not None and _ilu.find_spec("torch") is not None,
+        "requires optional numpy and torch packages",
+    )
+    def test_python_cli(self):
+        test_python_cli_all_subcommands()

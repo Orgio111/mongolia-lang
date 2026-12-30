@@ -316,7 +316,7 @@ pub fn canonical_word(word: Vec<u8>) -> Vec<u8> {
     if w == "нийтийн" { return a::str_to_bytes("pub"); }
     if w == "үнэн" { return a::str_to_bytes("true"); }
     if w == "худал" { return a::str_to_bytes("false"); }
-    if w == "хэвлэх" { return a::str_to_bytes("print"); }
+    if w == "хэвлэх" || w == "хэвлэ" { return a::str_to_bytes("print"); }
     if w == "Тензор" { return a::str_to_bytes("Tensor"); }
     if w == "уламжлал" { return a::str_to_bytes("grad"); }
     if w == "бодит16" { return a::str_to_bytes("f16"); }
@@ -335,7 +335,27 @@ pub fn canonical_word(word: Vec<u8>) -> Vec<u8> {
     if w == "мөр" { return a::str_to_bytes("string"); }
     if w == "модуль" { return a::str_to_bytes("module"); }
     if w == "гэж" { return a::str_to_bytes("as"); }
-    if w == "тааруулах" { return a::str_to_bytes("match"); }
+    if w == "тааруулах" || w == "тохируулах" { return a::str_to_bytes("match"); }
+    if w == "бит_тааруулах" { return a::str_to_bytes("match_bits"); }
+    if w == "ҮрДүн" { return a::str_to_bytes("Result"); }
+    if w == "Сонголт" { return a::str_to_bytes("Option"); }
+    if w == "БитЗүсмэл" { return a::str_to_bytes("BitSlice"); }
+    if w == "Суваг" { return a::str_to_bytes("Channel"); }
+    if w == "Хуваарилагч" { return a::str_to_bytes("Allocator"); }
+    if w == "СИМД" { return a::str_to_bytes("SIMD"); }
+    if w == "шаардана" { return a::str_to_bytes("requires"); }
+    if w == "батална" { return a::str_to_bytes("ensures"); }
+    if w == "компиляцийн" { return a::str_to_bytes("comptime"); }
+    if w == "цөм" { return a::str_to_bytes("kernel"); }
+    if w == "гадаад" { return a::str_to_bytes("extern"); }
+    if w == "ажил" { return a::str_to_bytes("spawn"); }
+    if w == "трит" { return a::str_to_bytes("trit"); }
+    if w == "бодит8" { return a::str_to_bytes("f8_e4m3"); }
+    if w == "бүхэл4" { return a::str_to_bytes("i4"); }
+    if w == "Ок" { return a::str_to_bytes("Ok"); }
+    if w == "Алдаа" { return a::str_to_bytes("Err"); }
+    if w == "Байгаа" { return a::str_to_bytes("Some"); }
+    if w == "Хоосон" { return a::str_to_bytes("None"); }
     return word;
 }
 

@@ -2,11 +2,13 @@
 use crate::frontend::{Error, Function, Span};
 use std::collections::HashMap;
 
-mod autodiff;
+pub mod autodiff;
 mod builtins;
 pub(crate) mod checker;
 mod device;
 pub mod effects;
+pub mod gpu_contract;
+pub mod gpu_emitters;
 mod hir;
 mod host;
 pub mod kernel;

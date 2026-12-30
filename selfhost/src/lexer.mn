@@ -15,7 +15,7 @@ import unicode as u;
 // Token kinds:
 //   0=Word 1=Int 2=Float 3=Str 4=Symbol(byte in field 3)
 //   5=Arrow(->) 6=FatArrow(=>) 7=DoubleColon(::)
-//   8=Le(<=) 9=Ge(>=) 10=Eq(==) 11=Ne(!=) 12=And(&&) 13=Or(||) 14=Eof
+//   8=Le(<=) 9=Ge(>=) 10=Eq(==) 11=Ne(!=) 12=And(&&) 13=Or(||) 14=Eof 15=Pipe(|>)
 
 fn is_single_symbol(b: i64) -> bool {
     return b == 40 || b == 41 || b == 123 || b == 125 || b == 91 || b == 93
@@ -203,7 +203,7 @@ pub fn lex_source(src: Vec<u8>) -> Vec<i64> {
                 let nfc_bytes = u::cps_to_utf8(nfc_cps);
                 let canon_bytes = u::canonical_word(nfc_bytes);
                 let canon_s = s::from_bytes(canon_bytes);
-                if !u::is_reserved_word(canon_s) {
+                if !u::is_reserved_word(canon_s) && a::bytes_eq(nfc_bytes, canon_bytes) {
                     if u::has_mixed_scripts(nfc_cps) {
                         return pack_err(2, start, cur);
                     }
@@ -256,35 +256,119 @@ pub fn lex_source(src: Vec<u8>) -> Vec<i64> {
                 i = cur;
             }
         } else if b0 >= 48 && b0 <= 57 {
-            let mut j = i + 1;
-            while j < n && a::gu(src, j) >= 48 && a::gu(src, j) <= 57 {
-                j = j + 1;
-            }
-            let mut kind = 1;
-            if j < n && a::gu(src, j) == 46 {
-                kind = 2;
-                let dstart = j + 1;
-                j = dstart;
-                while j < n && a::gu(src, j) >= 48 && a::gu(src, j) <= 57 {
-                    j = j + 1;
+            if b0 == 48 && i + 1 < n && (a::gu(src, i + 1) == 120 || a::gu(src, i + 1) == 88) {
+                let mut j = i + 2;
+                let mut val = 0;
+                let mut digits = 0;
+                while j < n {
+                    let ch = a::gu(src, j);
+                    if ch == 95 {
+                        j = j + 1;
+                    } else {
+                        let mut d = -1;
+                        if ch >= 48 && ch <= 57 { d = ch - 48; }
+                        else if ch >= 97 && ch <= 102 { d = ch - 87; }
+                        else if ch >= 65 && ch <= 70 { d = ch - 55; }
+                        if d < 0 { break; }
+                        if val > 576460752303423487 {
+                            return pack_err(4, start, j + 1);
+                        }
+                        val = val * 16 + d;
+                        digits = digits + 1;
+                        j = j + 1;
+                    }
                 }
-                if j == dstart {
+                if digits == 0 {
                     return pack_err(4, start, j);
                 }
+                let db = a::int_to_bytes(val);
+                let poff = c::len(pool);
+                let dlen = c::len(db);
+                let mut k = 0;
+                while k < dlen {
+                    pool = c::push(pool, a::gu(db, k));
+                    k = k + 1;
+                }
+                toks = c::push(toks, 1);
+                toks = c::push(toks, start);
+                toks = c::push(toks, j);
+                toks = c::push(toks, poff);
+                toks = c::push(toks, dlen);
+                tcount = tcount + 1;
+                i = j;
+            } else if b0 == 48 && i + 1 < n && (a::gu(src, i + 1) == 98 || a::gu(src, i + 1) == 66) {
+                let mut j = i + 2;
+                let mut val = 0;
+                let mut digits = 0;
+                while j < n {
+                    let ch = a::gu(src, j);
+                    if ch == 95 {
+                        j = j + 1;
+                    } else if ch == 48 || ch == 49 {
+                        if val > 4611686018427387903 {
+                            return pack_err(4, start, j + 1);
+                        }
+                        val = val * 2 + (ch - 48);
+                        digits = digits + 1;
+                        j = j + 1;
+                    } else {
+                        break;
+                    }
+                }
+                if digits == 0 {
+                    return pack_err(4, start, j);
+                }
+                let db = a::int_to_bytes(val);
+                let poff = c::len(pool);
+                let dlen = c::len(db);
+                let mut k = 0;
+                while k < dlen {
+                    pool = c::push(pool, a::gu(db, k));
+                    k = k + 1;
+                }
+                toks = c::push(toks, 1);
+                toks = c::push(toks, start);
+                toks = c::push(toks, j);
+                toks = c::push(toks, poff);
+                toks = c::push(toks, dlen);
+                tcount = tcount + 1;
+                i = j;
+            } else {
+                let mut j = i + 1;
+                while j < n && ((a::gu(src, j) >= 48 && a::gu(src, j) <= 57) || a::gu(src, j) == 95) {
+                    j = j + 1;
+                }
+                let mut kind = 1;
+                if j < n && a::gu(src, j) == 46 {
+                    kind = 2;
+                    let dstart = j + 1;
+                    j = dstart;
+                    let mut fdigits = 0;
+                    while j < n && ((a::gu(src, j) >= 48 && a::gu(src, j) <= 57) || a::gu(src, j) == 95) {
+                        if a::gu(src, j) != 95 { fdigits = fdigits + 1; }
+                        j = j + 1;
+                    }
+                    if fdigits == 0 {
+                        return pack_err(4, start, j);
+                    }
+                }
+                let poff = c::len(pool);
+                let mut k = start;
+                while k < j {
+                    let ch = a::gu(src, k);
+                    if ch != 95 {
+                        pool = c::push(pool, ch);
+                    }
+                    k = k + 1;
+                }
+                toks = c::push(toks, kind);
+                toks = c::push(toks, start);
+                toks = c::push(toks, j);
+                toks = c::push(toks, poff);
+                toks = c::push(toks, c::len(pool) - poff);
+                tcount = tcount + 1;
+                i = j;
             }
-            let poff = c::len(pool);
-            let mut k = start;
-            while k < j {
-                pool = c::push(pool, a::gu(src, k));
-                k = k + 1;
-            }
-            toks = c::push(toks, kind);
-            toks = c::push(toks, start);
-            toks = c::push(toks, j);
-            toks = c::push(toks, poff);
-            toks = c::push(toks, j - start);
-            tcount = tcount + 1;
-            i = j;
         } else if b0 == 34 {
             i = i + 1;
             let poff = c::len(pool);
@@ -362,6 +446,9 @@ pub fn lex_source(src: Vec<u8>) -> Vec<i64> {
         } else if b0 == 124 && i + 1 < n && a::gu(src, i + 1) == 124 {
             toks = c::push(toks, 13); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
             tcount = tcount + 1; i = i + 2;
+        } else if b0 == 124 && i + 1 < n && a::gu(src, i + 1) == 62 {
+            toks = c::push(toks, 15); toks = c::push(toks, start); toks = c::push(toks, i + 2); toks = c::push(toks, 0); toks = c::push(toks, 0);
+            tcount = tcount + 1; i = i + 2;
         } else if is_single_symbol(b0) {
             toks = c::push(toks, 4); toks = c::push(toks, start); toks = c::push(toks, i + 1); toks = c::push(toks, b0); toks = c::push(toks, 0);
             tcount = tcount + 1; i = i + 1;
@@ -401,7 +488,7 @@ pub fn lex_source(src: Vec<u8>) -> Vec<i64> {
                     pool = c::push(pool, a::gu(canon_bytes, m));
                     m = m + 1;
                 }
-                if !u::is_reserved_word(canon_s) {
+                if !u::is_reserved_word(canon_s) && a::bytes_eq(nfc_bytes, canon_bytes) {
                     if u::has_mixed_scripts(nfc_cps) {
                         return pack_err(2, start, cur);
                     }

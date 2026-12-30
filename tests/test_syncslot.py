@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util as _mn_ilu
+import unittest as _mn_unittest
+if any(_mn_ilu.find_spec(m) is None for m in ('numpy', 'pytest')):
+    raise _mn_unittest.SkipTest('requires optional numpy/pytest')
+
 import os
 import tempfile
 import numpy as np

@@ -16,6 +16,7 @@ pub enum KernelKind {
     Avx2,
     Avx2Fma,
     AvxVnni,
+    Neon,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1208,6 +1209,569 @@ unsafe fn hsum_i256(v: std::arch::x86_64::__m256i) -> i32 {
     _mm_cvtsi128_si32(total)
 }
 
+// ---------------------------------------------------------------------------
+// Phase 3 SIMD kernels: GEMM (f32/f64), RMSNorm, Softmax, Ternary, NF4
+// ---------------------------------------------------------------------------
+
+/// Standard QLoRA 4-bit NormalFloat (NF4) quantization lookup table.
+pub const NF4_TABLE: [f32; 16] = [
+    -1.0,
+    -0.696_192_8,
+    -0.525_073_05,
+    -0.394_917_5,
+    -0.284_441_38,
+    -0.184_773_43,
+    -0.091_050_036,
+    0.0,
+    0.079_580_3,
+    0.160_930_2,
+    0.246_112_3,
+    0.337_915_24,
+    0.440_709_83,
+    0.562_617,
+    0.722_956_84,
+    1.0,
+];
+
+fn nearest_nf4_code(v: f32) -> u8 {
+    let mut best = 0usize;
+    let mut best_d = (v - NF4_TABLE[0]).abs();
+    for (idx, &q) in NF4_TABLE.iter().enumerate().skip(1) {
+        let d = (v - q).abs();
+        if d < best_d {
+            best_d = d;
+            best = idx;
+        }
+    }
+    best as u8
+}
+
+/// Group-wise 4-bit NF4 quantization (2 weights packed per byte, low nibble first).
+pub fn quantize_nf4_grouped(
+    w: &[f32],
+    rows: usize,
+    cols: usize,
+    group_size: usize,
+) -> Result<(Vec<u8>, Vec<f32>), SimdError> {
+    if group_size == 0 {
+        return Err(SimdError::ShapeMismatch("NF4 group_size must be > 0".into()));
+    }
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))?;
+    if w.len() != expected {
+        return Err(SimdError::LengthMismatch {
+            a: w.len(),
+            b: expected,
+        });
+    }
+    let groups_per_row = cols.div_ceil(group_size);
+    let mut scales = vec![1.0f32; rows * groups_per_row];
+    let mut packed = vec![0u8; expected.div_ceil(2)];
+    for r in 0..rows {
+        for g in 0..groups_per_row {
+            let c0 = g * group_size;
+            let c1 = (c0 + group_size).min(cols);
+            let mut max_abs = 0.0f32;
+            for c in c0..c1 {
+                max_abs = max_abs.max(w[r * cols + c].abs());
+            }
+            let scale = if max_abs > 0.0 { max_abs } else { 1.0 };
+            scales[r * groups_per_row + g] = scale;
+            for c in c0..c1 {
+                let idx = r * cols + c;
+                let code = nearest_nf4_code((w[idx] / scale).clamp(-1.0, 1.0));
+                if idx % 2 == 0 {
+                    packed[idx / 2] |= code & 0x0F;
+                } else {
+                    packed[idx / 2] |= (code & 0x0F) << 4;
+                }
+            }
+        }
+    }
+    Ok((packed, scales))
+}
+
+/// Dequantize group-wise 4-bit NF4 weights back to FP32.
+pub fn dequantize_nf4_grouped(
+    packed: &[u8],
+    scales: &[f32],
+    rows: usize,
+    cols: usize,
+    group_size: usize,
+) -> Result<Vec<f32>, SimdError> {
+    if group_size == 0 {
+        return Err(SimdError::ShapeMismatch("NF4 group_size must be > 0".into()));
+    }
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or_else(|| SimdError::ShapeMismatch(format!("{rows}x{cols} overflow")))?;
+    let groups_per_row = cols.div_ceil(group_size);
+    if packed.len() < expected.div_ceil(2) {
+        return Err(SimdError::LengthMismatch {
+            a: packed.len(),
+            b: expected.div_ceil(2),
+        });
+    }
+    if scales.len() != rows * groups_per_row {
+        return Err(SimdError::LengthMismatch {
+            a: scales.len(),
+            b: rows * groups_per_row,
+        });
+    }
+    let mut out = vec![0.0f32; expected];
+    for r in 0..rows {
+        for c in 0..cols {
+            let idx = r * cols + c;
+            let byte = packed[idx / 2];
+            let nibble = if idx % 2 == 0 { byte & 0x0F } else { byte >> 4 };
+            let scale = scales[r * groups_per_row + c / group_size];
+            out[idx] = NF4_TABLE[nibble as usize] * scale;
+        }
+    }
+    Ok(out)
+}
+
+/// Portable scalar FP32 GEMM (`C[m,n] = A[m,k] @ B[k,n]`).
+pub fn gemm_f32_scalar(
+    a: &[f32],
+    b: &[f32],
+    m: usize,
+    k: usize,
+    n: usize,
+) -> Result<Vec<f32>, SimdError> {
+    let al = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("A overflow".into()))?;
+    let bl = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("B overflow".into()))?;
+    let cl = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("C overflow".into()))?;
+    if a.len() != al || b.len() != bl {
+        return Err(SimdError::LengthMismatch { a: a.len(), b: al });
+    }
+    let mut c = vec![0.0f32; cl];
+    for i in 0..m {
+        for p in 0..k {
+            let av = a[i * k + p];
+            let brow = &b[p * n..(p + 1) * n];
+            let crow = &mut c[i * n..(i + 1) * n];
+            for j in 0..n {
+                crow[j] += av * brow[j];
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// Runtime-dispatched FP32 GEMM (AVX2+FMA / NEON / scalar fallback).
+pub fn gemm_f32(
+    a: &[f32],
+    b: &[f32],
+    m: usize,
+    k: usize,
+    n: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    let al = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("A overflow".into()))?;
+    let bl = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("B overflow".into()))?;
+    let cl = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("C overflow".into()))?;
+    if a.len() != al || b.len() != bl {
+        return Err(SimdError::LengthMismatch { a: a.len(), b: al });
+    }
+    let mut c = vec![0.0f32; cl];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 && f.fma {
+            // SAFETY: runtime CpuFeatures confirmed avx2 + fma.
+            unsafe { gemm_f32_avx2_fma(a, b, &mut c, m, k, n) };
+            return Ok(c);
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let _ = f;
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe { gemm_f32_neon(a, b, &mut c, m, k, n) };
+        return Ok(c);
+    }
+    let _ = f;
+    gemm_f32_scalar(a, b, m, k, n)
+}
+
+/// Portable scalar FP64 GEMM (`C[m,n] = A[m,k] @ B[k,n]`).
+pub fn gemm_f64_scalar(
+    a: &[f64],
+    b: &[f64],
+    m: usize,
+    k: usize,
+    n: usize,
+) -> Result<Vec<f64>, SimdError> {
+    let al = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("A overflow".into()))?;
+    let bl = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("B overflow".into()))?;
+    let cl = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("C overflow".into()))?;
+    if a.len() != al || b.len() != bl {
+        return Err(SimdError::LengthMismatch { a: a.len(), b: al });
+    }
+    let mut c = vec![0.0f64; cl];
+    for i in 0..m {
+        for p in 0..k {
+            let av = a[i * k + p];
+            let brow = &b[p * n..(p + 1) * n];
+            let crow = &mut c[i * n..(i + 1) * n];
+            for j in 0..n {
+                crow[j] += av * brow[j];
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// Runtime-dispatched FP64 GEMM (AVX2+FMA / scalar fallback).
+pub fn gemm_f64(
+    a: &[f64],
+    b: &[f64],
+    m: usize,
+    k: usize,
+    n: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f64>, SimdError> {
+    let al = m
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("A overflow".into()))?;
+    let bl = k
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("B overflow".into()))?;
+    let cl = m
+        .checked_mul(n)
+        .ok_or_else(|| SimdError::ShapeMismatch("C overflow".into()))?;
+    if a.len() != al || b.len() != bl {
+        return Err(SimdError::LengthMismatch { a: a.len(), b: al });
+    }
+    let mut c = vec![0.0f64; cl];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 && f.fma {
+            // SAFETY: runtime CpuFeatures confirmed avx2 + fma.
+            unsafe { gemm_f64_avx2_fma(a, b, &mut c, m, k, n) };
+            return Ok(c);
+        }
+    }
+    let _ = f;
+    gemm_f64_scalar(a, b, m, k, n)
+}
+
+/// Runtime-dispatched RMSNorm over a 1-D vector (`x * w / sqrt(mean(x^2) + eps)`).
+pub fn rmsnorm_f32(
+    x: &[f32],
+    weight: &[f32],
+    eps: f32,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    if x.len() != weight.len() {
+        return Err(SimdError::LengthMismatch {
+            a: x.len(),
+            b: weight.len(),
+        });
+    }
+    if x.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ss = dot(x, x, f)?;
+    let inv = 1.0f32 / (ss / x.len() as f32 + eps).sqrt();
+    let mut out = vec![0.0f32; x.len()];
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 {
+            // SAFETY: runtime CpuFeatures confirmed avx2.
+            unsafe { scale_mul_avx2(x, weight, inv, &mut out) };
+            return Ok(out);
+        }
+    }
+    for i in 0..x.len() {
+        out[i] = x[i] * inv * weight[i];
+    }
+    Ok(out)
+}
+
+/// Numerically stable max-subtracted Softmax over FP32 logits.
+pub fn softmax_f32(x: &[f32], f: &CpuFeatures) -> Vec<f32> {
+    if x.is_empty() {
+        return Vec::new();
+    }
+    let max_v = x.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut out = vec![0.0f32; x.len()];
+    let mut sum = 0.0f32;
+    for (dst, &v) in out.iter_mut().zip(x) {
+        let e = (v - max_v).exp();
+        *dst = e;
+        sum += e;
+    }
+    let inv = if sum > 0.0 && sum.is_finite() {
+        1.0f32 / sum
+    } else {
+        0.0
+    };
+    #[cfg(target_arch = "x86_64")]
+    {
+        if f.avx2 {
+            // SAFETY: runtime CpuFeatures confirmed avx2.
+            unsafe { scale_inplace_avx2(&mut out, inv) };
+            return out;
+        }
+    }
+    let _ = f;
+    for v in &mut out {
+        *v *= inv;
+    }
+    out
+}
+
+/// BitNet 1.58b matrix multiplication: `Y[m, out_n] = X[m, k] @ (scale * W_ternary[out_n, k])^T`.
+/// `packed_w` uses [`pack_ternary`] 2-bit encoding (`{-1, 0, +1}`).
+pub fn matmul_ternary_f32(
+    packed_w: &[u8],
+    scales: &[f32],
+    x: &[f32],
+    m: usize,
+    out_n: usize,
+    k: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    let w_elems = out_n
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("ternary W overflow".into()))?;
+    if packed_w.len() < w_elems.div_ceil(4) {
+        return Err(SimdError::LengthMismatch {
+            a: packed_w.len(),
+            b: w_elems.div_ceil(4),
+        });
+    }
+    if scales.len() != out_n || x.len() != m * k {
+        return Err(SimdError::LengthMismatch {
+            a: scales.len(),
+            b: out_n,
+        });
+    }
+    let mut y = vec![0.0f32; m * out_n];
+    // Decode ternary weights row-by-row into small scratch buffer and use dispatched dot.
+    let mut w_row = vec![0.0f32; k];
+    for o in 0..out_n {
+        let base = o * k;
+        for j in 0..k {
+            let idx = base + j;
+            let code = ((packed_w[idx / 4] >> ((idx % 4) * 2)) & 0b11) as i8;
+            if code == 3 {
+                return Err(SimdError::ShapeMismatch("invalid ternary code 3".into()));
+            }
+            w_row[j] = (code - 1) as f32;
+        }
+        let s = scales[o];
+        for r in 0..m {
+            let xrow = &x[r * k..(r + 1) * k];
+            y[r * out_n + o] = dot(xrow, &w_row, f)? * s;
+        }
+    }
+    Ok(y)
+}
+
+/// Group-wise 4-bit NF4 matrix multiplication: `Y[m, out_n] = X[m, k] @ W_nf4[out_n, k]^T`.
+pub fn matmul_nf4_f32(
+    packed_w: &[u8],
+    scales: &[f32],
+    group_size: usize,
+    x: &[f32],
+    m: usize,
+    out_n: usize,
+    k: usize,
+    f: &CpuFeatures,
+) -> Result<Vec<f32>, SimdError> {
+    if group_size == 0 {
+        return Err(SimdError::ShapeMismatch("NF4 group_size must be > 0".into()));
+    }
+    let w_elems = out_n
+        .checked_mul(k)
+        .ok_or_else(|| SimdError::ShapeMismatch("NF4 W overflow".into()))?;
+    let groups_per_row = k.div_ceil(group_size);
+    if packed_w.len() < w_elems.div_ceil(2) || scales.len() != out_n * groups_per_row || x.len() != m * k {
+        return Err(SimdError::ShapeMismatch("NF4 matmul length mismatch".into()));
+    }
+    let mut y = vec![0.0f32; m * out_n];
+    let mut w_row = vec![0.0f32; k];
+    for o in 0..out_n {
+        let base = o * k;
+        for j in 0..k {
+            let idx = base + j;
+            let byte = packed_w[idx / 2];
+            let nib = if idx % 2 == 0 { byte & 0x0F } else { byte >> 4 };
+            let scale = scales[o * groups_per_row + j / group_size];
+            w_row[j] = NF4_TABLE[nib as usize] * scale;
+        }
+        for r in 0..m {
+            let xrow = &x[r * k..(r + 1) * k];
+            y[r * out_n + o] = dot(xrow, &w_row, f)?;
+        }
+    }
+    Ok(y)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+unsafe fn gemm_f32_avx2_fma(
+    a: &[f32],
+    b: &[f32],
+    c: &mut [f32],
+    m: usize,
+    k: usize,
+    n: usize,
+) {
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn inner(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
+        use std::arch::x86_64::*;
+        for i in 0..m {
+            let crow = &mut c[i * n..(i + 1) * n];
+            for p in 0..k {
+                let av = _mm256_set1_ps(a[i * k + p]);
+                let brow = &b[p * n..(p + 1) * n];
+                let mut j = 0;
+                while j + 8 <= n {
+                    let vb = _mm256_loadu_ps(brow.as_ptr().add(j));
+                    let vc = _mm256_loadu_ps(crow.as_ptr().add(j));
+                    _mm256_storeu_ps(crow.as_mut_ptr().add(j), _mm256_fmadd_ps(av, vb, vc));
+                    j += 8;
+                }
+                let avs = a[i * k + p];
+                while j < n {
+                    crow[j] += avs * brow[j];
+                    j += 1;
+                }
+            }
+        }
+    }
+    inner(a, b, c, m, k, n);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+unsafe fn gemm_f64_avx2_fma(
+    a: &[f64],
+    b: &[f64],
+    c: &mut [f64],
+    m: usize,
+    k: usize,
+    n: usize,
+) {
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn inner(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
+        use std::arch::x86_64::*;
+        for i in 0..m {
+            let crow = &mut c[i * n..(i + 1) * n];
+            for p in 0..k {
+                let av = _mm256_set1_pd(a[i * k + p]);
+                let brow = &b[p * n..(p + 1) * n];
+                let mut j = 0;
+                while j + 4 <= n {
+                    let vb = _mm256_loadu_pd(brow.as_ptr().add(j));
+                    let vc = _mm256_loadu_pd(crow.as_ptr().add(j));
+                    _mm256_storeu_pd(crow.as_mut_ptr().add(j), _mm256_fmadd_pd(av, vb, vc));
+                    j += 4;
+                }
+                let avs = a[i * k + p];
+                while j < n {
+                    crow[j] += avs * brow[j];
+                    j += 1;
+                }
+            }
+        }
+    }
+    inner(a, b, c, m, k, n);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+unsafe fn scale_mul_avx2(x: &[f32], w: &[f32], inv: f32, out: &mut [f32]) {
+    #[target_feature(enable = "avx2")]
+    unsafe fn inner(x: &[f32], w: &[f32], inv: f32, out: &mut [f32]) {
+        use std::arch::x86_64::*;
+        let n = x.len();
+        let vinv = _mm256_set1_ps(inv);
+        let mut i = 0;
+        while i + 8 <= n {
+            let vx = _mm256_loadu_ps(x.as_ptr().add(i));
+            let vw = _mm256_loadu_ps(w.as_ptr().add(i));
+            let res = _mm256_mul_ps(_mm256_mul_ps(vx, vinv), vw);
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), res);
+            i += 8;
+        }
+        while i < n {
+            out[i] = x[i] * inv * w[i];
+            i += 1;
+        }
+    }
+    inner(x, w, inv, out);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+unsafe fn scale_inplace_avx2(x: &mut [f32], inv: f32) {
+    #[target_feature(enable = "avx2")]
+    unsafe fn inner(x: &mut [f32], inv: f32) {
+        use std::arch::x86_64::*;
+        let n = x.len();
+        let vinv = _mm256_set1_ps(inv);
+        let mut i = 0;
+        while i + 8 <= n {
+            let vx = _mm256_loadu_ps(x.as_ptr().add(i));
+            _mm256_storeu_ps(x.as_mut_ptr().add(i), _mm256_mul_ps(vx, vinv));
+            i += 8;
+        }
+        while i < n {
+            x[i] *= inv;
+            i += 1;
+        }
+    }
+    inner(x, inv);
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+unsafe fn gemm_f32_neon(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize) {
+    use std::arch::aarch64::*;
+    for i in 0..m {
+        let crow = &mut c[i * n..(i + 1) * n];
+        for p in 0..k {
+            let av = vdupq_n_f32(a[i * k + p]);
+            let brow = &b[p * n..(p + 1) * n];
+            let mut j = 0;
+            while j + 4 <= n {
+                let vb = vld1q_f32(brow.as_ptr().add(j));
+                let vc = vld1q_f32(crow.as_ptr().add(j));
+                vst1q_f32(crow.as_mut_ptr().add(j), vfmaq_f32(vc, av, vb));
+                j += 4;
+            }
+            let avs = a[i * k + p];
+            while j < n {
+                crow[j] += avs * brow[j];
+                j += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1566,5 +2130,74 @@ mod tests {
             );
         }
         assert!(quantize_ternary_packed(&m, 1, 7).is_err());
+    }
+
+    #[test]
+    fn phase3_gemm_rmsnorm_softmax_ternary_and_nf4_parity() {
+        let f = feats();
+        let (m, k, n) = (7, 19, 13);
+        let a32: Vec<f32> = (0..m * k).map(|i| ((i as f32) * 0.13).sin()).collect();
+        let b32: Vec<f32> = (0..k * n).map(|i| ((i as f32) * 0.17).cos()).collect();
+        let c_simd = gemm_f32(&a32, &b32, m, k, n, &f).unwrap();
+        let c_ref = gemm_f32_scalar(&a32, &b32, m, k, n).unwrap();
+        for (x, y) in c_simd.iter().zip(&c_ref) {
+            assert!((x - y).abs() < 1e-5, "gemm_f32 diff {} vs {}", x, y);
+        }
+
+        let a64: Vec<f64> = a32.iter().map(|&v| v as f64).collect();
+        let b64: Vec<f64> = b32.iter().map(|&v| v as f64).collect();
+        let c64_simd = gemm_f64(&a64, &b64, m, k, n, &f).unwrap();
+        let c64_ref = gemm_f64_scalar(&a64, &b64, m, k, n).unwrap();
+        for (x, y) in c64_simd.iter().zip(&c64_ref) {
+            assert!((x - y).abs() < 1e-12, "gemm_f64 diff {} vs {}", x, y);
+        }
+
+        let x: Vec<f32> = (0..37).map(|i| (i as f32 - 18.0) * 0.1).collect();
+        let w: Vec<f32> = (0..37).map(|i| 1.0 + (i as f32) * 0.01).collect();
+        let rn = rmsnorm_f32(&x, &w, 1e-5, &f).unwrap();
+        let ss: f32 = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
+        let inv = 1.0 / (ss + 1e-5).sqrt();
+        for i in 0..x.len() {
+            assert!((rn[i] - x[i] * inv * w[i]).abs() < 1e-5);
+        }
+
+        let sm = softmax_f32(&[1000.0, 1001.0, 999.0], &f);
+        assert!(sm.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!((sm.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+        assert!(sm[1] > sm[0] && sm[0] > sm[2]);
+
+        let codes: Vec<i8> = (0..5 * 19).map(|i| (i % 3) as i8 - 1).collect();
+        let packed_t = pack_ternary(&codes).unwrap();
+        let scales_t = vec![0.5f32, 1.2, 0.7, 2.0, 0.3];
+        let x_t: Vec<f32> = (0..3 * 19).map(|i| (i as f32) * 0.1 - 1.0).collect();
+        let yt = matmul_ternary_f32(&packed_t, &scales_t, &x_t, 3, 5, 19, &f).unwrap();
+        for r in 0..3 {
+            for o in 0..5 {
+                let mut ref_v = 0.0f32;
+                for j in 0..19 {
+                    ref_v += x_t[r * 19 + j] * codes[o * 19 + j] as f32;
+                }
+                assert!((yt[r * 5 + o] - ref_v * scales_t[o]).abs() < 1e-5);
+            }
+        }
+
+        let w_nf4: Vec<f32> = (0..4 * 16).map(|i| ((i as f32) * 0.31).sin() * 2.0).collect();
+        let (packed_n, scales_n) = quantize_nf4_grouped(&w_nf4, 4, 16, 8).unwrap();
+        assert_eq!(packed_n.len(), 32);
+        let deq = dequantize_nf4_grouped(&packed_n, &scales_n, 4, 16, 8).unwrap();
+        let x_n: Vec<f32> = (0..2 * 16).map(|i| (i as f32) * 0.05).collect();
+        let yn = matmul_nf4_f32(&packed_n, &scales_n, 8, &x_n, 2, 4, 16, &f).unwrap();
+        let yn_ref = gemm_f32_scalar(&x_n, &{
+            let mut wt = vec![0.0f32; 16 * 4];
+            for o in 0..4 {
+                for j in 0..16 {
+                    wt[j * 4 + o] = deq[o * 16 + j];
+                }
+            }
+            wt
+        }, 2, 16, 4).unwrap();
+        for (a, b) in yn.iter().zip(&yn_ref) {
+            assert!((a - b).abs() < 1e-5, "nf4 diff {a} vs {b}");
+        }
     }
 }

@@ -1,8 +1,18 @@
 #![forbid(unsafe_code)]
 use mn_core::{engine, frontend};
 use std::io::{self, BufRead};
+
 fn run() -> Result<(), String> {
-    let path = std::env::args().nth(1).ok_or("usage: mn-debug FILE")?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--help") | Some("-h") => {
+            println!("usage: mn-debug --dap | mn-debug FILE");
+            return Ok(());
+        }
+        Some("--dap") => return mn_lsp::dap::run_stdio(),
+        _ => {}
+    }
+    let path = args.first().ok_or("usage: mn-debug --dap | mn-debug FILE")?;
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let image = frontend::parse(&src)
         .and_then(|p| engine::validate(&p)?.mir()?.compile(false))
@@ -70,6 +80,7 @@ fn run() -> Result<(), String> {
     print!("{output}");
     Ok(())
 }
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("{e}");

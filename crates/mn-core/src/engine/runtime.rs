@@ -77,12 +77,51 @@ impl<'ast> Scope<'ast> {
     }
 }
 
-struct Machine<'table, 'ast> {
+type SpawnHandle<'scope> = std::thread::ScopedJoinHandle<'scope, Result<String, Error>>;
+
+struct Machine<'table, 'ast, 'scope, 'env> {
     signatures: &'table Signatures<'ast>,
     derivatives: &'ast HashMap<String, crate::frontend::Function>,
     fuel: Fuel,
     output: String,
     worker: Option<super::device::Worker<'ast>>,
+    spawn_scope: Option<&'scope std::thread::Scope<'scope, 'env>>,
+    spawned: Vec<SpawnHandle<'scope>>,
+}
+
+fn join_spawned(handles: Vec<SpawnHandle<'_>>, output: &mut String) -> Result<(), Error> {
+    let mut first_err: Option<Error> = None;
+    for handle in handles {
+        match handle.join() {
+            Ok(Ok(child_out)) => {
+                if first_err.is_none() && !child_out.is_empty() {
+                    if child_out.len() > super::MAX_OUTPUT.saturating_sub(output.len()) {
+                        first_err = Some(error(
+                            &Span::default(),
+                            "E_LIMIT",
+                            "output budget exceeded",
+                        ));
+                    } else {
+                        output.push_str(&child_out);
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+            Err(_) => {
+                if first_err.is_none() {
+                    first_err = Some(error(&Span::default(), "E_PANIC", "spawned thread panicked"));
+                }
+            }
+        }
+    }
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 enum Flow<'ast> {
@@ -141,32 +180,48 @@ pub enum Arg {
 impl CheckedProgram<'_> {
     /// Execute with fresh call frames, work budget and buffered output on each invocation.
     pub fn run(&self) -> Result<String, Error> {
-        let mut machine = Machine {
-            signatures: &self.signatures,
-            derivatives: &self.derivatives,
-            fuel: Fuel(MAX_STEPS),
-            output: String::new(),
-            worker: None,
-        };
-        match machine.call("main", Vec::new(), 0, &Span { start: 0, end: 0 }) {
-            Ok(_) => Ok(machine.output),
-            Err(e) if e.code == "E_EXIT" => Ok(machine.output),
-            Err(e) => Err(e),
-        }
+        let span = Span { start: 0, end: 0 };
+        std::thread::scope(|scope| {
+            let mut machine = Machine {
+                signatures: &self.signatures,
+                derivatives: &self.derivatives,
+                fuel: Fuel(MAX_STEPS),
+                output: String::new(),
+                worker: None,
+                spawn_scope: Some(scope),
+                spawned: Vec::new(),
+            };
+            let call_res = machine.call("main", Vec::new(), 0, &span);
+            let spawned = std::mem::take(&mut machine.spawned);
+            let mut out = machine.output;
+            let join_res = join_spawned(spawned, &mut out);
+            match (call_res, join_res) {
+                (Ok(_), Ok(())) => Ok(out),
+                (Err(e), Ok(())) if e.code == "E_EXIT" => Ok(out),
+                (Err(e), _) => Err(e),
+                (Ok(_), Err(e)) => Err(e),
+            }
+        })
     }
     pub fn run_cuda(&self, worker: &Path) -> Result<String, Error> {
         let span = Span { start: 0, end: 0 };
         let session = super::device::Session::new(worker, &span)?;
-        let mut machine = Machine {
-            signatures: &self.signatures,
-            derivatives: &self.derivatives,
-            fuel: Fuel(MAX_STEPS),
-            output: String::new(),
-            worker: Some(super::device::Worker::Cuda(&session)),
-        };
-        let result = machine.call("main", Vec::new(), 0, &span);
-        let output = machine.output.clone();
-        drop(machine);
+        let (result, output) = std::thread::scope(|scope| {
+            let mut machine = Machine {
+                signatures: &self.signatures,
+                derivatives: &self.derivatives,
+                fuel: Fuel(MAX_STEPS),
+                output: String::new(),
+                worker: Some(super::device::Worker::Cuda(&session)),
+                spawn_scope: Some(scope),
+                spawned: Vec::new(),
+            };
+            let result = machine.call("main", Vec::new(), 0, &span);
+            let spawned = std::mem::take(&mut machine.spawned);
+            let mut out = machine.output;
+            let join_res = join_spawned(spawned, &mut out);
+            (result.and(join_res), out)
+        });
         let cleanup = session.finish(&span);
         result?;
         cleanup?;
@@ -245,15 +300,22 @@ impl CheckedProgram<'_> {
         for ((param, ty), arg) in function.params.iter().zip(args.iter()) {
             values.push(bound_arg(param, ty, arg, &span)?);
         }
-        let mut machine = Machine {
-            signatures: &self.signatures,
-            derivatives: &self.derivatives,
-            fuel: Fuel(MAX_STEPS),
-            output: String::new(),
-            worker,
-        };
-        machine.call(name, values, 0, &span)?;
-        Ok(machine.output)
+        std::thread::scope(|scope| {
+            let mut machine = Machine {
+                signatures: &self.signatures,
+                derivatives: &self.derivatives,
+                fuel: Fuel(MAX_STEPS),
+                output: String::new(),
+                worker,
+                spawn_scope: Some(scope),
+                spawned: Vec::new(),
+            };
+            let call_res = machine.call(name, values, 0, &span);
+            let spawned = std::mem::take(&mut machine.spawned);
+            let mut out = machine.output;
+            let join_res = join_spawned(spawned, &mut out);
+            call_res.and(join_res).map(|()| out)
+        })
     }
 }
 
@@ -484,7 +546,11 @@ fn tensor_cells(shape: &[usize], span: &Span) -> Result<usize, Error> {
     Ok(cells)
 }
 
-impl<'ast> Machine<'_, 'ast> {
+impl<'table, 'ast, 'scope, 'env> Machine<'table, 'ast, 'scope, 'env>
+where
+    'table: 'scope,
+    'ast: 'scope,
+{
     fn call(
         &mut self,
         name: &str,
@@ -695,19 +761,54 @@ impl<'ast> Machine<'_, 'ast> {
                         Flow::Normal
                     }
                     Stmt::Spawn { body, span } => {
-                        let mark = env.mark();
-                        let res = self.exec_block(body, env, depth + 1);
-                        env.restore(mark);
-                        match res? {
-                            Flow::Normal => Flow::Normal,
-                            _ => {
-                                return Err(error(
-                                    span,
-                                    "E_CONTROL",
-                                    "return/break/continue cannot escape spawn block",
-                                ))
-                            }
+                        let Some(scope) = self.spawn_scope else {
+                            return Err(error(span, "E_CONTROL", "spawn scope unavailable"));
+                        };
+                        let mut snapshot = Vec::with_capacity(env.bindings.len());
+                        for (name, val_opt) in &env.bindings {
+                            let owned = match val_opt {
+                                Some(v) => Some(v.to_owned_send(span)?),
+                                None => None,
+                            };
+                            snapshot.push((*name, owned));
                         }
+                        let signatures = self.signatures;
+                        let derivatives = self.derivatives;
+                        let spawn_span = *span;
+                        let next_depth = depth + 1;
+                        let handle = scope.spawn(move || {
+                            let mut child_env = Scope {
+                                bindings: snapshot
+                                    .into_iter()
+                                    .map(|(n, v)| (n, v.map(values::OwnedValue::into_value)))
+                                    .collect(),
+                            };
+                            std::thread::scope(|inner_scope| {
+                                let mut child = Machine {
+                                    signatures,
+                                    derivatives,
+                                    fuel: Fuel(MAX_STEPS),
+                                    output: String::new(),
+                                    worker: None,
+                                    spawn_scope: Some(inner_scope),
+                                    spawned: Vec::new(),
+                                };
+                                let flow = child.exec_block(body, &mut child_env, next_depth);
+                                let children = std::mem::take(&mut child.spawned);
+                                let mut out = child.output;
+                                let join_res = join_spawned(children, &mut out);
+                                match flow? {
+                                    Flow::Normal => join_res.map(|()| out),
+                                    _ => Err(error(
+                                        &spawn_span,
+                                        "E_CONTROL",
+                                        "return/break/continue cannot escape spawn block",
+                                    )),
+                                }
+                            })
+                        });
+                        self.spawned.push(handle);
+                        Flow::Normal
                     }
                 };
                 if !matches!(flow, Flow::Normal) {

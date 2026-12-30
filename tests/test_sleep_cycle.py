@@ -4,6 +4,11 @@ commit on verified data + 50% replay, and Homeostatic Heartbeat decay demo.
 
 from __future__ import annotations
 
+import importlib.util as _mn_ilu
+import unittest as _mn_unittest
+if any(_mn_ilu.find_spec(m) is None for m in ('torch',)):
+    raise _mn_unittest.SkipTest('requires optional torch')
+
 import torch
 
 from omni_peb.config import OmniPebConfig

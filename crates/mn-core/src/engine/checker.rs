@@ -674,15 +674,9 @@ fn lower_block<'a>(
                     *spawn_span,
                 )?;
                 moved.extend(child_moved);
-                ops.push(Node {
-                    op: Op::Bool(true),
-                    ty: Type::Bool,
-                    span: *spawn_span,
-                });
                 (
-                    End::If {
-                        then_block: Box::new(child_block),
-                        else_block: None,
+                    End::Spawn {
+                        block: Box::new(child_block),
                     },
                     true,
                 )

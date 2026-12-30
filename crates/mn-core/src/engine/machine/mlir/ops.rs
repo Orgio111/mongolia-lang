@@ -240,12 +240,20 @@ impl Writer {
                     args[0].name, args[1].name
                 ))
             }
-            Eq | Lt => {
+            Eq | Ne | Lt | Le | Gt | Ge => {
                 let name = match (&args[0].ty, op) {
                     (Type::F64, Eq) => "cmpf oeq",
-                    (Type::F64, _) => "cmpf olt",
+                    (Type::F64, Ne) => "cmpf une",
+                    (Type::F64, Lt) => "cmpf olt",
+                    (Type::F64, Le) => "cmpf ole",
+                    (Type::F64, Gt) => "cmpf ogt",
+                    (Type::F64, _) => "cmpf oge",
                     (_, Eq) => "cmpi eq",
-                    _ => "cmpi slt",
+                    (_, Ne) => "cmpi ne",
+                    (_, Lt) => "cmpi slt",
+                    (_, Le) => "cmpi sle",
+                    (_, Gt) => "cmpi sgt",
+                    _ => "cmpi sge",
                 };
                 self.val(format!(
                     "arith.{name}, {}, {} : {}",
@@ -254,10 +262,13 @@ impl Writer {
                     layout(&args[0].ty, span)?
                 ))
             }
-            And => self.val(format!(
-                "arith.andi {}, {} : i1",
-                args[0].name, args[1].name
-            )),
+            And | Or => {
+                let name = if op == And { "andi" } else { "ori" };
+                self.val(format!(
+                    "arith.{name} {}, {} : i1",
+                    args[0].name, args[1].name
+                ))
+            }
             Not => {
                 let yes = self.val("arith.constant true");
                 self.val(format!("arith.xori {}, {yes} : i1", args[0].name))

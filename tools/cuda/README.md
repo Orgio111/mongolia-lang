@@ -15,11 +15,11 @@ target/release/mn run examples/matmul.mn --backend cuda
 
 `nvidia-smi` was available on the last local qualification host (`NVIDIA GeForce RTX 4050 Laptop GPU`, driver
 `620.85.02`, compute capability `8.9`). The CUDA Driver API was initialized successfully there before any GPU test.
-The repository does not vendor CUDA or PTX. BF16/FP16 WMMA Tensor-Core matmul kernels (`mn19_matmul_bf16`/`mn19_matmul_fp16` in `strict_f64.cu`, f32 accumulation) are verified on this host's RTX 4050 Laptop (sm_89) against the CPU references; see `crates/mn-core/tests/n09.rs`.
+Precompiled Linux x86-64 `sm_89` reference artifacts (`tools/cuda/mn-cuda-worker`, `tools/cuda/mn19.ptx`) are currently checked into `tools/cuda/` for historical reference; live GPU qualification must always rebuild the matching worker and PTX from source rather than relying on historical binaries. BF16/FP16 WMMA Tensor-Core matmul kernels (`mn19_matmul_bf16`/`mn19_matmul_fp16` in `strict_f64.cu`, f32 accumulation) are verified on this host's RTX 4050 Laptop (sm_89) against the CPU references; see `crates/mn-core/tests/n09.rs`.
 
 `NVRTC_LIBRARY` and `CUDA_ARCH` are optional. Without them, the helper uses the system
 `libnvrtc` and defaults to `compute_89` (required: the BF16 WMMA fragments in `strict_f64.cu` are rejected at `compute_75`). The generated PTX must match
-the GPU/driver qualification being run. The repository does not vendor CUDA or PTX.
+the GPU/driver qualification being run; rebuild both `mn-cuda-worker` and `mn19.ptx` together for any target GPU.
 
 Offline tools previously exercised here: NVRTC 12.4.127, compute_75 PTX, ptxas 12.4.131 targeting sm_75.
 The ordinary interpreter and VM use their existing CPU paths. Selecting CUDA offloads f64 tensor addition,

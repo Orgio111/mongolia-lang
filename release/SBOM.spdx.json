@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mn-0.4.0-dev.3-cargo",
-  "documentNamespace": "urn:mn:spdx:0d7a1a7bf0b7ec6aee8d9deacd808676cd0d153da73786dd6c1a2f87a1c486ba",
+  "documentNamespace": "urn:mn:spdx:9ff5efa184f516ef87a6dfe0ecac75675f230da3fcaac508f538002ba678d645",
   "creationInfo": {
     "created": "2026-11-18T00:00:00Z",
     "creators": [
@@ -154,6 +154,16 @@
       "licenseDeclared": "MIT OR Apache-2.0"
     },
     {
+      "SPDXID": "SPDXRef-mn-cache-0.4.0-dev.3",
+      "name": "mn-cache",
+      "versionInfo": "0.4.0-dev.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
       "SPDXID": "SPDXRef-mn-cli-0.4.0-dev.3",
       "name": "mn-cli",
       "versionInfo": "0.4.0-dev.3",
@@ -174,6 +184,16 @@
       "licenseDeclared": "MIT OR Apache-2.0"
     },
     {
+      "SPDXID": "SPDXRef-mn-ffi-0.4.0-dev.3",
+      "name": "mn-ffi",
+      "versionInfo": "0.4.0-dev.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
       "SPDXID": "SPDXRef-mn-lsp-0.4.0-dev.3",
       "name": "mn-lsp",
       "versionInfo": "0.4.0-dev.3",
@@ -186,6 +206,16 @@
     {
       "SPDXID": "SPDXRef-mn-train-0.4.0-dev.3",
       "name": "mn-train",
+      "versionInfo": "0.4.0-dev.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-mn-verify-0.4.0-dev.3",
+      "name": "mn-verify",
       "versionInfo": "0.4.0-dev.3",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -438,9 +468,39 @@
       "relatedSpdxElement": "SPDXRef-serde_json-1.0.157"
     },
     {
+      "spdxElementId": "SPDXRef-mn-cache-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-cache-0.4.0-dev.3"
+    },
+    {
       "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-ffi-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-lsp-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-train-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-cli-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-verify-0.4.0-dev.3"
     },
     {
       "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",
@@ -461,6 +521,11 @@
       "spdxElementId": "SPDXRef-mn-core-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-unicode-script-0.5.8"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-ffi-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
     },
     {
       "spdxElementId": "SPDXRef-mn-lsp-0.4.0-dev.3",
@@ -484,6 +549,11 @@
     },
     {
       "spdxElementId": "SPDXRef-mn-train-0.4.0-dev.3",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-mn-verify-0.4.0-dev.3",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-mn-core-0.4.0-dev.3"
     },
