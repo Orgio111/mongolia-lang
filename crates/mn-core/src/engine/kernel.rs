@@ -182,10 +182,19 @@ pub fn execute_tile_kernel_f64(
     if plan.is_matmul && inputs.len() >= 2 {
         let a = inputs[0];
         let b = inputs[1];
-        if a.len() != rows * inner_k || b.len() != inner_k * cols {
+        let a_expected = rows
+            .checked_mul(inner_k)
+            .ok_or_else(|| "kernel matmul LHS size overflow".to_owned())?;
+        let b_expected = inner_k
+            .checked_mul(cols)
+            .ok_or_else(|| "kernel matmul RHS size overflow".to_owned())?;
+        let out_expected = rows
+            .checked_mul(cols)
+            .ok_or_else(|| "kernel matmul output size overflow".to_owned())?;
+        if a.len() != a_expected || b.len() != b_expected {
             return Err("kernel matmul shape mismatch".into());
         }
-        let mut out = vec![0.0f64; rows * cols];
+        let mut out = vec![0.0f64; out_expected];
         let (tm, tn) = (plan.tile.0.max(1), plan.tile.1.max(1));
         for r0 in (0..rows).step_by(tm) {
             let r1 = (r0 + tm).min(rows);
@@ -256,13 +265,25 @@ pub fn execute_tile_kernel_f32(
     if plan.is_matmul && inputs.len() >= 2 {
         let a = inputs[0];
         let b = inputs[1];
-        if a.len() != rows * inner_k || b.len() != inner_k * cols {
+        let a_expected = rows
+            .checked_mul(inner_k)
+            .ok_or_else(|| "kernel matmul LHS size overflow".to_owned())?;
+        let b_expected = inner_k
+            .checked_mul(cols)
+            .ok_or_else(|| "kernel matmul RHS size overflow".to_owned())?;
+        let out_expected = rows
+            .checked_mul(cols)
+            .ok_or_else(|| "kernel matmul output size overflow".to_owned())?;
+        let bt_expected = cols
+            .checked_mul(inner_k)
+            .ok_or_else(|| "kernel matmul transpose size overflow".to_owned())?;
+        if a.len() != a_expected || b.len() != b_expected {
             return Err("kernel matmul shape mismatch".into());
         }
         let hw = crate::hardware::detect(std::time::Duration::from_secs(1));
-        let mut out = vec![0.0f32; rows * cols];
+        let mut out = vec![0.0f32; out_expected];
         // Transpose B once for contiguous dot_fp32 SIMD lanes.
-        let mut bt = vec![0.0f32; cols * inner_k];
+        let mut bt = vec![0.0f32; bt_expected];
         for r in 0..inner_k {
             for c in 0..cols {
                 bt[c * inner_k + r] = b[r * cols + c];
@@ -462,7 +483,10 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
             let _ = writeln!(gpu_wgsl_ir, "    }}");
             let _ = writeln!(gpu_wgsl_ir, "    workgroupBarrier();");
             let _ = writeln!(gpu_wgsl_ir, "  }}");
-            let _ = writeln!(gpu_wgsl_ir, "  if (row < dims.m && col < dims.n) {{");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "  if (row < dims.m && col < dims.n && (row * dims.n + col) < arrayLength(&out_buf)) {{"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    out_buf[row * dims.n + col] = acc;");
             let _ = writeln!(gpu_wgsl_ir, "  }}");
             let _ = writeln!(gpu_wgsl_ir, "}}");
@@ -480,12 +504,18 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
             let _ = writeln!(gpu_wgsl_ir, "  let idx = gid.y * dims.n + gid.x;");
             if stage_primary {
                 let first = &f.params[0].0;
-                let _ = writeln!(gpu_wgsl_ir, "  if (idx < total) {{");
+                let _ = writeln!(
+                    gpu_wgsl_ir,
+                    "  if (idx < total && idx < arrayLength(&{first})) {{"
+                );
                 let _ = writeln!(gpu_wgsl_ir, "    tile_buf[tid] = {first}[idx];");
                 let _ = writeln!(gpu_wgsl_ir, "  }}");
             }
             let _ = writeln!(gpu_wgsl_ir, "  workgroupBarrier();");
-            let _ = writeln!(gpu_wgsl_ir, "  if (idx < total) {{");
+            let _ = writeln!(
+                gpu_wgsl_ir,
+                "  if (idx < total && idx < arrayLength(&out_buf)) {{"
+            );
             let _ = writeln!(gpu_wgsl_ir, "    let acc: {ret_ty} = {body_expr};");
             let _ = writeln!(gpu_wgsl_ir, "    out_buf[idx] = acc;");
             let _ = writeln!(gpu_wgsl_ir, "  }}");
@@ -507,6 +537,111 @@ pub fn lower_kernels(program: &Program) -> Vec<TileKernelIR> {
         });
     }
     out
+}
+
+/// WebGPU minimum default device limits enforced before shader dispatch (E03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WgslDeviceLimits {
+    pub max_compute_invocations_per_workgroup: usize,
+    pub max_compute_workgroup_size_x: usize,
+    pub max_compute_workgroup_size_y: usize,
+    pub max_compute_workgroup_storage_size: usize,
+    pub max_compute_workgroups_per_dimension: u32,
+}
+
+impl Default for WgslDeviceLimits {
+    fn default() -> Self {
+        Self {
+            max_compute_invocations_per_workgroup: 256,
+            max_compute_workgroup_size_x: 256,
+            max_compute_workgroup_size_y: 256,
+            max_compute_workgroup_storage_size: 16384,
+            max_compute_workgroups_per_dimension: 65535,
+        }
+    }
+}
+
+/// Validate workgroup tile dimensions, shared memory, entry name, and WGSL structure.
+pub fn validate_tile_kernel_ir(ir: &TileKernelIR, limits: &WgslDeviceLimits) -> Result<(), String> {
+    if ir.name.is_empty()
+        || !ir
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || ir.name.as_bytes()[0].is_ascii_digit()
+    {
+        return Err(format!(
+            "E_WGSL_NAME: invalid WGSL identifier `{}`",
+            ir.name
+        ));
+    }
+    let (tm, tn) = ir.tile;
+    if tm == 0 || tn == 0 {
+        return Err("E_WGSL_TILE: tile dimensions must be non-zero".into());
+    }
+    if tn > limits.max_compute_workgroup_size_x || tm > limits.max_compute_workgroup_size_y {
+        return Err(format!(
+            "E_WGSL_LIMIT: workgroup ({tn}, {tm}) exceeds device axis limit ({}, {})",
+            limits.max_compute_workgroup_size_x, limits.max_compute_workgroup_size_y
+        ));
+    }
+    let invocations = tm
+        .checked_mul(tn)
+        .ok_or_else(|| "E_WGSL_OVERFLOW: workgroup invocation count overflow".to_owned())?;
+    if invocations > limits.max_compute_invocations_per_workgroup {
+        return Err(format!(
+            "E_WGSL_LIMIT: workgroup invocations {invocations} > {}",
+            limits.max_compute_invocations_per_workgroup
+        ));
+    }
+    if ir.shared_mem_bytes > limits.max_compute_workgroup_storage_size {
+        return Err(format!(
+            "E_WGSL_LIMIT: shared memory {} > {}",
+            ir.shared_mem_bytes, limits.max_compute_workgroup_storage_size
+        ));
+    }
+    super::gpu_emitters::validate_wgsl_structure(&ir.gpu_wgsl_ir)?;
+    if !ir.gpu_wgsl_ir.contains("arrayLength(&out_buf)") {
+        return Err("E_WGSL_BOUNDS: missing out_buf arrayLength bounds check".into());
+    }
+    Ok(())
+}
+
+/// Validate a 2D WebGPU compute dispatch grid `(grid_x, grid_y, 1)` against overflow and limits.
+pub fn validate_dispatch(
+    rows: usize,
+    cols: usize,
+    tile: (usize, usize),
+    limits: &WgslDeviceLimits,
+) -> Result<(u32, u32, u32), String> {
+    let (tm, tn) = tile;
+    if tm == 0 || tn == 0 {
+        return Err("E_WGSL_TILE: tile dimensions must be non-zero".into());
+    }
+    if rows == 0 || cols == 0 {
+        return Err("E_WGSL_DISPATCH: dispatch matrix dimensions must be non-zero".into());
+    }
+    let _ = rows
+        .checked_mul(cols)
+        .ok_or_else(|| "E_WGSL_OVERFLOW: dispatch element count overflow".to_owned())?;
+    let invocations = tm
+        .checked_mul(tn)
+        .ok_or_else(|| "E_WGSL_OVERFLOW: workgroup invocation count overflow".to_owned())?;
+    if invocations > limits.max_compute_invocations_per_workgroup {
+        return Err(format!(
+            "E_WGSL_LIMIT: workgroup invocations {invocations} > {}",
+            limits.max_compute_invocations_per_workgroup
+        ));
+    }
+    let gx = cols.div_ceil(tn);
+    let gy = rows.div_ceil(tm);
+    let max_g = limits.max_compute_workgroups_per_dimension as usize;
+    if gx > max_g || gy > max_g {
+        return Err(format!(
+            "E_WGSL_LIMIT: dispatch grid ({gx}, {gy}) exceeds limit {max_g}"
+        ));
+    }
+    Ok((gx as u32, gy as u32, 1))
 }
 
 #[cfg(test)]

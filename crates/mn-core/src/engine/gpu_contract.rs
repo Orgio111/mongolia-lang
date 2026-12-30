@@ -61,7 +61,9 @@ pub struct KernelRequirement {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapabilityVerdict {
     Accepted,
-    CpuFallback { reason: String },
+    CpuFallback {
+        reason: String,
+    },
     Rejected {
         code: &'static str,
         reasons: Vec<String>,
@@ -133,7 +135,14 @@ pub trait GpuBackend {
         negotiate(self.capabilities(), req)
     }
     fn emit_shader(&self, kind: super::gpu_emitters::GpuKernelKind) -> String;
-    fn execute_matmul_f32(&self, a: &[f32], b: &[f32], m: usize, k: usize, n: usize) -> Result<Vec<f32>, String>;
+    fn execute_matmul_f32(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        m: usize,
+        k: usize,
+        n: usize,
+    ) -> Result<Vec<f32>, String>;
 }
 
 /// Always-available safe CPU reference backend using `crate::simd` runtime dispatch.
@@ -156,7 +165,14 @@ impl GpuBackend for CpuReferenceBackend {
     fn emit_shader(&self, kind: super::gpu_emitters::GpuKernelKind) -> String {
         super::gpu_emitters::emit_wgsl(kind)
     }
-    fn execute_matmul_f32(&self, a: &[f32], b: &[f32], m: usize, k: usize, n: usize) -> Result<Vec<f32>, String> {
+    fn execute_matmul_f32(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        m: usize,
+        k: usize,
+        n: usize,
+    ) -> Result<Vec<f32>, String> {
         let hw = crate::hardware::detect(std::time::Duration::from_secs(1));
         crate::simd::gemm_f32(a, b, m, k, n, &hw.features).map_err(|e| e.to_string())
     }
@@ -172,6 +188,7 @@ pub const SLAB_ALIGNMENT: u64 = 256;
 pub struct SlabHandle {
     pub id: u64,
     pub class_bytes: u64,
+    pub device_id: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,6 +201,12 @@ pub enum GpuAllocError {
     },
     InvalidHandle(u64),
     DoubleFree(u64),
+    CrossDeviceMisuse {
+        expected: u32,
+        actual: u32,
+    },
+    StreamError(&'static str),
+    Cancelled,
     ArithmeticOverflow,
 }
 
@@ -201,6 +224,12 @@ impl std::fmt::Display for GpuAllocError {
             ),
             Self::InvalidHandle(id) => write!(f, "E_GPU_ALLOC: unknown slab handle {id}"),
             Self::DoubleFree(id) => write!(f, "E_GPU_ALLOC: double free of slab handle {id}"),
+            Self::CrossDeviceMisuse { expected, actual } => write!(
+                f,
+                "E_GPU_DEVICE: handle from device {actual} used on device {expected}"
+            ),
+            Self::StreamError(msg) => write!(f, "E_GPU_STREAM: {msg}"),
+            Self::Cancelled => write!(f, "E_CANCELLED: GPU operation cancelled"),
             Self::ArithmeticOverflow => write!(f, "E_GPU_ALLOC: size arithmetic overflow"),
         }
     }
@@ -236,6 +265,7 @@ fn round_slab_class(bytes: u64) -> Result<u64, GpuAllocError> {
 
 /// Persistent power-of-two slab pool modeling `MNG3` zero-realloc step reuse.
 pub struct Mng3SlabPool {
+    device_id: u32,
     budget_bytes: u64,
     next_id: u64,
     free_lists: BTreeMap<u64, Vec<u64>>,
@@ -245,13 +275,22 @@ pub struct Mng3SlabPool {
 
 impl Mng3SlabPool {
     pub fn new(budget_bytes: u64) -> Self {
+        Self::new_on_device(0, budget_bytes)
+    }
+
+    pub fn new_on_device(device_id: u32, budget_bytes: u64) -> Self {
         Self {
+            device_id,
             budget_bytes,
             next_id: 1,
             free_lists: BTreeMap::new(),
             active: BTreeMap::new(),
             stats: PoolStats::default(),
         }
+    }
+
+    pub fn device_id(&self) -> u32 {
+        self.device_id
     }
 
     pub fn stats(&self) -> PoolStats {
@@ -277,11 +316,20 @@ impl Mng3SlabPool {
                 self.stats.high_watermark_bytes =
                     self.stats.high_watermark_bytes.max(self.stats.active_bytes);
                 self.active.insert(id, class_bytes);
-                return Ok(SlabHandle { id, class_bytes });
+                return Ok(SlabHandle {
+                    id,
+                    class_bytes,
+                    device_id: self.device_id,
+                });
             }
         }
         // Evict idle slabs under VRAM pressure before refusing allocation.
-        while self.stats.reserved_bytes.checked_add(class_bytes).is_none_or(|n| n > self.budget_bytes) {
+        while self
+            .stats
+            .reserved_bytes
+            .checked_add(class_bytes)
+            .is_none_or(|n| n > self.budget_bytes)
+        {
             let victim_class = self
                 .free_lists
                 .iter()
@@ -304,7 +352,10 @@ impl Mng3SlabPool {
             }
         }
         let id = self.next_id;
-        self.next_id = self.next_id.checked_add(1).ok_or(GpuAllocError::ArithmeticOverflow)?;
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or(GpuAllocError::ArithmeticOverflow)?;
         self.active.insert(id, class_bytes);
         self.stats.active_bytes = self.stats.active_bytes.saturating_add(class_bytes);
         self.stats.reserved_bytes = self.stats.reserved_bytes.saturating_add(class_bytes);
@@ -313,10 +364,20 @@ impl Mng3SlabPool {
             self.stats.step_new_slab_allocations.saturating_add(1);
         self.stats.high_watermark_bytes =
             self.stats.high_watermark_bytes.max(self.stats.active_bytes);
-        Ok(SlabHandle { id, class_bytes })
+        Ok(SlabHandle {
+            id,
+            class_bytes,
+            device_id: self.device_id,
+        })
     }
 
     pub fn release(&mut self, handle: SlabHandle) -> Result<(), GpuAllocError> {
+        if handle.device_id != self.device_id {
+            return Err(GpuAllocError::CrossDeviceMisuse {
+                expected: self.device_id,
+                actual: handle.device_id,
+            });
+        }
         let Some(class_bytes) = self.active.remove(&handle.id) else {
             if self
                 .free_lists
@@ -332,8 +393,195 @@ impl Mng3SlabPool {
         }
         self.stats.active_bytes = self.stats.active_bytes.saturating_sub(class_bytes);
         self.stats.pooled_bytes = self.stats.pooled_bytes.saturating_add(class_bytes);
-        self.free_lists.entry(class_bytes).or_default().push(handle.id);
+        self.free_lists
+            .entry(class_bytes)
+            .or_default()
+            .push(handle.id);
         Ok(())
+    }
+}
+
+/// RAII device buffer wrapper guaranteeing slab release on normal return, error, or panic (VXN-076).
+pub struct ScopedDeviceBuffer {
+    pool: std::sync::Arc<std::sync::Mutex<Mng3SlabPool>>,
+    handle: Option<SlabHandle>,
+    stream_id: u64,
+}
+
+impl ScopedDeviceBuffer {
+    pub fn alloc(
+        pool: std::sync::Arc<std::sync::Mutex<Mng3SlabPool>>,
+        bytes: u64,
+        stream_id: u64,
+    ) -> Result<Self, GpuAllocError> {
+        let handle = pool
+            .lock()
+            .map_err(|_| GpuAllocError::StreamError("pool mutex poisoned"))?
+            .alloc(bytes)?;
+        Ok(Self {
+            pool,
+            handle: Some(handle),
+            stream_id,
+        })
+    }
+
+    pub fn handle(&self) -> Option<SlabHandle> {
+        self.handle
+    }
+
+    pub fn stream_id(&self) -> u64 {
+        self.stream_id
+    }
+}
+
+impl Drop for ScopedDeviceBuffer {
+    fn drop(&mut self) {
+        if let Some(h) = self.handle.take() {
+            if let Ok(mut p) = self.pool.lock() {
+                let _ = p.release(h);
+            }
+        }
+    }
+}
+
+/// Device-scoped execution stream tracking sequence ordering and lifetime.
+#[derive(Clone, Debug)]
+pub struct GpuStream {
+    pub id: u64,
+    pub device_id: u32,
+    next_seq: u64,
+    destroyed: bool,
+}
+
+/// Device-scoped synchronization event recorded on a `GpuStream`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuEvent {
+    pub stream_id: u64,
+    pub device_id: u32,
+    pub seq: u64,
+    recorded: bool,
+}
+
+impl GpuStream {
+    pub fn new(id: u64, device_id: u32) -> Self {
+        Self {
+            id,
+            device_id,
+            next_seq: 1,
+            destroyed: false,
+        }
+    }
+
+    pub fn record(&mut self) -> Result<GpuEvent, GpuAllocError> {
+        if self.destroyed {
+            return Err(GpuAllocError::StreamError("stream already destroyed"));
+        }
+        let seq = self.next_seq;
+        self.next_seq = self
+            .next_seq
+            .checked_add(1)
+            .ok_or(GpuAllocError::ArithmeticOverflow)?;
+        Ok(GpuEvent {
+            stream_id: self.id,
+            device_id: self.device_id,
+            seq,
+            recorded: true,
+        })
+    }
+
+    pub fn wait_event(&self, ev: GpuEvent) -> Result<(), GpuAllocError> {
+        if self.destroyed {
+            return Err(GpuAllocError::StreamError("stream already destroyed"));
+        }
+        if ev.device_id != self.device_id {
+            return Err(GpuAllocError::CrossDeviceMisuse {
+                expected: self.device_id,
+                actual: ev.device_id,
+            });
+        }
+        if !ev.recorded {
+            return Err(GpuAllocError::StreamError(
+                "cannot wait on unrecorded event",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn destroy(&mut self) {
+        self.destroyed = true;
+    }
+}
+
+/// Host-verified dynamic-rank resident tensor supporting chained multi-op execution over `Mng3SlabPool`.
+pub struct ResidentTensorDyn {
+    pub shape: Vec<usize>,
+    pub buffer: ScopedDeviceBuffer,
+    data: Vec<f64>,
+}
+
+impl ResidentTensorDyn {
+    pub fn from_host(
+        pool: std::sync::Arc<std::sync::Mutex<Mng3SlabPool>>,
+        shape: Vec<usize>,
+        data: Vec<f64>,
+        stream_id: u64,
+    ) -> Result<Self, GpuAllocError> {
+        if shape.is_empty() || shape.contains(&0) {
+            return Err(GpuAllocError::ZeroSize);
+        }
+        let numel = shape
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .ok_or(GpuAllocError::ArithmeticOverflow)?;
+        if numel != data.len() {
+            return Err(GpuAllocError::StreamError("shape/data length mismatch"));
+        }
+        let bytes = (numel as u64)
+            .checked_mul(8)
+            .ok_or(GpuAllocError::ArithmeticOverflow)?;
+        let buffer = ScopedDeviceBuffer::alloc(pool, bytes, stream_id)?;
+        Ok(Self {
+            shape,
+            buffer,
+            data,
+        })
+    }
+
+    pub fn add_checked(
+        &self,
+        other: &Self,
+        pool: std::sync::Arc<std::sync::Mutex<Mng3SlabPool>>,
+        stream_id: u64,
+        cancel: Option<&crate::engine::values::CancelToken>,
+    ) -> Result<Self, GpuAllocError> {
+        if let Some(tok) = cancel {
+            if tok.check(&crate::frontend::Span::default()).is_err() {
+                return Err(GpuAllocError::Cancelled);
+            }
+        }
+        if self.shape != other.shape {
+            return Err(GpuAllocError::StreamError("tensor shape mismatch"));
+        }
+        let (Some(lh), Some(rh)) = (self.buffer.handle(), other.buffer.handle()) else {
+            return Err(GpuAllocError::InvalidHandle(0));
+        };
+        if lh.device_id != rh.device_id {
+            return Err(GpuAllocError::CrossDeviceMisuse {
+                expected: lh.device_id,
+                actual: rh.device_id,
+            });
+        }
+        let out: Vec<f64> = self
+            .data
+            .iter()
+            .zip(&other.data)
+            .map(|(a, b)| a + b)
+            .collect();
+        Self::from_host(pool, self.shape.clone(), out, stream_id)
+    }
+
+    pub fn to_host(&self) -> &[f64] {
+        &self.data
     }
 }
 
