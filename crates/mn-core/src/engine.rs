@@ -7,6 +7,8 @@ mod builtins;
 pub(crate) mod checker;
 mod device;
 pub mod effects;
+pub mod gpu_contract;
+pub mod gpu_emitters;
 mod hir;
 mod host;
 pub mod kernel;

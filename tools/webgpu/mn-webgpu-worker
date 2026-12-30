@@ -1,13 +1,198 @@
 #!/usr/bin/env python3
-"""Native WebGPU transpose worker. Install beside the mn executable."""
+"""Native WebGPU worker with full WGSL kernel registry. Install beside the mn executable.
+
+Supports legacy MNG1 op=7 transpose unchanged, plus elementwise (add/mul/silu/gelu),
+tiled shared-memory matmul, RMSNorm, numerically stable Softmax, and BitNet 1.58b
+ternary matmul WGSL compute shaders.
+"""
 import json
 import struct
 import sys
 
-import wgpu
+WGSL_KERNELS = {
+    "transpose": """
+@group(0) @binding(0) var<storage, read> src: array<vec2<u32>>;
+@group(0) @binding(1) var<storage, read_write> dst: array<vec2<u32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if i < CELLS { dst[(i % COLS) * ROWS + i / COLS] = src[i]; }
+}
+""",
+    "elementwise_add": """
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out_buf: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i < arrayLength(&out_buf)) { out_buf[i] = a[i] + b[i]; }
+}
+""",
+    "elementwise_mul": """
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out_buf: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i < arrayLength(&out_buf)) { out_buf[i] = a[i] * b[i]; }
+}
+""",
+    "elementwise_silu": """
+@group(0) @binding(0) var<storage, read> x: array<f32>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i < arrayLength(&out_buf)) {
+        let v = x[i];
+        out_buf[i] = v / (1.0 + exp(-v));
+    }
+}
+""",
+    "elementwise_gelu": """
+@group(0) @binding(0) var<storage, read> x: array<f32>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i < arrayLength(&out_buf)) {
+        let v = x[i];
+        let c = 0.7978845608 * (v + 0.044715 * v * v * v);
+        out_buf[i] = 0.5 * v * (1.0 + tanh(c));
+    }
+}
+""",
+    "matmul_tiled": """
+struct Dims { m: u32, n: u32, k: u32, _pad: u32, };
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out_buf: array<f32>;
+@group(0) @binding(3) var<uniform> dims: Dims;
+var<workgroup> tile_a: array<f32, 256>;
+var<workgroup> tile_b: array<f32, 256>;
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let row = gid.y;
+    let col = gid.x;
+    var acc: f32 = 0.0;
+    let tiles = (dims.k + 15u) / 16u;
+    for (var t: u32 = 0u; t < tiles; t = t + 1u) {
+        let a_col = t * 16u + lid.x;
+        let b_row = t * 16u + lid.y;
+        tile_a[lid.y * 16u + lid.x] = select(0.0, a[row * dims.k + a_col], row < dims.m && a_col < dims.k);
+        tile_b[lid.y * 16u + lid.x] = select(0.0, b[b_row * dims.n + col], b_row < dims.k && col < dims.n);
+        workgroupBarrier();
+        for (var kk: u32 = 0u; kk < 16u; kk = kk + 1u) {
+            acc = acc + tile_a[lid.y * 16u + kk] * tile_b[kk * 16u + lid.x];
+        }
+        workgroupBarrier();
+    }
+    if (row < dims.m && col < dims.n) { out_buf[row * dims.n + col] = acc; }
+}
+""",
+    "rmsnorm": """
+struct NormParams { n: u32, eps: f32, _p0: u32, _p1: u32, };
+@group(0) @binding(0) var<storage, read> x: array<f32>;
+@group(0) @binding(1) var<storage, read> w: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out_buf: array<f32>;
+@group(0) @binding(3) var<uniform> params: NormParams;
+var<workgroup> red: array<f32, 64>;
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) tid: u32) {
+    let base = wid.x * params.n;
+    var local_ss: f32 = 0.0;
+    for (var i: u32 = tid; i < params.n; i = i + 64u) {
+        let v = x[base + i];
+        local_ss = local_ss + v * v;
+    }
+    red[tid] = local_ss;
+    workgroupBarrier();
+    var stride: u32 = 32u;
+    while (stride > 0u) {
+        if (tid < stride) { red[tid] = red[tid] + red[tid + stride]; }
+        workgroupBarrier();
+        stride = stride / 2u;
+    }
+    let inv = inverseSqrt(red[0] / f32(params.n) + params.eps);
+    for (var i: u32 = tid; i < params.n; i = i + 64u) {
+        out_buf[base + i] = x[base + i] * inv * w[i];
+    }
+}
+""",
+    "softmax": """
+struct SmParams { n: u32, _p0: u32, _p1: u32, _p2: u32, };
+@group(0) @binding(0) var<storage, read> x: array<f32>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<f32>;
+@group(0) @binding(2) var<uniform> params: SmParams;
+var<workgroup> red: array<f32, 64>;
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) tid: u32) {
+    let base = wid.x * params.n;
+    var lmax: f32 = -3.402823e38;
+    for (var i: u32 = tid; i < params.n; i = i + 64u) { lmax = max(lmax, x[base + i]); }
+    red[tid] = lmax;
+    workgroupBarrier();
+    var stride: u32 = 32u;
+    while (stride > 0u) {
+        if (tid < stride) { red[tid] = max(red[tid], red[tid + stride]); }
+        workgroupBarrier();
+        stride = stride / 2u;
+    }
+    let row_max = red[0];
+    var lsum: f32 = 0.0;
+    for (var i: u32 = tid; i < params.n; i = i + 64u) {
+        let e = exp(x[base + i] - row_max);
+        out_buf[base + i] = e;
+        lsum = lsum + e;
+    }
+    red[tid] = lsum;
+    workgroupBarrier();
+    stride = 32u;
+    while (stride > 0u) {
+        if (tid < stride) { red[tid] = red[tid] + red[tid + stride]; }
+        workgroupBarrier();
+        stride = stride / 2u;
+    }
+    let inv = 1.0 / red[0];
+    for (var i: u32 = tid; i < params.n; i = i + 64u) {
+        out_buf[base + i] = out_buf[base + i] * inv;
+    }
+}
+""",
+    "bitnet_ternary": """
+struct Dims { m: u32, out_n: u32, k: u32, _pad: u32, };
+@group(0) @binding(0) var<storage, read> packed_w: array<u32>;
+@group(0) @binding(1) var<storage, read> scales: array<f32>;
+@group(0) @binding(2) var<storage, read> x: array<f32>;
+@group(0) @binding(3) var<storage, read_write> out_buf: array<f32>;
+@group(0) @binding(4) var<uniform> dims: Dims;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let o = gid.x;
+    let r = gid.y;
+    if (o >= dims.out_n || r >= dims.m) { return; }
+    var acc: f32 = 0.0;
+    for (var j: u32 = 0u; j < dims.k; j = j + 1u) {
+        let idx = o * dims.k + j;
+        let word = packed_w[idx / 16u];
+        let shift = (idx % 16u) * 2u;
+        let code = f32(i32((word >> shift) & 3u) - 1);
+        acc = acc + x[r * dims.k + j] * code;
+    }
+    out_buf[r * dims.out_n + o] = acc * scales[o];
+}
+""",
+}
 
 
-def adapter():
+def load_wgpu():
+    import wgpu  # Optional on CPU-only hosts.
+    return wgpu
+
+
+def adapter(wgpu):
     for candidate in wgpu.gpu.enumerate_adapters_sync():
         if candidate.info["backend_type"] == "Vulkan":
             return candidate
@@ -15,6 +200,7 @@ def adapter():
 
 
 def transpose():
+    wgpu = load_wgpu()
     magic, op, rows, cols, reserved = struct.unpack("<4s4I", sys.stdin.buffer.read(20))
     cells = rows * cols
     if (magic, op, reserved) != (b"MNG1", 7, 0) or not 0 < cells <= 1_000_000:
@@ -23,7 +209,7 @@ def transpose():
     data = sys.stdin.buffer.read(size + 1)
     if len(data) != size:
         raise ValueError("invalid tensor payload length")
-    gpu = adapter()
+    gpu = adapter(wgpu)
     groups = (cells + 63) // 64
     required = {"max-storage-buffer-binding-size": size, "max-buffer-size": size,
                 "max-compute-workgroup-size-x": 64, "max-compute-invocations-per-workgroup": 64,
@@ -32,15 +218,8 @@ def transpose():
         raise ValueError("adapter limits insufficient for transpose")
     device = gpu.request_device_sync()
     try:
-        shader = device.create_shader_module(code=f"""
-@group(0) @binding(0) var<storage, read> src: array<vec2<u32>>;
-@group(0) @binding(1) var<storage, read_write> dst: array<vec2<u32>>;
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
-    let i = id.x;
-    if i < {cells}u {{ dst[(i % {cols}u) * {rows}u + i / {cols}u] = src[i]; }}
-}}
-""")
+        src_wgsl = WGSL_KERNELS["transpose"].replace("CELLS", f"{cells}u").replace("COLS", f"{cols}u").replace("ROWS", f"{rows}u")
+        shader = device.create_shader_module(code=src_wgsl)
         pipeline = device.create_compute_pipeline(layout="auto", compute={"module": shader, "entry_point": "main"})
         usage = wgpu.BufferUsage
         src = device.create_buffer_with_data(data=data, usage=usage.STORAGE)
@@ -63,8 +242,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--probe"]:
-            print(json.dumps(dict(adapter().info)))
+        if sys.argv[1:] == ["--list-kernels"]:
+            print(json.dumps(sorted(WGSL_KERNELS.keys())))
+        elif len(sys.argv) == 3 and sys.argv[1] == "--emit-wgsl":
+            name = sys.argv[2]
+            if name not in WGSL_KERNELS:
+                raise KeyError(f"unknown WGSL kernel: {name}")
+            sys.stdout.write(WGSL_KERNELS[name].lstrip())
+        elif sys.argv[1:] == ["--probe"]:
+            wgpu = load_wgpu()
+            print(json.dumps(dict(adapter(wgpu).info)))
         else:
             transpose()
     except Exception as exc:
