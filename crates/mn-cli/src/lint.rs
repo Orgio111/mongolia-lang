@@ -70,7 +70,8 @@ fn lint_file(path: &Path, out: &mut Vec<Finding>) {
                 line: idx + 1,
                 code: "L_DYNAMIC_SHAPE",
                 severity: "info",
-                message: "TensorDyn shape is checked at runtime; consider static Tensor<T,[M,N]>".into(),
+                message: "TensorDyn shape is checked at runtime; consider static Tensor<T,[M,N]>"
+                    .into(),
             });
         }
     }
@@ -205,7 +206,11 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
             .collect();
         let _ = writeln!(std::io::stdout(), "[{}]", items.join(","));
     } else if findings.is_empty() {
-        let _ = writeln!(std::io::stdout(), "OK: 0 lint findings across {} file(s)", files.len());
+        let _ = writeln!(
+            std::io::stdout(),
+            "OK: 0 lint findings across {} file(s)",
+            files.len()
+        );
     } else {
         for f in &findings {
             let _ = writeln!(

@@ -45,11 +45,7 @@ pub fn forward_kl_and_grad(
         .map(|((&p, &lpt), &lps)| p * (lpt - lps))
         .sum::<f32>()
         .max(0.0);
-    let grad = ps
-        .iter()
-        .zip(&pt)
-        .map(|(&s, &t)| temp * (s - t))
-        .collect();
+    let grad = ps.iter().zip(&pt).map(|(&s, &t)| temp * (s - t)).collect();
     Ok((t2 * kl, grad))
 }
 

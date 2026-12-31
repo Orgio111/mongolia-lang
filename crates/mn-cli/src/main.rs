@@ -282,8 +282,10 @@ impl ReplSession {
         };
         let result = Self::run_source(&candidate).or_else(|first_err| {
             if !is_print_stmt {
-                Self::run_source(&format!("{defs_src}\nfn main() {{\n{lets_src}\n{stmt_form}\n}}"))
-                    .map_err(|_| first_err)
+                Self::run_source(&format!(
+                    "{defs_src}\nfn main() {{\n{lets_src}\n{stmt_form}\n}}"
+                ))
+                .map_err(|_| first_err)
             } else {
                 Err(first_err)
             }
@@ -308,7 +310,10 @@ fn execute(args: Vec<OsString>) -> Result<(), (u8, String)> {
 }
 fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8, String)> {
     if let Some(first) = args.first().and_then(|a| a.to_str()) {
-        if matches!(first, "pkg" | "lint" | "doc" | "lsp" | "debug" | "bench" | "sbom") {
+        if matches!(
+            first,
+            "pkg" | "lint" | "doc" | "lsp" | "debug" | "bench" | "sbom"
+        ) {
             let rest: Vec<String> = args[1..]
                 .iter()
                 .map(|a| a.to_string_lossy().into_owned())
@@ -321,7 +326,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                 "sbom" => sbom_cmd::run(&rest),
                 "lsp" => {
                     if rest.iter().any(|a| a == "--help" || a == "-h") {
-                        let _ = writeln!(std::io::stdout(), "mn lsp [--stdio] [--help] [--version]");
+                        let _ =
+                            writeln!(std::io::stdout(), "mn lsp [--stdio] [--help] [--version]");
                         Ok(())
                     } else if rest.iter().any(|a| a == "--version") {
                         let _ = writeln!(std::io::stdout(), "mn-lsp {}", env!("CARGO_PKG_VERSION"));
@@ -368,11 +374,11 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
     let mut args = args;
     let mut error_format_json = false;
     if let Some(i) = args.iter().position(|a| {
-        a == "--error-format"
-            || a.to_str()
-                .is_some_and(|s| s.starts_with("--error-format="))
+        a == "--error-format" || a.to_str().is_some_and(|s| s.starts_with("--error-format="))
     }) {
-        let val = if let Some(s) = args[i].to_str().and_then(|s| s.strip_prefix("--error-format="))
+        let val = if let Some(s) = args[i]
+            .to_str()
+            .and_then(|s| s.strip_prefix("--error-format="))
         {
             let owned = s.to_owned();
             args.remove(i);
@@ -655,7 +661,9 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                         .map(|a| a.to_string_lossy().into_owned())
                         .collect();
                     let forwarded = if sub == "train"
-                        && strs.iter().any(|s| s == "--model" || s == "--data" || s == "--out")
+                        && strs
+                            .iter()
+                            .any(|s| s == "--model" || s == "--data" || s == "--out")
                     {
                         let mut data = None;
                         let mut out = None;
@@ -696,10 +704,7 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                             }
                         }
                         let (Some(d), Some(o)) = (data, out) else {
-                            return Err((
-                                2,
-                                "mn ai train requires --data PATH --out PATH".into(),
-                            ));
+                            return Err((2, "mn ai train requires --data PATH --out PATH".into()));
                         };
                         match model_kind.as_str() {
                             "transformer" => vec![
@@ -738,7 +743,10 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                                 seed,
                             ],
                             other => {
-                                return Err((2, format!("unknown --model {other} (transformer|nano|linear)")));
+                                return Err((
+                                    2,
+                                    format!("unknown --model {other} (transformer|nano|linear)"),
+                                ));
                             }
                         }
                     } else if sub == "infer" && strs.len() >= 2 {
@@ -837,14 +845,21 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     ),
                 )
             })?;
-            let formatted = frontend::format_source(&source, target)
-                .map_err(|e| {
-                    if error_format_json {
-                        (1, mn_core::diagnostics::render_json(&source, &path.display().to_string(), &e, &lang))
-                    } else {
-                        (1, format!("{}: {}", e.code, e.detail))
-                    }
-                })?;
+            let formatted = frontend::format_source(&source, target).map_err(|e| {
+                if error_format_json {
+                    (
+                        1,
+                        mn_core::diagnostics::render_json(
+                            &source,
+                            &path.display().to_string(),
+                            &e,
+                            &lang,
+                        ),
+                    )
+                } else {
+                    (1, format!("{}: {}", e.code, e.detail))
+                }
+            })?;
             if check_only {
                 if formatted != source {
                     return Err((1, "formatting differs".into()));
@@ -1093,8 +1108,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
                     let prog = sources
                         .parse(source, |m| project::read(dir, m))
                         .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
-                    let checked =
-                        engine::validate(&prog).map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
+                    let checked = engine::validate(&prog)
+                        .map_err(|e| (1, format!("{}: {}", e.code, e.detail)))?;
                     let key = mn_cache::hir_content_hash(&checked);
                     writeln!(std::io::stdout(), "{key}").map_err(|e| (2, e.to_string()))?;
                     Ok(())
@@ -1333,8 +1348,8 @@ fn execute_with_root(args: Vec<OsString>, root: Option<&Path>) -> Result<(), (u8
             if matches!(command, "compile" | "build") || vm {
                 if command == "build" && use_cache {
                     let key = mn_cache::hir_content_hash(&checked);
-                    let store =
-                        mn_cache::CacheStore::open(directory.join(".mn-cache")).map_err(|e| (1, e))?;
+                    let store = mn_cache::CacheStore::open(directory.join(".mn-cache"))
+                        .map_err(|e| (1, e))?;
                     let bytes = if let Some(hit) = store.get(&key).map_err(|e| (1, e))? {
                         writeln!(std::io::stdout(), "cache hit {key}")
                             .map_err(|e| (2, e.to_string()))?;

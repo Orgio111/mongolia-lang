@@ -64,7 +64,13 @@ fn walk_stmts(
                 then_block,
                 else_block,
             } => {
-                walk_stmts(&then_block.statements, id, callers, may_print, numerical_ops);
+                walk_stmts(
+                    &then_block.statements,
+                    id,
+                    callers,
+                    may_print,
+                    numerical_ops,
+                );
                 if let Some(eb) = else_block {
                     walk_stmts(&eb.statements, id, callers, may_print, numerical_ops);
                 }

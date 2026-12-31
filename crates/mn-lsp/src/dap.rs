@@ -170,20 +170,26 @@ fn read_dap_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
     })?;
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body)?;
-    let val = serde_json::from_slice(&body)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let val =
+        serde_json::from_slice(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     Ok(Some(val))
 }
 
 fn write_dap_message(writer: &mut impl Write, value: &Value) -> io::Result<()> {
-    let body = serde_json::to_vec(value)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let body =
+        serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
     writer.write_all(&body)?;
     writer.flush()
 }
 
-fn reply(session: &mut Session, req: &Value, success: bool, body: Value, message: Option<&str>) -> Value {
+fn reply(
+    session: &mut Session,
+    req: &Value,
+    success: bool,
+    body: Value,
+    message: Option<&str>,
+) -> Value {
     let cmd = req["command"].as_str().unwrap_or("");
     let req_seq = req["seq"].as_u64().unwrap_or(0);
     let mut obj = json!({
@@ -486,10 +492,16 @@ mod tests {
         };
         assert_eq!(resp_ok("initialize")["success"], true);
         assert_eq!(resp_ok("launch")["success"], true);
-        assert_eq!(resp_ok("setBreakpoints")["body"]["breakpoints"][0]["verified"], true);
+        assert_eq!(
+            resp_ok("setBreakpoints")["body"]["breakpoints"][0]["verified"],
+            true
+        );
         assert_eq!(resp_ok("configurationDone")["success"], true);
         assert_eq!(resp_ok("threads")["body"]["threads"][0]["name"], "main");
-        assert!(!resp_ok("stackTrace")["body"]["stackFrames"].as_array().unwrap().is_empty());
+        assert!(!resp_ok("stackTrace")["body"]["stackFrames"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         assert_eq!(resp_ok("scopes")["body"]["scopes"][0]["name"], "Locals");
         assert!(resp_ok("variables")["body"]["variables"].is_array());
         assert_eq!(resp_ok("stepIn")["success"], true);

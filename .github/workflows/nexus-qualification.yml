@@ -1,4 +1,5 @@
 name: NEXUS release qualification
+
 on:
   workflow_dispatch:
   pull_request:
@@ -12,22 +13,30 @@ on:
       - Cargo.lock
       - release/SBOM.spdx.json
       - .github/workflows/nexus-qualification.yml
+
 permissions:
   contents: read
+
 jobs:
   qualify:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Security gates
+        run: |
+          python3 scripts/security/check_workflows.py
+          python3 scripts/release/check_sbom.py
+          python3 scripts/security/scan_secrets.py --fail-on-findings
       - run: cargo test --locked -p mn-train
       - run: cargo test --locked -p mn-core --test n25_bitlinear --test n26_distill --test n27_audit
       - run: cargo build --locked --release -p mn-train
       - name: Exercise CPU training and post-training
         run: bash scripts/release/nexus-smoke.sh target/release/mn-train
-      - run: python3 scripts/release/check_sbom.py
       - name: Exercise ephemeral signing and rejection cases
         run: bash scripts/release/nexus-test.sh
       - name: Qualify unsigned source snapshot

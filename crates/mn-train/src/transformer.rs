@@ -47,13 +47,13 @@ impl TransformerConfig {
         if self.vocab_size == 0 || self.d_model == 0 || self.n_heads == 0 || self.n_kv_heads == 0 {
             return Err("transformer dimensions must be > 0".into());
         }
-        if self.d_model % self.n_heads != 0 {
+        if !self.d_model.is_multiple_of(self.n_heads) {
             return Err("d_model must be divisible by n_heads".into());
         }
-        if self.n_heads % self.n_kv_heads != 0 {
+        if !self.n_heads.is_multiple_of(self.n_kv_heads) {
             return Err("n_heads must be divisible by n_kv_heads (GQA)".into());
         }
-        if (self.d_model / self.n_heads) % 2 != 0 {
+        if !(self.d_model / self.n_heads).is_multiple_of(2) {
             return Err("head_dim must be even for RoPE".into());
         }
         if self.d_ff == 0 || self.n_layers == 0 || self.max_seq == 0 {
@@ -179,14 +179,9 @@ fn rmsnorm_fwd(x: &[f32], w: &[f32], eps: f32) -> (Vec<f32>, f32) {
     (out, inv)
 }
 
-fn rmsnorm_bwd(
-    x: &[f32],
-    w: &[f32],
-    inv: f32,
-    dy: &[f32],
-    dw: &mut [f32],
-    dx: &mut [f32],
-) {
+type ForwardCacheOutput = (Vec<Vec<f32>>, Vec<LayerCache>, Vec<Vec<f32>>, Vec<f32>);
+
+fn rmsnorm_bwd(x: &[f32], w: &[f32], inv: f32, dy: &[f32], dw: &mut [f32], dx: &mut [f32]) {
     let d = x.len() as f32;
     let mut dot = 0.0f32;
     for i in 0..x.len() {
@@ -263,7 +258,9 @@ impl TransformerModel {
         }
         let rms_final = vec![1.0; d];
         let head_scale = (1.0 / d as f32).sqrt() * 0.5;
-        let lm_head: Vec<f32> = (0..v * d).map(|_| next_f32(&mut rng) * head_scale).collect();
+        let lm_head: Vec<f32> = (0..v * d)
+            .map(|_| next_f32(&mut rng) * head_scale)
+            .collect();
         let n_params = emb.len()
             + layers.iter().map(LayerWeights::len).sum::<usize>()
             + rms_final.len()
@@ -347,10 +344,7 @@ impl TransformerModel {
         Ok(flat)
     }
 
-    fn forward_with_cache(
-        &self,
-        tokens: &[usize],
-    ) -> Result<(Vec<Vec<f32>>, Vec<LayerCache>, Vec<Vec<f32>>, Vec<f32>), String> {
+    fn forward_with_cache(&self, tokens: &[usize]) -> Result<ForwardCacheOutput, String> {
         let d = self.cfg.d_model;
         let nh = self.cfg.n_heads;
         let nkv = self.cfg.n_kv_heads;
@@ -365,7 +359,10 @@ impl TransformerModel {
         let mut h: Vec<Vec<f32>> = Vec::with_capacity(seq);
         for &tok in tokens {
             if tok >= self.cfg.vocab_size {
-                return Err(format!("token {tok} exceeds vocab_size {}", self.cfg.vocab_size));
+                return Err(format!(
+                    "token {tok} exceeds vocab_size {}",
+                    self.cfg.vocab_size
+                ));
             }
             h.push(self.emb[tok * d..(tok + 1) * d].to_vec());
         }
@@ -378,8 +375,8 @@ impl TransformerModel {
             let mut q_rot = Vec::with_capacity(seq);
             let mut k_rot = Vec::with_capacity(seq);
             let mut v_vec = Vec::with_capacity(seq);
-            for pos in 0..seq {
-                let (nx, inv) = rmsnorm_fwd(&h_in[pos], &lw.rms1_w, self.cfg.rms_eps);
+            for (pos, h_row) in h_in.iter().enumerate() {
+                let (nx, inv) = rmsnorm_fwd(h_row, &lw.rms1_w, self.cfg.rms_eps);
                 let mut q = matvec(&lw.wq, d, d, &nx);
                 let mut k = matvec(&lw.wk, kv_d, d, &nx);
                 let v = matvec(&lw.wv, kv_d, d, &nx);
@@ -400,10 +397,10 @@ impl TransformerModel {
                 for hh in 0..nh {
                     let kh = hh / group;
                     let mut scores = Vec::with_capacity(pos + 1);
-                    for j in 0..=pos {
+                    for k_row in k_rot.iter().take(pos + 1) {
                         let mut dot = 0.0f32;
                         for u in 0..hd {
-                            dot += q_rot[pos][hh * hd + u] * k_rot[j][kh * hd + u];
+                            dot += q_rot[pos][hh * hd + u] * k_row[kh * hd + u];
                         }
                         scores.push(dot * scale);
                     }
@@ -430,8 +427,8 @@ impl TransformerModel {
             let mut up = Vec::with_capacity(seq);
             let mut swiglu = Vec::with_capacity(seq);
             let mut h_next = Vec::with_capacity(seq);
-            for pos in 0..seq {
-                let (nx, inv) = rmsnorm_fwd(&h_mid[pos], &lw.rms2_w, self.cfg.rms_eps);
+            for hm_row in &h_mid {
+                let (nx, inv) = rmsnorm_fwd(hm_row, &lw.rms2_w, self.cfg.rms_eps);
                 let g = matvec(&lw.w_gate, ff, d, &nx);
                 let u = matvec(&lw.w_up, ff, d, &nx);
                 let sw: Vec<f32> = g
@@ -443,7 +440,7 @@ impl TransformerModel {
                     })
                     .collect();
                 let ffo = matvec(&lw.w_down, d, ff, &sw);
-                let mut hn = h_mid[pos].clone();
+                let mut hn = hm_row.clone();
                 for i in 0..d {
                     hn[i] += ffo[i];
                 }
@@ -476,8 +473,8 @@ impl TransformerModel {
         let mut h_final = Vec::with_capacity(seq);
         let mut inv_f = Vec::with_capacity(seq);
         let mut logits = Vec::with_capacity(seq);
-        for pos in 0..seq {
-            let (nx, inv) = rmsnorm_fwd(&h[pos], &self.rms_final, self.cfg.rms_eps);
+        for h_row in &h {
+            let (nx, inv) = rmsnorm_fwd(h_row, &self.rms_final, self.cfg.rms_eps);
             logits.push(matvec(&self.lm_head, self.cfg.vocab_size, d, &nx));
             h_final.push(nx);
             inv_f.push(inv);
@@ -493,7 +490,10 @@ impl TransformerModel {
         kv: &mut KvCache,
     ) -> Result<Vec<f32>, String> {
         if token >= self.cfg.vocab_size {
-            return Err(format!("token {token} exceeds vocab_size {}", self.cfg.vocab_size));
+            return Err(format!(
+                "token {token} exceeds vocab_size {}",
+                self.cfg.vocab_size
+            ));
         }
         if pos >= self.cfg.max_seq {
             return Err("position exceeds max_seq".into());
@@ -620,8 +620,8 @@ impl TransformerModel {
             }
             let log_z = max_v + sum.max(1e-30).ln();
             loss += (log_z - row[t]) * inv_seq;
-            for k in 0..v {
-                dlogit[k] = (dlogit[k] / sum.max(1e-30) - if k == t { 1.0 } else { 0.0 }) * inv_seq;
+            for (k, slot) in dlogit.iter_mut().enumerate().take(v) {
+                *slot = (*slot / sum.max(1e-30) - if k == t { 1.0 } else { 0.0 }) * inv_seq;
             }
             let mut d_nf = vec![0.0f32; d];
             matvec_bwd(
@@ -877,7 +877,12 @@ impl TransformerModel {
     }
 
     /// Train on raw byte corpus using overlapping causal windows; returns `(initial_loss, final_loss)`.
-    pub fn train_bytes(&mut self, data: &[u8], steps: usize, lr: f32) -> Result<(f32, f32), String> {
+    pub fn train_bytes(
+        &mut self,
+        data: &[u8],
+        steps: usize,
+        lr: f32,
+    ) -> Result<(f32, f32), String> {
         if data.len() < 2 || steps == 0 {
             return Err("training requires >= 2 bytes and steps > 0".into());
         }
@@ -1037,8 +1042,14 @@ mod tests {
             }
             mems.push(cache.memory_bytes());
         }
-        assert!(mems[1] < mems[0], "BF16 cache should be smaller than FP32: {mems:?}");
-        assert!(mems[2] < mems[1], "INT8 cache should be smaller than BF16: {mems:?}");
+        assert!(
+            mems[1] < mems[0],
+            "BF16 cache should be smaller than FP32: {mems:?}"
+        );
+        assert!(
+            mems[2] < mems[1],
+            "INT8 cache should be smaller than BF16: {mems:?}"
+        );
 
         let mut sw = KvCache::new(KvCacheConfig {
             n_layers: cfg.n_layers,

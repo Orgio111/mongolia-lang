@@ -83,7 +83,9 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
     };
     let exec_once = || -> Result<String, (u8, String)> {
         match backend.as_str() {
-            "interpreter" => checked.run().map_err(|e| (1, format!("{}: {}", e.code, e.detail))),
+            "interpreter" => checked
+                .run()
+                .map_err(|e| (1, format!("{}: {}", e.code, e.detail))),
             "vm" => image
                 .as_ref()
                 .unwrap()

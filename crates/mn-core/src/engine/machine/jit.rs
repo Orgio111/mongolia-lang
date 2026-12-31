@@ -24,33 +24,134 @@ enum RegKind {
 
 #[derive(Clone, Copy, Debug)]
 enum RegOp {
-    LoadImm { dst: usize, bits: u64 },
-    Mov { dst: usize, src: usize },
-    NegI64 { dst: usize, src: usize, span: Span },
-    NegF64 { dst: usize, src: usize },
-    AddI64 { dst: usize, a: usize, b: usize, span: Span },
-    SubI64 { dst: usize, a: usize, b: usize, span: Span },
-    MulI64 { dst: usize, a: usize, b: usize, span: Span },
-    DivI64 { dst: usize, a: usize, b: usize, span: Span },
-    AddF64 { dst: usize, a: usize, b: usize },
-    SubF64 { dst: usize, a: usize, b: usize },
-    MulF64 { dst: usize, a: usize, b: usize },
-    DivF64 { dst: usize, a: usize, b: usize },
-    CmpI64 { dst: usize, a: usize, b: usize, kind: u8 },
-    CmpF64 { dst: usize, a: usize, b: usize, kind: u8 },
-    And { dst: usize, a: usize, b: usize },
-    Or { dst: usize, a: usize, b: usize },
-    Not { dst: usize, src: usize },
-    I2F { dst: usize, src: usize },
-    F2I { dst: usize, src: usize, span: Span },
-    B2I { dst: usize, src: usize },
-    Print { src: usize, kind: RegKind, span: Span },
-    Jump { pc: usize },
-    Branch { cond: usize, yes: usize, no: usize },
-    Call { dst: usize, func: usize, arg_start: usize, arg_count: usize, depth_inc: usize, span: Span },
-    Ret { src: usize },
+    LoadImm {
+        dst: usize,
+        bits: u64,
+    },
+    Mov {
+        dst: usize,
+        src: usize,
+    },
+    NegI64 {
+        dst: usize,
+        src: usize,
+        span: Span,
+    },
+    NegF64 {
+        dst: usize,
+        src: usize,
+    },
+    AddI64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+        span: Span,
+    },
+    SubI64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+        span: Span,
+    },
+    MulI64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+        span: Span,
+    },
+    DivI64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+        span: Span,
+    },
+    AddF64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
+    SubF64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
+    MulF64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
+    DivF64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
+    CmpI64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+        kind: u8,
+    },
+    CmpF64 {
+        dst: usize,
+        a: usize,
+        b: usize,
+        kind: u8,
+    },
+    And {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
+    Or {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
+    Not {
+        dst: usize,
+        src: usize,
+    },
+    I2F {
+        dst: usize,
+        src: usize,
+    },
+    F2I {
+        dst: usize,
+        src: usize,
+        span: Span,
+    },
+    B2I {
+        dst: usize,
+        src: usize,
+    },
+    Print {
+        src: usize,
+        kind: RegKind,
+        span: Span,
+    },
+    Jump {
+        pc: usize,
+    },
+    Branch {
+        cond: usize,
+        yes: usize,
+        no: usize,
+    },
+    Call {
+        dst: usize,
+        func: usize,
+        arg_start: usize,
+        arg_count: usize,
+        depth_inc: usize,
+        span: Span,
+    },
+    Ret {
+        src: usize,
+    },
     RetUnit,
-    Trap { span: Span },
+    Trap {
+        span: Span,
+    },
 }
 
 struct CompiledFn {
@@ -122,15 +223,16 @@ fn compile_image(m: &Module<Inst>) -> Option<JitImage> {
             block_starts[bi] = code.len();
             let mut stack: Vec<(usize, RegKind)> = Vec::new();
             let mut reg_cursor = g_locals;
-            let alloc = |k: RegKind, stk: &mut Vec<(usize, RegKind)>, cur: &mut usize, mx: &mut usize| {
-                let r = *cur;
-                *cur += 1;
-                if *cur > *mx {
-                    *mx = *cur;
-                }
-                stk.push((r, k));
-                r
-            };
+            let alloc =
+                |k: RegKind, stk: &mut Vec<(usize, RegKind)>, cur: &mut usize, mx: &mut usize| {
+                    let r = *cur;
+                    *cur += 1;
+                    if *cur > *mx {
+                        *mx = *cur;
+                    }
+                    stk.push((r, k));
+                    r
+                };
 
             let mut bind_cursor = f.params.len();
             for ins in blk {
@@ -190,10 +292,30 @@ fn compile_image(m: &Module<Inst>) -> Option<JitImage> {
                         }
                         let dst = alloc(ak, &mut stack, &mut reg_cursor, &mut max_regs);
                         let rop = match (ak, ins.op) {
-                            (RegKind::I64, Op::Add) => RegOp::AddI64 { dst, a, b, span: sp },
-                            (RegKind::I64, Op::Sub) => RegOp::SubI64 { dst, a, b, span: sp },
-                            (RegKind::I64, Op::Mul) => RegOp::MulI64 { dst, a, b, span: sp },
-                            (RegKind::I64, Op::Div) => RegOp::DivI64 { dst, a, b, span: sp },
+                            (RegKind::I64, Op::Add) => RegOp::AddI64 {
+                                dst,
+                                a,
+                                b,
+                                span: sp,
+                            },
+                            (RegKind::I64, Op::Sub) => RegOp::SubI64 {
+                                dst,
+                                a,
+                                b,
+                                span: sp,
+                            },
+                            (RegKind::I64, Op::Mul) => RegOp::MulI64 {
+                                dst,
+                                a,
+                                b,
+                                span: sp,
+                            },
+                            (RegKind::I64, Op::Div) => RegOp::DivI64 {
+                                dst,
+                                a,
+                                b,
+                                span: sp,
+                            },
                             (RegKind::F64, Op::Add) => RegOp::AddF64 { dst, a, b },
                             (RegKind::F64, Op::Sub) => RegOp::SubF64 { dst, a, b },
                             (RegKind::F64, Op::Mul) => RegOp::MulF64 { dst, a, b },
@@ -260,7 +382,11 @@ fn compile_image(m: &Module<Inst>) -> Option<JitImage> {
                     }
                     Op::Print => {
                         let (src, kind) = stack.pop()?;
-                        code.push(RegOp::Print { src, kind, span: sp });
+                        code.push(RegOp::Print {
+                            src,
+                            kind,
+                            span: sp,
+                        });
                     }
                     Op::Jump(target) => {
                         let idx = code.len();
@@ -389,7 +515,11 @@ impl Executable {
         loop {
             if stats.instructions >= limits.instructions {
                 return Err(fail(
-                    error(&Span::default(), "E_LIMIT", "JIT instruction budget exceeded"),
+                    error(
+                        &Span::default(),
+                        "E_LIMIT",
+                        "JIT instruction budget exceeded",
+                    ),
                     &frames,
                 ));
             }
@@ -402,7 +532,10 @@ impl Executable {
                 RegOp::NegI64 { dst, src, span } => {
                     let x = regs[cur_base + src] as i64;
                     let r = x.checked_neg().ok_or_else(|| {
-                        fail(error(&span, "E_OVERFLOW", "integer negation overflow"), &frames)
+                        fail(
+                            error(&span, "E_OVERFLOW", "integer negation overflow"),
+                            &frames,
+                        )
                     })?;
                     regs[cur_base + dst] = r as u64;
                 }
@@ -414,7 +547,10 @@ impl Executable {
                     let r = (regs[cur_base + a] as i64)
                         .checked_add(regs[cur_base + b] as i64)
                         .ok_or_else(|| {
-                            fail(error(&span, "E_OVERFLOW", "integer arithmetic overflow"), &frames)
+                            fail(
+                                error(&span, "E_OVERFLOW", "integer arithmetic overflow"),
+                                &frames,
+                            )
                         })?;
                     regs[cur_base + dst] = r as u64;
                 }
@@ -422,7 +558,10 @@ impl Executable {
                     let r = (regs[cur_base + a] as i64)
                         .checked_sub(regs[cur_base + b] as i64)
                         .ok_or_else(|| {
-                            fail(error(&span, "E_OVERFLOW", "integer arithmetic overflow"), &frames)
+                            fail(
+                                error(&span, "E_OVERFLOW", "integer arithmetic overflow"),
+                                &frames,
+                            )
                         })?;
                     regs[cur_base + dst] = r as u64;
                 }
@@ -430,17 +569,26 @@ impl Executable {
                     let r = (regs[cur_base + a] as i64)
                         .checked_mul(regs[cur_base + b] as i64)
                         .ok_or_else(|| {
-                            fail(error(&span, "E_OVERFLOW", "integer arithmetic overflow"), &frames)
+                            fail(
+                                error(&span, "E_OVERFLOW", "integer arithmetic overflow"),
+                                &frames,
+                            )
                         })?;
                     regs[cur_base + dst] = r as u64;
                 }
                 RegOp::DivI64 { dst, a, b, span } => {
                     let bv = regs[cur_base + b] as i64;
                     if bv == 0 {
-                        return Err(fail(error(&span, "E_DIV_ZERO", "division by zero"), &frames));
+                        return Err(fail(
+                            error(&span, "E_DIV_ZERO", "division by zero"),
+                            &frames,
+                        ));
                     }
                     let r = (regs[cur_base + a] as i64).checked_div(bv).ok_or_else(|| {
-                        fail(error(&span, "E_OVERFLOW", "integer arithmetic overflow"), &frames)
+                        fail(
+                            error(&span, "E_OVERFLOW", "integer arithmetic overflow"),
+                            &frames,
+                        )
                     })?;
                     regs[cur_base + dst] = r as u64;
                 }
@@ -501,7 +649,10 @@ impl Executable {
                 RegOp::F2I { dst, src, span } => {
                     let x = f64::from_bits(regs[cur_base + src]);
                     if !x.is_finite() || x < i64::MIN as f64 || x >= -(i64::MIN as f64) {
-                        return Err(fail(error(&span, "E_OVERFLOW", "float-to-int overflow"), &frames));
+                        return Err(fail(
+                            error(&span, "E_OVERFLOW", "float-to-int overflow"),
+                            &frames,
+                        ));
                     }
                     regs[cur_base + dst] = (x as i64) as u64;
                 }
@@ -510,11 +661,15 @@ impl Executable {
                 }
                 RegOp::Print { src, kind, span } => {
                     let v = match kind {
-                        RegKind::I64 => super::super::values::Value::Int(regs[cur_base + src] as i64),
+                        RegKind::I64 => {
+                            super::super::values::Value::Int(regs[cur_base + src] as i64)
+                        }
                         RegKind::F64 => {
                             super::super::values::Value::Float(f64::from_bits(regs[cur_base + src]))
                         }
-                        RegKind::Bool => super::super::values::Value::Bool(regs[cur_base + src] != 0),
+                        RegKind::Bool => {
+                            super::super::values::Value::Bool(regs[cur_base + src] != 0)
+                        }
                         RegKind::Unit => super::super::values::Value::Unit,
                     };
                     v.print_line(&mut output, &span)
@@ -534,7 +689,10 @@ impl Executable {
                 } => {
                     let ndepth = frames[fi].depth + depth_inc;
                     if ndepth >= max_depth {
-                        return Err(fail(error(&span, "E_LIMIT", "call depth exceeded"), &frames));
+                        return Err(fail(
+                            error(&span, "E_LIMIT", "call depth exceeded"),
+                            &frames,
+                        ));
                     }
                     frames[fi].pc = cur_pc;
                     frames[fi].dst_reg = dst;
@@ -611,7 +769,11 @@ mod tests {
             let exe = checked.mir().unwrap().compile(true).unwrap();
             let (vm, _) = exe.execute(Limits::default()).unwrap();
             let (jit, _, mode) = exe.execute_jit(Limits::default()).unwrap();
-            assert_eq!(mode, JitMode::UnboxedRegister, "case {name} should use unboxed JIT");
+            assert_eq!(
+                mode,
+                JitMode::UnboxedRegister,
+                "case {name} should use unboxed JIT"
+            );
             assert_eq!(interp, expected, "interp {name}");
             assert_eq!(vm, expected, "vm {name}");
             assert_eq!(jit, expected, "jit {name}");
@@ -623,8 +785,14 @@ mod tests {
         let checked = crate::engine::validate(&prog_bad).unwrap();
         let exe = checked.mir().unwrap().compile(true).unwrap();
         assert_eq!(checked.run().unwrap_err().code, "E_DIV_ZERO");
-        assert_eq!(exe.execute(Limits::default()).unwrap_err().error.code, "E_DIV_ZERO");
-        assert_eq!(exe.execute_jit(Limits::default()).unwrap_err().error.code, "E_DIV_ZERO");
+        assert_eq!(
+            exe.execute(Limits::default()).unwrap_err().error.code,
+            "E_DIV_ZERO"
+        );
+        assert_eq!(
+            exe.execute_jit(Limits::default()).unwrap_err().error.code,
+            "E_DIV_ZERO"
+        );
 
         // Fallback parity on matrix multiplication.
         let mm = "fn main() { let A = [[1.0, 2.0], [3.0, 4.0]]; let B = [[2.0, 0.0], [0.0, 2.0]]; print(A @ B); }";

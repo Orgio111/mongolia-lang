@@ -86,7 +86,10 @@ pub fn ring_allreduce_mean(
         }
         Ok::<(), String>(())
     })?;
-    Ok(results.into_iter().map(|r| r.expect("rank output")).collect())
+    Ok(results
+        .into_iter()
+        .map(|r| r.expect("rank output"))
+        .collect())
 }
 
 #[cfg(test)]

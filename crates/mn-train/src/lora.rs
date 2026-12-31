@@ -231,14 +231,8 @@ impl DoubleQuantNf4 {
 
     pub fn dequantize(&self) -> Result<Vec<f32>, String> {
         let scales = self.dequantize_scales();
-        simd::dequantize_nf4_grouped(
-            &self.packed,
-            &scales,
-            self.rows,
-            self.cols,
-            self.block_size,
-        )
-        .map_err(|e| e.to_string())
+        simd::dequantize_nf4_grouped(&self.packed, &scales, self.rows, self.cols, self.block_size)
+            .map_err(|e| e.to_string())
     }
 
     pub fn storage_bytes(&self) -> usize {
@@ -449,11 +443,7 @@ mod tests {
                 first_loss = loss;
             }
             last_loss = loss;
-            let dy: Vec<f32> = y
-                .iter()
-                .zip(&target)
-                .map(|(a, b)| (a - b) / 64.0)
-                .collect();
+            let dy: Vec<f32> = y.iter().zip(&target).map(|(a, b)| (a - b) / 64.0).collect();
             qlora.backward_update(&x, &dy, 0.05).unwrap();
         }
         assert!(

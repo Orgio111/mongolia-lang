@@ -105,7 +105,12 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "mn-core",
+ "omni_rust_core",
 ]
+
+[[package]]
+name = "omni_rust_core"
+version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"

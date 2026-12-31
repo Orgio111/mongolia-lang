@@ -171,7 +171,9 @@ impl<'ast> Value<'ast> {
             Value::Seq(v) => OwnedValue::Seq((**v).clone()),
             Value::Bytes(v) => OwnedValue::Bytes((**v).clone()),
             Value::StrMap(v) => OwnedValue::StrMap(
-                v.iter().map(|(k, val)| (k.as_ref().to_owned(), *val)).collect(),
+                v.iter()
+                    .map(|(k, val)| (k.as_ref().to_owned(), *val))
+                    .collect(),
             ),
             Value::Set(v) => OwnedValue::Set((**v).clone()),
             Value::Map(v) => OwnedValue::Map((**v).clone()),
@@ -287,12 +289,8 @@ impl OwnedValue {
             ),
             OwnedValue::Unit => Value::Unit,
             OwnedValue::Tensor { rows, cols, data } => Value::Tensor { rows, cols, data },
-            OwnedValue::TensorBF16 { rows, cols, data } => {
-                Value::TensorBF16 { rows, cols, data }
-            }
-            OwnedValue::TensorFP16 { rows, cols, data } => {
-                Value::TensorFP16 { rows, cols, data }
-            }
+            OwnedValue::TensorBF16 { rows, cols, data } => Value::TensorBF16 { rows, cols, data },
+            OwnedValue::TensorFP16 { rows, cols, data } => Value::TensorFP16 { rows, cols, data },
             OwnedValue::Dyn(td) => Value::Dyn(match td {
                 OwnedTensorData::F64 {
                     shape,
@@ -630,9 +628,91 @@ impl Value<'_> {
     }
 }
 
+/// Cooperative, thread-safe cancellation and wall-clock deadline token (VXN-091).
+#[derive(Clone)]
+pub struct CancelToken {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    deadline: Option<std::time::Instant>,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self {
+            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            deadline: None,
+        }
+    }
+
+    pub fn with_deadline(deadline: std::time::Instant) -> Self {
+        Self {
+            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            deadline: Some(deadline),
+        }
+    }
+
+    pub fn with_timeout(duration: std::time::Duration) -> Self {
+        Self::with_deadline(std::time::Instant::now() + duration)
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn check(&self, span: &Span) -> Result<(), Error> {
+        if self.is_cancelled() {
+            return Err(error(span, "E_CANCELLED", "execution cancelled"));
+        }
+        if let Some(dl) = self.deadline {
+            if std::time::Instant::now() >= dl {
+                return Err(error(span, "E_TIMEOUT", "execution deadline exceeded"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for CancelToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+thread_local! {
+    static ACTIVE_CANCEL: std::cell::RefCell<Option<CancelToken>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Bind `token` for the current execution scope and unconditionally restore on drop.
+pub fn with_cancel<T>(token: &CancelToken, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<CancelToken>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTIVE_CANCEL.set(self.0.take());
+        }
+    }
+    let _g = Restore(ACTIVE_CANCEL.replace(Some(token.clone())));
+    f()
+}
+
+pub(crate) fn current_cancel_token() -> Option<CancelToken> {
+    ACTIVE_CANCEL.with_borrow(Clone::clone)
+}
+
+pub(crate) fn active_cancel_check(span: &Span) -> Result<(), Error> {
+    ACTIVE_CANCEL.with_borrow(|c| match c {
+        Some(tok) => tok.check(span),
+        None => Ok(()),
+    })
+}
+
 pub(super) struct Fuel(pub usize);
 impl Fuel {
     pub(super) fn tick(&mut self, amount: usize, span: &Span) -> Result<(), Error> {
+        active_cancel_check(span)?;
         self.0 = self
             .0
             .checked_sub(amount)
@@ -1260,13 +1340,11 @@ pub(super) fn binary_on<'a>(
         (Value::Trit(x), Value::Trit(y)) => {
             narrow_signed(op, x as i64, y as i64, -1, 1, span).map(|v| Value::Trit(v as i8))
         }
-        (Value::F8E4M3(x), Value::F8E4M3(y)) => {
-            Ok(Value::F8E4M3(f8_e4m3_from_f64(float_op(
-                op,
-                f64_from_f8_e4m3(x),
-                f64_from_f8_e4m3(y),
-            ))))
-        }
+        (Value::F8E4M3(x), Value::F8E4M3(y)) => Ok(Value::F8E4M3(f8_e4m3_from_f64(float_op(
+            op,
+            f64_from_f8_e4m3(x),
+            f64_from_f8_e4m3(y),
+        )))),
         (Value::Simd(x), Value::Simd(y)) => {
             if x.len() != y.len() {
                 return Err(error(span, "E_SHAPE", "SIMD lane mismatch"));

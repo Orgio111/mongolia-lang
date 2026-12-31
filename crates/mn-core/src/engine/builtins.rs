@@ -543,8 +543,13 @@ pub(super) fn apply_on<'a>(
         (MemGpu, []) => V::Allocator(3),
         (MemRam, []) => V::Allocator(4),
         (MemAllocVec, [V::Allocator(_), V::Int(n)]) => {
-            let len = usize::try_from(*n)
-                .map_err(|_| error(span, "E_ALLOCATOR", "allocation length must be non-negative"))?;
+            let len = usize::try_from(*n).map_err(|_| {
+                error(
+                    span,
+                    "E_ALLOCATOR",
+                    "allocation length must be non-negative",
+                )
+            })?;
             let mut data = buffer(len, span)?;
             fuel.tick(len, span)?;
             data.resize(len, 0);
@@ -580,15 +585,18 @@ pub(super) fn apply_on<'a>(
             std::sync::atomic::AtomicBool::new(false),
         ))),
         (ChanSend, [V::Channel(ch), V::Int(val)]) => {
-            let mut q = ch
-                .0
-                .lock()
-                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+            let mut q =
+                ch.0.lock()
+                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
             if ch.2.load(std::sync::atomic::Ordering::Acquire) {
                 V::Bool(false)
             } else {
                 if q.len() >= COLLECTION_LIMIT {
-                    return Err(error(span, "E_LIMIT", "channel buffer exceeded 4096 entries"));
+                    return Err(error(
+                        span,
+                        "E_LIMIT",
+                        "channel buffer exceeded 4096 entries",
+                    ));
                 }
                 q.push_back(*val);
                 ch.1.notify_one();
@@ -596,12 +604,12 @@ pub(super) fn apply_on<'a>(
             }
         }
         (ChanRecv, [V::Channel(ch)]) => {
-            let mut q = ch
-                .0
-                .lock()
-                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+            let mut q =
+                ch.0.lock()
+                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
+                crate::engine::values::active_cancel_check(span)?;
                 if let Some(val) = q.pop_front() {
                     break V::Maybe(Some(val));
                 }
@@ -614,21 +622,24 @@ pub(super) fn apply_on<'a>(
                 if rem.is_zero() {
                     return Err(error(span, "E_SYNC", "channel receive timed out"));
                 }
-                let (guard, timeout) = ch
-                    .1
-                    .wait_timeout(q, rem)
-                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+                let wait_slice = rem.min(std::time::Duration::from_millis(25));
+                let (guard, timeout) =
+                    ch.1.wait_timeout(q, wait_slice)
+                        .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
                 q = guard;
-                if timeout.timed_out() && q.is_empty() && !ch.2.load(std::sync::atomic::Ordering::Acquire) {
+                if timeout.timed_out()
+                    && std::time::Instant::now() >= deadline
+                    && q.is_empty()
+                    && !ch.2.load(std::sync::atomic::Ordering::Acquire)
+                {
                     return Err(error(span, "E_SYNC", "channel receive timed out"));
                 }
             }
         }
         (ChanClose, [V::Channel(ch)]) => {
-            let _q = ch
-                .0
-                .lock()
-                .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
+            let _q =
+                ch.0.lock()
+                    .map_err(|_| error(span, "E_SYNC", "channel lock poisoned"))?;
             ch.2.store(true, std::sync::atomic::Ordering::Release);
             ch.1.notify_all();
             V::Unit

@@ -24,9 +24,8 @@ impl BitLinear158 {
         if master.len() != out_features * in_features {
             return Err("BitLinear158 master weight shape mismatch".into());
         }
-        let (packed, scales) =
-            simd::quantize_ternary_packed(&master, out_features, in_features)
-                .map_err(|e| e.to_string())?;
+        let (packed, scales) = simd::quantize_ternary_packed(&master, out_features, in_features)
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             out_features,
             in_features,
@@ -114,7 +113,9 @@ mod tests {
         let mut s = 77u64;
         let master: Vec<f32> = (0..rows * cols)
             .map(|_| {
-                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s = s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 ((s >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
             })
             .collect();

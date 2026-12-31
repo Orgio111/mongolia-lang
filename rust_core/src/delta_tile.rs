@@ -75,8 +75,11 @@ pub fn diff_frames(
     tile_size: usize,
     eps: f32,
 ) -> Result<Vec<DeltaTile>, &'static str> {
-    if tile_size == 0 || channels == 0 || height == 0 || width == 0 {
-        return Err("dimensions, channels, and tile_size must be positive");
+    if tile_size == 0 || channels == 0 || height == 0 || width == 0 || eps.is_nan() || eps < 0.0 {
+        return Err("dimensions, channels, tile_size must be positive and eps non-negative");
+    }
+    if height > u16::MAX as usize || width > u16::MAX as usize {
+        return Err("frame dimensions exceed u16 coordinate range");
     }
     let expected = height
         .checked_mul(width)
@@ -91,7 +94,7 @@ pub fn diff_frames(
     #[cfg(not(target_arch = "x86_64"))]
     let use_avx2 = false;
 
-    let stride = width * channels;
+    let stride = width.checked_mul(channels).ok_or("row stride overflow")?;
     let mut changed = Vec::new();
     let mut y = 0usize;
     while y < height {

@@ -146,7 +146,13 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
                         }
                     }
                     let ver = dver.ok_or_else(|| format!("dependency {key} missing version"))?;
-                    deps.insert(key.to_string(), DepSpec { version: ver, path: dpath });
+                    deps.insert(
+                        key.to_string(),
+                        DepSpec {
+                            version: ver,
+                            path: dpath,
+                        },
+                    );
                 } else {
                     deps.insert(
                         key.to_string(),
@@ -178,7 +184,10 @@ fn write_manifest(path: &Path, m: &Manifest) -> Result<(), String> {
     );
     for (k, d) in &m.deps {
         if let Some(p) = &d.path {
-            out.push_str(&format!("{k} = {{ version = \"{}\", path = \"{p}\" }}\n", d.version));
+            out.push_str(&format!(
+                "{k} = {{ version = \"{}\", path = \"{p}\" }}\n",
+                d.version
+            ));
         } else {
             out.push_str(&format!("{k} = {{ version = \"{}\" }}\n", d.version));
         }
@@ -216,7 +225,10 @@ fn hash_dir_mn(dir: &Path) -> Result<String, String> {
             let p = e.path();
             let meta = fs::symlink_metadata(&p).map_err(|err| err.to_string())?;
             if meta.file_type().is_symlink() {
-                return Err(format!("symlink disallowed in package tree: {}", p.display()));
+                return Err(format!(
+                    "symlink disallowed in package tree: {}",
+                    p.display()
+                ));
             }
             if meta.is_dir() {
                 let nm = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -268,7 +280,10 @@ fn resolve_graph(root: &Path) -> Result<(Manifest, Vec<LockedPkg>), String> {
         let m = parse_manifest(&text)?;
         if let Some(exp) = expected_name {
             if m.name != exp {
-                return Err(format!("dependency identity mismatch: expected {exp}, got {}", m.name));
+                return Err(format!(
+                    "dependency identity mismatch: expected {exp}, got {}",
+                    m.name
+                ));
             }
         }
         if let Some(req) = req_ver {
@@ -298,7 +313,10 @@ fn resolve_graph(root: &Path) -> Result<(Manifest, Vec<LockedPkg>), String> {
                 let reg_parent = root.join("registry").join(dname);
                 let mut candidates: Vec<(SemVer, PathBuf)> = Vec::new();
                 if reg_parent.is_dir() {
-                    for entry in fs::read_dir(&reg_parent).map_err(|e| e.to_string())?.flatten() {
+                    for entry in fs::read_dir(&reg_parent)
+                        .map_err(|e| e.to_string())?
+                        .flatten()
+                    {
                         if let Some(ver_s) = entry.file_name().to_str() {
                             if let Ok(sv) = SemVer::parse(ver_s) {
                                 if sv.matches(&dspec.version)? {
@@ -308,14 +326,21 @@ fn resolve_graph(root: &Path) -> Result<(Manifest, Vec<LockedPkg>), String> {
                         }
                     }
                 }
-                candidates.sort_by(|a, b| b.0.cmp(&a.0));
-                let (sv, dest) = candidates
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| format!("missing local registry package {dname}@{}", dspec.version))?;
+                candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+                let (sv, dest) = candidates.into_iter().next().ok_or_else(|| {
+                    format!("missing local registry package {dname}@{}", dspec.version)
+                })?;
                 (dest, format!("registry/{dname}/{}", sv.fmt()))
             };
-            visit(root, &dest, Some(dname), Some(&dspec.version), rpath, active, resolved)?;
+            visit(
+                root,
+                &dest,
+                Some(dname),
+                Some(&dspec.version),
+                rpath,
+                active,
+                resolved,
+            )?;
         }
         active.remove(&m.name);
         let sha256 = hash_dir_mn(dir)?;
@@ -332,12 +357,21 @@ fn resolve_graph(root: &Path) -> Result<(Manifest, Vec<LockedPkg>), String> {
         Ok(())
     }
 
-    visit(root, root, None, None, ".".into(), &mut active, &mut resolved)?;
+    visit(
+        root,
+        root,
+        None,
+        None,
+        ".".into(),
+        &mut active,
+        &mut resolved,
+    )?;
     Ok((root_m, resolved.into_values().collect()))
 }
 
 fn render_lock(pkgs: &[LockedPkg]) -> String {
-    let mut out = String::from("# Deterministic Mongolia package lockfile (version 1)\nversion = 1\n\n");
+    let mut out =
+        String::from("# Deterministic Mongolia package lockfile (version 1)\nversion = 1\n\n");
     for p in pkgs {
         out.push_str(&format!(
             "[[package]]\nname = \"{}\"\nversion = \"{}\"\npath = \"{}\"\nsha256 = \"{}\"\ndependencies = [{}]\n\n",
@@ -383,10 +417,17 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             let main_mn = dir.join("src/main.mn");
             if !main_mn.exists() {
-                fs::write(&main_mn, "fn main() {\n    print(\"hello from mongolia\");\n}\n")
-                    .map_err(|e| (2, e.to_string()))?;
+                fs::write(
+                    &main_mn,
+                    "fn main() {\n    print(\"hello from mongolia\");\n}\n",
+                )
+                .map_err(|e| (2, e.to_string()))?;
             }
-            let _ = writeln!(std::io::stdout(), "Initialized package {name} in {}", dir.display());
+            let _ = writeln!(
+                std::io::stdout(),
+                "Initialized package {name} in {}",
+                dir.display()
+            );
             Ok(())
         }
         "add" => {
@@ -466,7 +507,10 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
             let actual = fs::read_to_string(dir.join("mn.lock"))
                 .map_err(|e| (1, format!("missing mn.lock: {e}")))?;
             if actual != expected {
-                return Err((1, "E_PKG_TAMPER: mn.lock does not match current package tree".into()));
+                return Err((
+                    1,
+                    "E_PKG_TAMPER: mn.lock does not match current package tree".into(),
+                ));
             }
             let _ = writeln!(std::io::stdout(), "OK: {} packages verified", pkgs.len());
             Ok(())
@@ -520,10 +564,16 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             let priv_path = pref.with_extension("key");
             let pub_path = pref.with_extension("pub");
-            fs::write(&priv_path, format!("{}\n", ed25519::hex_encode(sk.seed_bytes())))
-                .map_err(|e| (1, e.to_string()))?;
-            fs::write(&pub_path, format!("{}\n", ed25519::hex_encode(&pk.to_bytes())))
-                .map_err(|e| (1, e.to_string()))?;
+            fs::write(
+                &priv_path,
+                format!("{}\n", ed25519::hex_encode(sk.seed_bytes())),
+            )
+            .map_err(|e| (1, e.to_string()))?;
+            fs::write(
+                &pub_path,
+                format!("{}\n", ed25519::hex_encode(&pk.to_bytes())),
+            )
+            .map_err(|e| (1, e.to_string()))?;
             let _ = writeln!(
                 std::io::stdout(),
                 "Generated Ed25519 keypair: {} and {}",
@@ -608,7 +658,10 @@ pub fn run(args: &[String]) -> Result<(), (u8, String)> {
             let data = fs::read(file).map_err(|e| (1, e.to_string()))?;
             let vk = ed25519::VerifyingKey::from_bytes(pk_bytes);
             if !vk.verify(&data, &sig_bytes) {
-                return Err((1, "E_SIG_INVALID: Ed25519 signature verification failed".into()));
+                return Err((
+                    1,
+                    "E_SIG_INVALID: Ed25519 signature verification failed".into(),
+                ));
             }
             let _ = writeln!(std::io::stdout(), "OK: Ed25519 signature valid for {file}");
             Ok(())

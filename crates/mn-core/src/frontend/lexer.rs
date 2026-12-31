@@ -136,10 +136,87 @@ fn mixes_scripts(name: &str) -> bool {
     false
 }
 
+const MAX_IDENT_BYTES: usize = 256;
+const MAX_COMBINING_MARKS_PER_IDENT: usize = 8;
+const MAX_CONSECUTIVE_COMBINING: usize = 3;
+
+#[inline]
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+    )
+}
+
+#[inline]
+fn is_zero_width_spoof(c: char, byte_offset: usize) -> bool {
+    matches!(
+        c,
+        '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{00AD}'
+    ) || (c == '\u{FEFF}' && byte_offset > 0)
+}
+
+#[inline]
+fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
+}
+
+/// Strictly validate UTF-8 bytes before lexing so invalid encodings return `E_UTF8`.
+pub fn lex_bytes(raw: &[u8]) -> Result<Vec<Token>, Error> {
+    if raw.len() > super::MAX_SOURCE_BYTES {
+        return Err(error(Span::default(), "E_LIMIT", "source exceeds 1 MiB"));
+    }
+    let source = std::str::from_utf8(raw).map_err(|e| {
+        let pos = e.valid_up_to().min(raw.len());
+        error(
+            Span {
+                start: pos,
+                end: pos,
+            },
+            "E_UTF8",
+            "invalid UTF-8 encoding",
+        )
+    })?;
+    lex(source)
+}
+
+fn check_unicode_controls(source: &str) -> Result<(), Error> {
+    for (idx, ch) in source.char_indices() {
+        let end = idx + ch.len_utf8();
+        if is_bidi_control(ch) {
+            return Err(error(
+                Span { start: idx, end },
+                "E_BIDI",
+                "bidi control character is forbidden in source",
+            ));
+        }
+        if is_zero_width_spoof(ch, idx) {
+            return Err(error(
+                Span { start: idx, end },
+                "E_ZERO_WIDTH",
+                "invisible zero-width character is forbidden in source",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     if source.len() > super::MAX_SOURCE_BYTES {
         return Err(error(Span::default(), "E_LIMIT", "source exceeds 1 MiB"));
     }
+    check_unicode_controls(source)?;
     let mut out = Vec::new();
     let mut i = 0;
     let mut skeletons = std::collections::HashMap::<String, String>::new();
@@ -152,6 +229,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 "invalid character boundary",
             )
         })?;
+        if c == '\u{FEFF}' && i == 0 {
+            i += c.len_utf8();
+            continue;
+        }
         if c.is_whitespace() {
             i += c.len_utf8();
             continue;
@@ -195,6 +276,32 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 }
             }
             let spelling = &source[start..i];
+            if spelling.len() > MAX_IDENT_BYTES {
+                return Err(error(
+                    Span { start, end: i },
+                    "E_LIMIT",
+                    "identifier exceeds 256 byte limit",
+                ));
+            }
+            let mut total_marks = 0usize;
+            let mut run_marks = 0usize;
+            for ch in spelling.chars() {
+                if is_combining_mark(ch) {
+                    total_marks += 1;
+                    run_marks += 1;
+                    if total_marks > MAX_COMBINING_MARKS_PER_IDENT
+                        || run_marks > MAX_CONSECUTIVE_COMBINING
+                    {
+                        return Err(error(
+                            Span { start, end: i },
+                            "E_UNICODE_LIMIT",
+                            "identifier exceeds combining mark limit",
+                        ));
+                    }
+                } else {
+                    run_marks = 0;
+                }
+            }
             let normalized: Cow<'_, str> = if is_nfc_quick(spelling.chars()) == IsNormalized::Yes {
                 Cow::Borrowed(spelling)
             } else {
@@ -225,6 +332,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                         'С' => 'C',
                         'Т' => 'T',
                         'Х' => 'X',
+                        'І' => 'I',
+                        'Ј' => 'J',
+                        'Ѕ' => 'S',
+                        'Ү' => 'Y',
                         'а' => 'a',
                         'е' => 'e',
                         'о' => 'o',
@@ -232,6 +343,15 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                         'с' => 'c',
                         'у' => 'y',
                         'х' => 'x',
+                        'і' => 'i',
+                        'ј' => 'j',
+                        'ѕ' => 's',
+                        'ү' => 'y',
+                        'һ' => 'h',
+                        'ԁ' => 'd',
+                        'ԛ' => 'q',
+                        'ԝ' => 'w',
+                        'к' => 'k',
                         _ => c,
                     })
                     .collect();
@@ -271,7 +391,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 let val = i64::from_str_radix(&raw, 16)
                     .or_else(|_| u64::from_str_radix(&raw, 16).map(|u| u as i64))
                     .map_err(|_| {
-                        error(Span { start, end: i }, "E_NUMBER", "hex literal out of range")
+                        error(
+                            Span { start, end: i },
+                            "E_NUMBER",
+                            "hex literal out of range",
+                        )
                     })?;
                 TokenKind::Number(val.to_string())
             } else if c == '0' && source[i..].starts_with("0b") {

@@ -8,28 +8,45 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import numpy as np
-import torch
-import torch.nn as nn
+try:
+    import numpy as np  # type: ignore
+except ImportError:
+    np = None  # type: ignore
 
-from omni_peb.config import OmniPebConfig
-from omni_peb.modalities import NativeActionCodec
-from omni_peb.model import OmniPebModel
-from omni_peb.optim_math import (
-    CosineWarmupScheduler,
-    Muon,
-    WSDScheduler,
-    build_adamw_param_groups,
-)
-from omni_peb.syncslot import (
-    DeltaTilePatcher,
-    EOC_TOKEN,
-    PAD_TOKEN,
-    SLOT_SIZE,
-    check_utf8_slot_integrity,
-    decode_slots,
-    encode_fixed_patch,
-    encode_syncslot,
+try:
+    import torch  # type: ignore
+    import torch.nn as nn  # type: ignore
+    from omni_peb.config import OmniPebConfig
+    from omni_peb.modalities import NativeActionCodec
+    from omni_peb.model import OmniPebModel
+    from omni_peb.optim_math import (
+        CosineWarmupScheduler,
+        Muon,
+        WSDScheduler,
+        build_adamw_param_groups,
+    )
+    from omni_peb.syncslot import (
+        DeltaTilePatcher,
+        EOC_TOKEN,
+        PAD_TOKEN,
+        SLOT_SIZE,
+        check_utf8_slot_integrity,
+        decode_slots,
+        encode_fixed_patch,
+        encode_syncslot,
+    )
+except ImportError:
+    torch = None  # type: ignore
+    nn = None  # type: ignore
+    OmniPebConfig = None  # type: ignore
+    OmniPebModel = None  # type: ignore
+
+from omni_peb.security_guards import (
+    CheckpointBudget,
+    CheckpointSecurityError,
+    inspect_checkpoint_preflight,
+    validate_model_config,
+    validate_state_dict_metadata,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -169,7 +186,11 @@ def sample_slot_batch(
     return torch.from_numpy(x).to(device), torch.from_numpy(y).to(device)
 
 
-@torch.no_grad()
+def _no_grad_if_torch(fn):
+    return torch.no_grad()(fn) if torch is not None else fn
+
+
+@_no_grad_if_torch
 def evaluate_slot_lm(
     model: OmniPebModel,
     val_slots: np.ndarray,
@@ -361,10 +382,25 @@ def save_checkpoint(model: OmniPebModel, path: str | Path, metrics: Optional[Dic
     )
 
 
-def load_checkpoint(path: str | Path, device: Optional[torch.device] = None) -> Tuple[OmniPebModel, Dict]:
+def load_checkpoint(
+    path: str | Path,
+    device=None,
+    *,
+    budget: Optional[CheckpointBudget] = None,
+):
+    if torch is None or OmniPebConfig is None or OmniPebModel is None:
+        raise RuntimeError("load_checkpoint requires optional torch dependency")
     dev = device if device is not None else get_default_device()
-    ckpt = torch.load(path, map_location=dev, weights_only=True)
-    cfg = OmniPebConfig(**ckpt["config"])
-    model = OmniPebModel(cfg).to(dev)
+    target_is_cuda = getattr(dev, "type", str(dev)).startswith("cuda")
+    # Strict pre-allocation inspection BEFORE calling torch.load or touching CUDA VRAM.
+    inspect_checkpoint_preflight(path, budget=budget, target_is_cuda=target_is_cuda)
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(ckpt, dict) or "config" not in ckpt or "state_dict" not in ckpt:
+        raise CheckpointSecurityError("Checkpoint missing required config/state_dict keys")
+    cfg_dict = validate_model_config(ckpt["config"])
+    validate_state_dict_metadata(ckpt["state_dict"], budget=budget, target_is_cuda=target_is_cuda)
+    cfg = OmniPebConfig(**cfg_dict)
+    model = OmniPebModel(cfg)
     model.load_state_dict(ckpt["state_dict"])
+    model = model.to(dev)
     return model, ckpt.get("metrics", {})

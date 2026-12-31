@@ -320,7 +320,8 @@ fn check_balanced(src: &str, open: char, close: char) -> bool {
 }
 
 pub fn validate_wgsl_structure(src: &str) -> Result<(), String> {
-    if !src.contains("@compute") || !src.contains("@workgroup_size(") || !src.contains("@group(0)") {
+    if !src.contains("@compute") || !src.contains("@workgroup_size(") || !src.contains("@group(0)")
+    {
         return Err("WGSL missing @compute/@workgroup_size/@group(0)".into());
     }
     if src.contains("tile_buf[tid] = tile_buf[tid]") {
@@ -354,8 +355,16 @@ mod tests {
             validate_wgsl_structure(&wgsl).unwrap_or_else(|e| panic!("{} WGSL: {e}", kind.name()));
             let cuda = emit_cuda(kind);
             validate_cuda_structure(&cuda).unwrap_or_else(|e| panic!("{} CUDA: {e}", kind.name()));
-            assert!(wgsl.contains(kind.name()), "WGSL missing entry {}", kind.name());
-            assert!(cuda.contains(kind.name()), "CUDA missing entry {}", kind.name());
+            assert!(
+                wgsl.contains(kind.name()),
+                "WGSL missing entry {}",
+                kind.name()
+            );
+            assert!(
+                cuda.contains(kind.name()),
+                "CUDA missing entry {}",
+                kind.name()
+            );
         }
         assert!(emit_wgsl(GpuKernelKind::MatmulTiled).contains("workgroupBarrier()"));
         assert!(emit_cuda(GpuKernelKind::MatmulTiled).contains("__syncthreads()"));
@@ -376,7 +385,11 @@ mod tests {
         assert!(list.status.success());
         let list_txt = String::from_utf8(list.stdout).unwrap();
         for &kind in ALL_GPU_KERNELS {
-            assert!(list_txt.contains(kind.name()), "worker missing {}", kind.name());
+            assert!(
+                list_txt.contains(kind.name()),
+                "worker missing {}",
+                kind.name()
+            );
         }
 
         // CPU reference backend matmul parity.

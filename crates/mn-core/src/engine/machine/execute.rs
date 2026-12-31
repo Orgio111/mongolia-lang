@@ -341,6 +341,14 @@ impl Executable {
     pub fn execute(&self, limits: Limits) -> Result<(String, Statistics), Trap> {
         self.execute_fast(limits, self.0.entry, Vec::new())
     }
+    /// Execute bytecode with a cooperative cancellation / deadline token.
+    pub fn execute_with_cancel(
+        &self,
+        limits: Limits,
+        cancel: &crate::engine::values::CancelToken,
+    ) -> Result<(String, Statistics), Trap> {
+        crate::engine::values::with_cancel(cancel, || self.execute(limits))
+    }
     pub fn execute_traced(
         &self,
         limits: Limits,
@@ -525,7 +533,11 @@ impl Executable {
                             }
                             let idx = frames[fi].locals_base + k;
                             if moved_arena[idx] {
-                                return Err(error(span, "E_MOVE", "a moved binding cannot be read"));
+                                return Err(error(
+                                    span,
+                                    "E_MOVE",
+                                    "a moved binding cannot be read",
+                                ));
                             }
                             let v = match &locals_arena[idx] {
                                 Value::Int(x) => Value::Int(*x),
@@ -600,16 +612,20 @@ impl Executable {
                             match (a, b) {
                                 (Value::Int(x), Value::Int(y)) => {
                                     fuel.tick(1, span)?;
-                                    let z = x
-                                        .checked_add(y)
-                                        .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))?;
+                                    let z = x.checked_add(y).ok_or_else(|| {
+                                        error(span, "E_OVERFLOW", "integer arithmetic overflow")
+                                    })?;
                                     val_stack.push(Value::Int(z));
                                 }
                                 (Value::Float(x), Value::Float(y)) => {
                                     fuel.tick(1, span)?;
                                     let z = x + y;
                                     if !z.is_finite() {
-                                        return Err(error(span, "E_ARITH", "nonfinite floating-point result"));
+                                        return Err(error(
+                                            span,
+                                            "E_ARITH",
+                                            "nonfinite floating-point result",
+                                        ));
                                     }
                                     val_stack.push(Value::Float(z));
                                 }
@@ -619,7 +635,12 @@ impl Executable {
                                         Value::Tensor { .. },
                                     ) = (&a, &b)
                                     {
-                                        charge_tensor(&mut stats, area(*rows, *cols, span)?, limits, span)?;
+                                        charge_tensor(
+                                            &mut stats,
+                                            area(*rows, *cols, span)?,
+                                            limits,
+                                            span,
+                                        )?;
                                     }
                                     if let (Value::Dyn(da), Value::Dyn(_)) = (&a, &b) {
                                         charge_tensor(&mut stats, da.elements(), limits, span)?;
@@ -634,16 +655,20 @@ impl Executable {
                             match (a, b) {
                                 (Value::Int(x), Value::Int(y)) => {
                                     fuel.tick(1, span)?;
-                                    let z = x
-                                        .checked_sub(y)
-                                        .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))?;
+                                    let z = x.checked_sub(y).ok_or_else(|| {
+                                        error(span, "E_OVERFLOW", "integer arithmetic overflow")
+                                    })?;
                                     val_stack.push(Value::Int(z));
                                 }
                                 (Value::Float(x), Value::Float(y)) => {
                                     fuel.tick(1, span)?;
                                     let z = x - y;
                                     if !z.is_finite() {
-                                        return Err(error(span, "E_ARITH", "nonfinite floating-point result"));
+                                        return Err(error(
+                                            span,
+                                            "E_ARITH",
+                                            "nonfinite floating-point result",
+                                        ));
                                     }
                                     val_stack.push(Value::Float(z));
                                 }
@@ -653,7 +678,12 @@ impl Executable {
                                         Value::Tensor { .. },
                                     ) = (&a, &b)
                                     {
-                                        charge_tensor(&mut stats, area(*rows, *cols, span)?, limits, span)?;
+                                        charge_tensor(
+                                            &mut stats,
+                                            area(*rows, *cols, span)?,
+                                            limits,
+                                            span,
+                                        )?;
                                     }
                                     if let (Value::Dyn(da), Value::Dyn(_)) = (&a, &b) {
                                         charge_tensor(&mut stats, da.elements(), limits, span)?;
@@ -668,16 +698,20 @@ impl Executable {
                             match (a, b) {
                                 (Value::Int(x), Value::Int(y)) => {
                                     fuel.tick(1, span)?;
-                                    let z = x
-                                        .checked_mul(y)
-                                        .ok_or_else(|| error(span, "E_OVERFLOW", "integer arithmetic overflow"))?;
+                                    let z = x.checked_mul(y).ok_or_else(|| {
+                                        error(span, "E_OVERFLOW", "integer arithmetic overflow")
+                                    })?;
                                     val_stack.push(Value::Int(z));
                                 }
                                 (Value::Float(x), Value::Float(y)) => {
                                     fuel.tick(1, span)?;
                                     let z = x * y;
                                     if !z.is_finite() {
-                                        return Err(error(span, "E_ARITH", "nonfinite floating-point result"));
+                                        return Err(error(
+                                            span,
+                                            "E_ARITH",
+                                            "nonfinite floating-point result",
+                                        ));
                                     }
                                     val_stack.push(Value::Float(z));
                                 }
@@ -687,7 +721,12 @@ impl Executable {
                                         Value::Tensor { .. },
                                     ) = (&a, &b)
                                     {
-                                        charge_tensor(&mut stats, area(*rows, *cols, span)?, limits, span)?;
+                                        charge_tensor(
+                                            &mut stats,
+                                            area(*rows, *cols, span)?,
+                                            limits,
+                                            span,
+                                        )?;
                                     }
                                     if let (Value::Dyn(da), Value::Dyn(_)) = (&a, &b) {
                                         charge_tensor(&mut stats, da.elements(), limits, span)?;
@@ -899,19 +938,30 @@ impl Executable {
                             for v in val_stack.drain(start..) {
                                 owned_args.push(v.to_owned_send(span)?);
                             }
+                            let parent_cancel = values::current_cancel_token();
                             let handle = scope.spawn(move || {
                                 let args = owned_args
                                     .into_iter()
                                     .map(values::OwnedValue::into_value)
                                     .collect();
-                                self.execute_fast(limits, id, args)
-                                    .map(|(s, _)| s)
-                                    .map_err(|t| t.error)
+                                let run_fn = || {
+                                    self.execute_fast(limits, id, args)
+                                        .map(|(s, _)| s)
+                                        .map_err(|t| t.error)
+                                };
+                                if let Some(tok) = parent_cancel {
+                                    values::with_cancel(&tok, run_fn)
+                                } else {
+                                    run_fn()
+                                }
                             });
                             spawned.push(handle);
                         }
                         Return | UnitReturn => {
-                            if op == UnitReturn && frames[fi].depth != 0 && frames[fi].suspended + 1 > limits.live_values {
+                            if op == UnitReturn
+                                && frames[fi].depth != 0
+                                && frames[fi].suspended + 1 > limits.live_values
+                            {
                                 return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
                             }
                             let ret_val = if op == Return {
@@ -954,7 +1004,9 @@ impl Executable {
                                 std::ops::ControlFlow::Continue(inner) => {
                                     let end = local_end(slot, limits)?;
                                     if frames[fi].locals_len < end {
-                                        return Err(invalid("local slot exceeds precomputed frame"));
+                                        return Err(invalid(
+                                            "local slot exceeds precomputed frame",
+                                        ));
                                     }
                                     let idx = frames[fi].locals_base + slot;
                                     locals_arena[idx] = inner;
@@ -964,7 +1016,8 @@ impl Executable {
                                     }
                                 }
                                 std::ops::ControlFlow::Break(early) => {
-                                    let popped = frames.pop().ok_or_else(|| invalid("frame underflow"))?;
+                                    let popped =
+                                        frames.pop().ok_or_else(|| invalid("frame underflow"))?;
                                     locals_arena.truncate(popped.locals_base);
                                     moved_arena.truncate(popped.locals_base);
                                     val_stack.truncate(popped.stack_base);
@@ -978,7 +1031,8 @@ impl Executable {
                                     fi -= 1;
                                     val_stack.push(early);
                                     cur_id = frames[fi].id;
-                                    cur_blk = m.functions[cur_id].blocks[frames[fi].block].as_slice();
+                                    cur_blk =
+                                        m.functions[cur_id].blocks[frames[fi].block].as_slice();
                                 }
                             }
                         }
@@ -988,7 +1042,9 @@ impl Executable {
                                 match values::propagate(v)? {
                                     std::ops::ControlFlow::Continue(inner) => inner,
                                     std::ops::ControlFlow::Break(early) => {
-                                        let popped = frames.pop().ok_or_else(|| invalid("frame underflow"))?;
+                                        let popped = frames
+                                            .pop()
+                                            .ok_or_else(|| invalid("frame underflow"))?;
                                         locals_arena.truncate(popped.locals_base);
                                         moved_arena.truncate(popped.locals_base);
                                         val_stack.truncate(popped.stack_base);
@@ -1002,7 +1058,8 @@ impl Executable {
                                         fi -= 1;
                                         val_stack.push(early);
                                         cur_id = frames[fi].id;
-                                        cur_blk = m.functions[cur_id].blocks[frames[fi].block].as_slice();
+                                        cur_blk =
+                                            m.functions[cur_id].blocks[frames[fi].block].as_slice();
                                         continue;
                                     }
                                 }
@@ -1303,7 +1360,9 @@ impl Executable {
                 match h.join() {
                     Ok(Ok(child_out)) => {
                         if join_err.is_none() && !child_out.is_empty() {
-                            if child_out.len() > crate::engine::MAX_OUTPUT.saturating_sub(output.len()) {
+                            if child_out.len()
+                                > crate::engine::MAX_OUTPUT.saturating_sub(output.len())
+                            {
                                 join_err = Some(error(
                                     &Span::default(),
                                     "E_LIMIT",
@@ -1377,144 +1436,174 @@ impl Executable {
                             .cloned()
                             .ok_or_else(|| invalid("invalid instruction pointer"))?
                     };
-                let span = &i.span;
-                f.pc =
-                    f.pc.checked_add(1)
-                        .ok_or_else(|| invalid("instruction pointer overflow"))?;
-                let live = f.suspended
-                    + f.locals.len()
-                    + f.stack.len()
-                    + usize::from(f.iteration.is_some())
-                    + f.for_iterations.len();
-                let needed = match i.op {
-                    Op::Builtin(_, 0) | Op::Const(_) | Op::EnterConst(..) | Op::Local(_) => {
-                        live + 1
-                    }
-                    Op::UnitReturn if f.depth != 0 => f.suspended + 1,
-                    Op::ForEnter(..) | Op::ForNext(..) => live + 1,
-                    _ => live,
-                };
-                if needed > limits.live_values {
-                    return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
-                }
-                stats.peak_values = stats.peak_values.max(live);
-                if stats.instructions >= limits.instructions {
-                    return Err(error(span, "E_LIMIT", "VM instruction budget exceeded"));
-                }
-                stats.instructions += 1;
-                trace(f.id, f.block, f.pc - 1, *span, &f.locals);
-                #[cfg(all(unix, target_endian = "little"))]
-                if let Some(cuda) = chain.as_deref_mut() {
-                    if cuda
-                        .step(i.op, &mut f.stack, &mut fuel, &mut stats, limits, span)
-                        .map_err(|mut e| {
-                            if e.code == "E_CUDA" {
-                                e.span = *span;
-                            }
-                            e
-                        })?
-                    {
-                        continue;
-                    }
-                }
-                if let Op::Enter(d) | Op::EnterConst(d, _) = i.op {
-                    if f.depth + 1 + d > max_depth {
-                        return Err(error(span, "E_LIMIT", "evaluation depth exceeded"));
-                    }
-                    fuel.tick(1, span)?;
-                }
-                use Op::*;
-                match i.op {
-                    Statement => fuel.tick(1, span)?,
-                    Enter(_) => {}
-                    Const(k) | EnterConst(_, k) => f.stack.push(constant(
-                        m.constants
-                            .get(k)
-                            .ok_or_else(|| invalid("invalid constant index"))?,
-                    )),
-                    Local(k) => {
-                        if f.moved.get(k).copied().unwrap_or(false) {
-                            return Err(error(span, "E_MOVE", "a moved binding cannot be read"));
+                    let span = &i.span;
+                    f.pc =
+                        f.pc.checked_add(1)
+                            .ok_or_else(|| invalid("instruction pointer overflow"))?;
+                    let live = f.suspended
+                        + f.locals.len()
+                        + f.stack.len()
+                        + usize::from(f.iteration.is_some())
+                        + f.for_iterations.len();
+                    let needed = match i.op {
+                        Op::Builtin(_, 0) | Op::Const(_) | Op::EnterConst(..) | Op::Local(_) => {
+                            live + 1
                         }
-                        let v = f
-                            .locals
-                            .get_mut(k)
-                            .ok_or_else(|| invalid("invalid local slot"))?;
-                        if let Value::Tensor { data, .. } = v {
-                            charge_tensor(&mut stats, data.len(), limits, span)?;
-                        }
-                        if let Value::Dyn(t) = v {
-                            charge_tensor(&mut stats, t.elements(), limits, span)?;
-                        }
-                        #[cfg(all(unix, target_endian = "little"))]
-                        if chain.is_some() {
-                            if let Value::Cuda(buf, _) = v {
-                                charge_tensor(&mut stats, buf.len(), limits, span)?;
-                            }
-                            f.stack.push(cuda::Chain::read(v, &mut fuel, span)?);
+                        Op::UnitReturn if f.depth != 0 => f.suspended + 1,
+                        Op::ForEnter(..) | Op::ForNext(..) => live + 1,
+                        _ => live,
+                    };
+                    if needed > limits.live_values {
+                        return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
+                    }
+                    stats.peak_values = stats.peak_values.max(live);
+                    if stats.instructions >= limits.instructions {
+                        return Err(error(span, "E_LIMIT", "VM instruction budget exceeded"));
+                    }
+                    stats.instructions += 1;
+                    trace(f.id, f.block, f.pc - 1, *span, &f.locals);
+                    #[cfg(all(unix, target_endian = "little"))]
+                    if let Some(cuda) = chain.as_deref_mut() {
+                        if cuda
+                            .step(i.op, &mut f.stack, &mut fuel, &mut stats, limits, span)
+                            .map_err(|mut e| {
+                                if e.code == "E_CUDA" {
+                                    e.span = *span;
+                                }
+                                e
+                            })?
+                        {
                             continue;
                         }
-                        f.stack.push(values::read(v, &mut fuel, span)?);
                     }
-                    Take(k) => {
-                        if f.moved.get(k).copied().unwrap_or(false) {
-                            return Err(error(
-                                span,
-                                "E_MOVE",
-                                "a moved binding cannot be moved again",
-                            ));
+                    if let Op::Enter(d) | Op::EnterConst(d, _) = i.op {
+                        if f.depth + 1 + d > max_depth {
+                            return Err(error(span, "E_LIMIT", "evaluation depth exceeded"));
                         }
-                        let value = f
-                            .locals
-                            .get_mut(k)
-                            .ok_or_else(|| invalid("invalid local slot"))?;
-                        let movable = match value {
-                            Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_) => true,
+                        fuel.tick(1, span)?;
+                    }
+                    use Op::*;
+                    match i.op {
+                        Statement => fuel.tick(1, span)?,
+                        Enter(_) => {}
+                        Const(k) | EnterConst(_, k) => f.stack.push(constant(
+                            m.constants
+                                .get(k)
+                                .ok_or_else(|| invalid("invalid constant index"))?,
+                        )),
+                        Local(k) => {
+                            if f.moved.get(k).copied().unwrap_or(false) {
+                                return Err(error(
+                                    span,
+                                    "E_MOVE",
+                                    "a moved binding cannot be read",
+                                ));
+                            }
+                            let v = f
+                                .locals
+                                .get_mut(k)
+                                .ok_or_else(|| invalid("invalid local slot"))?;
+                            if let Value::Tensor { data, .. } = v {
+                                charge_tensor(&mut stats, data.len(), limits, span)?;
+                            }
+                            if let Value::Dyn(t) = v {
+                                charge_tensor(&mut stats, t.elements(), limits, span)?;
+                            }
                             #[cfg(all(unix, target_endian = "little"))]
-                            Value::Cuda(..) => true,
-                            _ => false,
-                        };
-                        if !movable {
-                            return Err(error(
-                                span,
-                                "E_MOVE",
-                                "move supports only string and tensor values",
-                            ));
-                        }
-                        if f.moved.len() <= k {
-                            f.moved.resize(k + 1, false);
-                        }
-                        f.moved[k] = true;
-                        f.stack.push(std::mem::replace(value, Value::Unit));
-                    }
-                    Each(id) => {
-                        let v = f.pop()?;
-                        let (data, index) = match (f.iteration.take(), v) {
-                            (Option::None, Value::Seq(data)) => (data, 0),
-                            (Some(state), Value::Unit) => state,
-                            _ => return Err(invalid("invalid iteration continuation")),
-                        };
-                        if let Some(&x) = data.get(index) {
-                            let depth = f.depth + 1;
-                            if depth >= max_depth {
-                                return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                            if chain.is_some() {
+                                if let Value::Cuda(buf, _) = v {
+                                    charge_tensor(&mut stats, buf.len(), limits, span)?;
+                                }
+                                f.stack.push(cuda::Chain::read(v, &mut fuel, span)?);
+                                continue;
                             }
-                            fuel.tick(1, span)?;
-                            let suspended = f.suspended + f.locals.len() + 1;
-                            if suspended + 1 > limits.live_values {
-                                return Err(error(span, "E_LIMIT", "VM live value limit exceeded"));
-                            }
-                            f.iteration = Some((data, index + 1));
-                            f.pc -= 1;
-                            frames.push(Frame::new(id, depth, suspended, vec![Value::Int(x)]));
+                            f.stack.push(values::read(v, &mut fuel, span)?);
                         }
-                    }
-                    TryBind | TryBindAt(_) => match values::propagate(f.pop()?)? {
-                        std::ops::ControlFlow::Continue(v) => {
+                        Take(k) => {
+                            if f.moved.get(k).copied().unwrap_or(false) {
+                                return Err(error(
+                                    span,
+                                    "E_MOVE",
+                                    "a moved binding cannot be moved again",
+                                ));
+                            }
+                            let value = f
+                                .locals
+                                .get_mut(k)
+                                .ok_or_else(|| invalid("invalid local slot"))?;
+                            let movable = match value {
+                                Value::Str(_) | Value::Tensor { .. } | Value::Dyn(_) => true,
+                                #[cfg(all(unix, target_endian = "little"))]
+                                Value::Cuda(..) => true,
+                                _ => false,
+                            };
+                            if !movable {
+                                return Err(error(
+                                    span,
+                                    "E_MOVE",
+                                    "move supports only string and tensor values",
+                                ));
+                            }
+                            if f.moved.len() <= k {
+                                f.moved.resize(k + 1, false);
+                            }
+                            f.moved[k] = true;
+                            f.stack.push(std::mem::replace(value, Value::Unit));
+                        }
+                        Each(id) => {
+                            let v = f.pop()?;
+                            let (data, index) = match (f.iteration.take(), v) {
+                                (Option::None, Value::Seq(data)) => (data, 0),
+                                (Some(state), Value::Unit) => state,
+                                _ => return Err(invalid("invalid iteration continuation")),
+                            };
+                            if let Some(&x) = data.get(index) {
+                                let depth = f.depth + 1;
+                                if depth >= max_depth {
+                                    return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                                }
+                                fuel.tick(1, span)?;
+                                let suspended = f.suspended + f.locals.len() + 1;
+                                if suspended + 1 > limits.live_values {
+                                    return Err(error(
+                                        span,
+                                        "E_LIMIT",
+                                        "VM live value limit exceeded",
+                                    ));
+                                }
+                                f.iteration = Some((data, index + 1));
+                                f.pc -= 1;
+                                frames.push(Frame::new(id, depth, suspended, vec![Value::Int(x)]));
+                            }
+                        }
+                        TryBind | TryBindAt(_) => match values::propagate(f.pop()?)? {
+                            std::ops::ControlFlow::Continue(v) => {
+                                let slot = match i.op {
+                                    TryBindAt(slot) => slot,
+                                    TryBind => f.locals.len(),
+                                    _ => return Err(invalid("invalid propagation opcode")),
+                                };
+                                let end = local_end(slot, limits)?;
+                                if f.locals.len() < end {
+                                    f.locals.resize(end, Value::Unit);
+                                    f.moved.resize(end, false);
+                                }
+                                f.locals[slot] = v;
+                                f.moved[slot] = false;
+                            }
+                            std::ops::ControlFlow::Break(v) => {
+                                frames.pop();
+                                if let Some(p) = frames.last_mut() {
+                                    p.stack.push(v);
+                                }
+                            }
+                        },
+                        Bind | BindAt(_) | AssignAt(_) => {
+                            let v = f.pop()?;
                             let slot = match i.op {
-                                TryBindAt(slot) => slot,
-                                TryBind => f.locals.len(),
-                                _ => return Err(invalid("invalid propagation opcode")),
+                                BindAt(slot) | AssignAt(slot) => slot,
+                                Bind => f.locals.len(),
+                                _ => return Err(invalid("invalid binding opcode")),
                             };
                             let end = local_end(slot, limits)?;
                             if f.locals.len() < end {
@@ -1524,374 +1613,366 @@ impl Executable {
                             f.locals[slot] = v;
                             f.moved[slot] = false;
                         }
-                        std::ops::ControlFlow::Break(v) => {
-                            frames.pop();
-                            if let Some(p) = frames.last_mut() {
-                                p.stack.push(v);
-                            }
+                        Drop => {
+                            f.pop()?;
                         }
-                    },
-                    Bind | BindAt(_) | AssignAt(_) => {
-                        let v = f.pop()?;
-                        let slot = match i.op {
-                            BindAt(slot) | AssignAt(slot) => slot,
-                            Bind => f.locals.len(),
-                            _ => return Err(invalid("invalid binding opcode")),
-                        };
-                        let end = local_end(slot, limits)?;
-                        if f.locals.len() < end {
-                            f.locals.resize(end, Value::Unit);
-                            f.moved.resize(end, false);
-                        }
-                        f.locals[slot] = v;
-                        f.moved[slot] = false;
-                    }
-                    Drop => {
-                        f.pop()?;
-                    }
-                    Print => f.pop()?.print_line(&mut output, span)?,
-                    Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16 | I32
-                    | F8E4M3 | I4 | Trit => {
-                        let v = f.pop()?;
-                        let x = match i.op {
-                            I64 => values::cast(&Type::I64, v, span)?,
-                            F64 => values::cast(&Type::F64, v, span)?,
-                            U8 => values::cast(&Type::U8, v, span)?,
-                            U16 => values::cast(&Type::U16, v, span)?,
-                            U32 => values::cast(&Type::U32, v, span)?,
-                            U64 => values::cast(&Type::U64, v, span)?,
-                            F16 => values::cast(&Type::F16, v, span)?,
-                            F32 => values::cast(&Type::F32, v, span)?,
-                            BF16 => values::cast(&Type::BF16, v, span)?,
-                            I8 => values::cast(&Type::I8, v, span)?,
-                            I16 => values::cast(&Type::I16, v, span)?,
-                            I32 => values::cast(&Type::I32, v, span)?,
-                            F8E4M3 => values::cast(&Type::F8E4M3, v, span)?,
-                            I4 => values::cast(&Type::I4, v, span)?,
-                            Trit => values::cast(&Type::Trit, v, span)?,
-                            _ => values::negate(v, span)?,
-                        };
-                        f.stack.push(x);
-                    }
-                    Add | Sub | Mul | Div | Matmul => {
-                        let b = f.pop()?;
-                        let a = f.pop()?;
-                        if let (Value::Tensor { rows, cols, .. }, Value::Tensor { cols: n, .. }) =
-                            (&a, &b)
-                        {
-                            charge_tensor(
-                                &mut stats,
-                                area(*rows, if i.op == Matmul { *n } else { *cols }, span)?,
-                                limits,
-                                span,
-                            )?;
-                        }
-                        if let (Value::Dyn(a), Value::Dyn(b)) = (&a, &b) {
-                            // Runtime matmul shape errors surface in binary_on;
-                            // charge the elementwise/output bound that fits.
-                            let bound = if i.op == Matmul && a.rank() == 2 && b.rank() == 2 {
-                                area(a.shape()[0], b.shape()[1], span)?
-                            } else {
-                                a.elements()
-                            };
-                            charge_tensor(&mut stats, bound, limits, span)?;
-                        }
-                        f.stack.push(values::binary_on(
-                            i.op.symbol().ok_or_else(|| invalid("invalid arithmetic"))?,
-                            a,
-                            b,
-                            &mut fuel,
-                            span,
-                            worker,
-                        )?);
-                    }
-                    Data(id, _, arity) => {
-                        let op = crate::frontend::DataOp::decode(id)
-                            .ok_or_else(|| invalid("unknown data operation"))?;
-                        let start = f
-                            .stack
-                            .len()
-                            .checked_sub(arity)
-                            .ok_or_else(|| invalid("invalid nominal arity"))?;
-                        let values = f.stack.split_off(start);
-                        f.stack.push(values::data(op, values, &mut fuel, span)?);
-                    }
-                    Builtin(id, n) => {
-                        let start = f
-                            .stack
-                            .len()
-                            .checked_sub(n)
-                            .ok_or_else(|| invalid("invalid builtin arity"))?;
-                        let op = crate::frontend::Builtin::from_id(id)
-                            .ok_or_else(|| invalid("unknown builtin"))?;
-                        if let Some(res) = try_cow_builtin(
-                            op,
-                            start,
-                            m.functions
-                                .get(f.id)
-                                .and_then(|func| func.blocks.get(f.block))
-                                .and_then(|blk| blk.get(f.pc))
-                                .and_then(|ins| match ins.op {
-                                    AssignAt(slot) => Some(slot),
-                                    _ => None,
-                                }),
-                            &mut f.stack,
-                            &mut f.locals,
-                            &f.moved,
-                            &mut fuel,
-                            span,
-                        ) {
-                            f.stack.push(res?);
-                            continue;
-                        }
-                        let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
-                        use crate::frontend::Builtin::{AdFill, Dyn, Reshape, Set, Transpose};
-                        if let (Transpose, [Value::Tensor { data, .. }]) = (op, args) {
-                            charge_tensor(&mut stats, data.len(), limits, span)?;
-                        }
-                        // Charge the output the operation actually allocates,
-                        // not its inputs (inputs are already owned values).
-                        // Views/transposes share the base buffer and charge
-                        // 0; Set/AdFill/Dyn materialize a dense copy.
-                        let out_cells = |v: &Value<'_>| match v {
-                            Value::Dyn(t) => t.elements(),
-                            Value::Tensor { data, .. } => data.len(),
-                            _ => 0,
-                        };
-                        match (op, args) {
-                            (Set | AdFill, [v, ..]) => {
-                                charge_tensor(&mut stats, out_cells(v), limits, span)?
-                            }
-                            (Dyn, [v]) => charge_tensor(&mut stats, out_cells(v), limits, span)?,
-                            (Reshape, [Value::Dyn(t), ..]) if !t.is_contiguous() => {
-                                charge_tensor(&mut stats, t.elements(), limits, span)?
-                            }
-                            _ => {}
-                        }
-                        let value = match crate::engine::builtins::apply_on(
-                            op, args, &mut fuel, span, worker,
-                        ) {
-                            Err(e) if e.code == "E_EXIT" => return Ok(()),
-                            result => result?,
-                        };
-                        f.stack.truncate(start);
-                        f.stack.push(value);
-                    }
-                    Tensor(rows, cols) => {
-                        let n = area(rows, cols, span)?;
-                        charge_tensor(&mut stats, n, limits, span)?;
-                        let mut data = allocate(n, span)?;
-                        for cell in data.iter_mut().rev() {
-                            if let Value::Float(x) = f.pop()? {
-                                *cell = x;
-                            } else {
-                                return Err(invalid("invalid tensor cell"));
-                            }
-                        }
-                        f.stack.push(Value::Tensor { rows, cols, data });
-                    }
-                    Call(id, d) | Case(id, _, d) => {
-                        let id = if let Case(_, second, _) = i.op {
+                        Print => f.pop()?.print_line(&mut output, span)?,
+                        Neg | I64 | F64 | U8 | U16 | U32 | U64 | F16 | F32 | BF16 | I8 | I16
+                        | I32 | F8E4M3 | I4 | Trit => {
                             let v = f.pop()?;
-                            let (arm, payload) = values::select(v, &mut fuel, span)?;
-                            f.stack.push(payload);
-                            if arm == 0 {
-                                id
-                            } else {
-                                second
+                            let x = match i.op {
+                                I64 => values::cast(&Type::I64, v, span)?,
+                                F64 => values::cast(&Type::F64, v, span)?,
+                                U8 => values::cast(&Type::U8, v, span)?,
+                                U16 => values::cast(&Type::U16, v, span)?,
+                                U32 => values::cast(&Type::U32, v, span)?,
+                                U64 => values::cast(&Type::U64, v, span)?,
+                                F16 => values::cast(&Type::F16, v, span)?,
+                                F32 => values::cast(&Type::F32, v, span)?,
+                                BF16 => values::cast(&Type::BF16, v, span)?,
+                                I8 => values::cast(&Type::I8, v, span)?,
+                                I16 => values::cast(&Type::I16, v, span)?,
+                                I32 => values::cast(&Type::I32, v, span)?,
+                                F8E4M3 => values::cast(&Type::F8E4M3, v, span)?,
+                                I4 => values::cast(&Type::I4, v, span)?,
+                                Trit => values::cast(&Type::Trit, v, span)?,
+                                _ => values::negate(v, span)?,
+                            };
+                            f.stack.push(x);
+                        }
+                        Add | Sub | Mul | Div | Matmul => {
+                            let b = f.pop()?;
+                            let a = f.pop()?;
+                            if let (
+                                Value::Tensor { rows, cols, .. },
+                                Value::Tensor { cols: n, .. },
+                            ) = (&a, &b)
+                            {
+                                charge_tensor(
+                                    &mut stats,
+                                    area(*rows, if i.op == Matmul { *n } else { *cols }, span)?,
+                                    limits,
+                                    span,
+                                )?;
                             }
-                        } else {
-                            id
-                        };
-                        let depth = f.depth + 2 + d;
-                        if depth >= max_depth {
-                            return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                            if let (Value::Dyn(a), Value::Dyn(b)) = (&a, &b) {
+                                // Runtime matmul shape errors surface in binary_on;
+                                // charge the elementwise/output bound that fits.
+                                let bound = if i.op == Matmul && a.rank() == 2 && b.rank() == 2 {
+                                    area(a.shape()[0], b.shape()[1], span)?
+                                } else {
+                                    a.elements()
+                                };
+                                charge_tensor(&mut stats, bound, limits, span)?;
+                            }
+                            f.stack.push(values::binary_on(
+                                i.op.symbol().ok_or_else(|| invalid("invalid arithmetic"))?,
+                                a,
+                                b,
+                                &mut fuel,
+                                span,
+                                worker,
+                            )?);
                         }
-                        fuel.tick(1, span)?;
-                        let argc = m
-                            .functions
-                            .get(id)
-                            .ok_or_else(|| invalid("invalid call target"))?
-                            .params
-                            .len();
-                        let start = f
-                            .stack
-                            .len()
-                            .checked_sub(argc)
-                            .ok_or_else(|| invalid("call operand stack underflow"))?;
-                        let args = f.stack.split_off(start);
-                        frames.push(Frame::new(id, depth, live.saturating_sub(argc), args));
-                    }
-                    Spawn(id, d) => {
-                        let depth = f.depth + 2 + d;
-                        if depth >= max_depth {
-                            return Err(error(span, "E_LIMIT", "call depth exceeded"));
-                        }
-                        fuel.tick(1, span)?;
-                        let argc = m
-                            .functions
-                            .get(id)
-                            .ok_or_else(|| invalid("invalid spawn target"))?
-                            .params
-                            .len();
-                        let start = f
-                            .stack
-                            .len()
-                            .checked_sub(argc)
-                            .ok_or_else(|| invalid("spawn operand stack underflow"))?;
-                        let mut owned_args = Vec::with_capacity(argc);
-                        for v in f.stack.drain(start..) {
-                            owned_args.push(v.to_owned_send(span)?);
-                        }
-                        let handle = scope.spawn(move || {
-                            let args = owned_args
-                                .into_iter()
-                                .map(values::OwnedValue::into_value)
-                                .collect();
-                            self.execute_fast(limits, id, args)
-                                .map(|(s, _)| s)
-                                .map_err(|t| t.error)
-                        });
-                        spawned.push(handle);
-                    }
-                    Eq | Lt | Le | Gt | Ge | Ne
-                        if matches!(
-                            (
-                                &f.stack[f.stack.len().saturating_sub(2)],
-                                &f.stack[f.stack.len().saturating_sub(1)]
-                            ),
-                            (Value::I8(_), Value::I8(_))
-                                | (Value::I16(_), Value::I16(_))
-                                | (Value::I32(_), Value::I32(_))
-                                | (Value::U8(_), Value::U8(_))
-                                | (Value::U16(_), Value::U16(_))
-                                | (Value::U32(_), Value::U32(_))
-                                | (Value::U64(_), Value::U64(_))
-                                | (Value::F16(_), Value::F16(_))
-                                | (Value::F32(_), Value::F32(_))
-                                | (Value::BF16(_), Value::BF16(_))
-                        ) =>
-                    {
-                        let b = f.pop()?;
-                        let a = f.pop()?;
-                        let op = match i.op {
-                            Eq => '=',
-                            Ne => 'n',
-                            Lt => '<',
-                            Le => 'l',
-                            Gt => '>',
-                            _ => 'g',
-                        };
-                        f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
-                    }
-                    Eq | Lt | Le | Gt | Ge | Ne => {
-                        let b = f.pop()?;
-                        let a = f.pop()?;
-                        let op = match i.op {
-                            Eq => '=',
-                            Ne => 'n',
-                            Lt => '<',
-                            Le => 'l',
-                            Gt => '>',
-                            _ => 'g',
-                        };
-                        f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
-                    }
-                    And | Or => {
-                        let b = f.pop()?;
-                        let a = f.pop()?;
-                        match (a, b) {
-                            (Value::Bool(x), Value::Bool(y)) => f
+                        Data(id, _, arity) => {
+                            let op = crate::frontend::DataOp::decode(id)
+                                .ok_or_else(|| invalid("unknown data operation"))?;
+                            let start = f
                                 .stack
-                                .push(Value::Bool(if i.op == And { x && y } else { x || y })),
-                            _ => return Err(invalid("invalid boolean operands")),
+                                .len()
+                                .checked_sub(arity)
+                                .ok_or_else(|| invalid("invalid nominal arity"))?;
+                            let values = f.stack.split_off(start);
+                            f.stack.push(values::data(op, values, &mut fuel, span)?);
                         }
-                    }
-                    Not => {
-                        if let Value::Bool(x) = f.pop()? {
-                            f.stack.push(Value::Bool(!x));
-                        } else {
-                            return Err(invalid("invalid boolean operand"));
-                        }
-                    }
-                    Jump(b) => f.jump(b),
-                    Branch(y, n) => {
-                        if let Value::Bool(x) = f.pop()? {
-                            f.jump(if x { y } else { n });
-                        } else {
-                            return Err(invalid("invalid branch condition"));
-                        }
-                    }
-                    ForEnter(binder, body, exit) => {
-                        let seq = f.pop()?;
-                        let data = match seq {
-                            Value::Seq(data) => data,
-                            _ => return Err(invalid("ForEnter expects a sequence")),
-                        };
-                        if let Some(&x) = data.first() {
-                            let end = local_end(binder, limits)?;
-                            if f.locals.len() < end {
-                                f.locals.resize(end, Value::Unit);
-                                f.moved.resize(end, false);
+                        Builtin(id, n) => {
+                            let start = f
+                                .stack
+                                .len()
+                                .checked_sub(n)
+                                .ok_or_else(|| invalid("invalid builtin arity"))?;
+                            let op = crate::frontend::Builtin::from_id(id)
+                                .ok_or_else(|| invalid("unknown builtin"))?;
+                            if let Some(res) = try_cow_builtin(
+                                op,
+                                start,
+                                m.functions
+                                    .get(f.id)
+                                    .and_then(|func| func.blocks.get(f.block))
+                                    .and_then(|blk| blk.get(f.pc))
+                                    .and_then(|ins| match ins.op {
+                                        AssignAt(slot) => Some(slot),
+                                        _ => None,
+                                    }),
+                                &mut f.stack,
+                                &mut f.locals,
+                                &f.moved,
+                                &mut fuel,
+                                span,
+                            ) {
+                                f.stack.push(res?);
+                                continue;
                             }
-                            f.locals[binder] = Value::Int(x);
-                            f.moved[binder] = false;
-                            f.for_iterations.push((data, 1));
-                            f.jump(body);
-                        } else {
-                            f.jump(exit);
-                        }
-                    }
-                    ForNext(binder, body, exit) => {
-                        let Some((data, index)) = f.for_iterations.last_mut() else {
-                            return Err(invalid("ForNext without active iteration"));
-                        };
-                        if let Some(&x) = data.get(*index) {
-                            let end = local_end(binder, limits)?;
-                            if f.locals.len() < end {
-                                f.locals.resize(end, Value::Unit);
-                                f.moved.resize(end, false);
+                            let args: &[Value<'_>] = f.stack.as_slice().split_at(start).1;
+                            use crate::frontend::Builtin::{AdFill, Dyn, Reshape, Set, Transpose};
+                            if let (Transpose, [Value::Tensor { data, .. }]) = (op, args) {
+                                charge_tensor(&mut stats, data.len(), limits, span)?;
                             }
-                            f.locals[binder] = Value::Int(x);
-                            f.moved[binder] = false;
-                            *index = index
-                                .checked_add(1)
-                                .ok_or_else(|| invalid("iteration index overflow"))?;
-                            f.jump(body);
-                        } else {
-                            f.for_iterations.pop();
-                            f.jump(exit);
+                            // Charge the output the operation actually allocates,
+                            // not its inputs (inputs are already owned values).
+                            // Views/transposes share the base buffer and charge
+                            // 0; Set/AdFill/Dyn materialize a dense copy.
+                            let out_cells = |v: &Value<'_>| match v {
+                                Value::Dyn(t) => t.elements(),
+                                Value::Tensor { data, .. } => data.len(),
+                                _ => 0,
+                            };
+                            match (op, args) {
+                                (Set | AdFill, [v, ..]) => {
+                                    charge_tensor(&mut stats, out_cells(v), limits, span)?
+                                }
+                                (Dyn, [v]) => {
+                                    charge_tensor(&mut stats, out_cells(v), limits, span)?
+                                }
+                                (Reshape, [Value::Dyn(t), ..]) if !t.is_contiguous() => {
+                                    charge_tensor(&mut stats, t.elements(), limits, span)?
+                                }
+                                _ => {}
+                            }
+                            let value = match crate::engine::builtins::apply_on(
+                                op, args, &mut fuel, span, worker,
+                            ) {
+                                Err(e) if e.code == "E_EXIT" => return Ok(()),
+                                result => result?,
+                            };
+                            f.stack.truncate(start);
+                            f.stack.push(value);
                         }
-                    }
-                    ClearIter => {
-                        f.for_iterations
-                            .pop()
-                            .ok_or_else(|| invalid("break without active iteration"))?;
-                    }
-                    Unreachable => {
-                        return Err(invalid("reached unreachable instruction"));
-                    }
-                    Return | UnitReturn => {
-                        let v = if i.op == Return {
-                            f.pop()?
-                        } else {
-                            Value::Unit
-                        };
-                        frames.pop();
-                        if let Some(parent) = frames.last_mut() {
-                            parent.stack.push(v);
+                        Tensor(rows, cols) => {
+                            let n = area(rows, cols, span)?;
+                            charge_tensor(&mut stats, n, limits, span)?;
+                            let mut data = allocate(n, span)?;
+                            for cell in data.iter_mut().rev() {
+                                if let Value::Float(x) = f.pop()? {
+                                    *cell = x;
+                                } else {
+                                    return Err(invalid("invalid tensor cell"));
+                                }
+                            }
+                            f.stack.push(Value::Tensor { rows, cols, data });
+                        }
+                        Call(id, d) | Case(id, _, d) => {
+                            let id = if let Case(_, second, _) = i.op {
+                                let v = f.pop()?;
+                                let (arm, payload) = values::select(v, &mut fuel, span)?;
+                                f.stack.push(payload);
+                                if arm == 0 {
+                                    id
+                                } else {
+                                    second
+                                }
+                            } else {
+                                id
+                            };
+                            let depth = f.depth + 2 + d;
+                            if depth >= max_depth {
+                                return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                            }
+                            fuel.tick(1, span)?;
+                            let argc = m
+                                .functions
+                                .get(id)
+                                .ok_or_else(|| invalid("invalid call target"))?
+                                .params
+                                .len();
+                            let start = f
+                                .stack
+                                .len()
+                                .checked_sub(argc)
+                                .ok_or_else(|| invalid("call operand stack underflow"))?;
+                            let args = f.stack.split_off(start);
+                            frames.push(Frame::new(id, depth, live.saturating_sub(argc), args));
+                        }
+                        Spawn(id, d) => {
+                            let depth = f.depth + 2 + d;
+                            if depth >= max_depth {
+                                return Err(error(span, "E_LIMIT", "call depth exceeded"));
+                            }
+                            fuel.tick(1, span)?;
+                            let argc = m
+                                .functions
+                                .get(id)
+                                .ok_or_else(|| invalid("invalid spawn target"))?
+                                .params
+                                .len();
+                            let start = f
+                                .stack
+                                .len()
+                                .checked_sub(argc)
+                                .ok_or_else(|| invalid("spawn operand stack underflow"))?;
+                            let mut owned_args = Vec::with_capacity(argc);
+                            for v in f.stack.drain(start..) {
+                                owned_args.push(v.to_owned_send(span)?);
+                            }
+                            let parent_cancel = values::current_cancel_token();
+                            let handle = scope.spawn(move || {
+                                let args = owned_args
+                                    .into_iter()
+                                    .map(values::OwnedValue::into_value)
+                                    .collect();
+                                let run_fn = || {
+                                    self.execute_fast(limits, id, args)
+                                        .map(|(s, _)| s)
+                                        .map_err(|t| t.error)
+                                };
+                                if let Some(tok) = parent_cancel {
+                                    values::with_cancel(&tok, run_fn)
+                                } else {
+                                    run_fn()
+                                }
+                            });
+                            spawned.push(handle);
+                        }
+                        Eq | Lt | Le | Gt | Ge | Ne
+                            if matches!(
+                                (
+                                    &f.stack[f.stack.len().saturating_sub(2)],
+                                    &f.stack[f.stack.len().saturating_sub(1)]
+                                ),
+                                (Value::I8(_), Value::I8(_))
+                                    | (Value::I16(_), Value::I16(_))
+                                    | (Value::I32(_), Value::I32(_))
+                                    | (Value::U8(_), Value::U8(_))
+                                    | (Value::U16(_), Value::U16(_))
+                                    | (Value::U32(_), Value::U32(_))
+                                    | (Value::U64(_), Value::U64(_))
+                                    | (Value::F16(_), Value::F16(_))
+                                    | (Value::F32(_), Value::F32(_))
+                                    | (Value::BF16(_), Value::BF16(_))
+                            ) =>
+                        {
+                            let b = f.pop()?;
+                            let a = f.pop()?;
+                            let op = match i.op {
+                                Eq => '=',
+                                Ne => 'n',
+                                Lt => '<',
+                                Le => 'l',
+                                Gt => '>',
+                                _ => 'g',
+                            };
+                            f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
+                        }
+                        Eq | Lt | Le | Gt | Ge | Ne => {
+                            let b = f.pop()?;
+                            let a = f.pop()?;
+                            let op = match i.op {
+                                Eq => '=',
+                                Ne => 'n',
+                                Lt => '<',
+                                Le => 'l',
+                                Gt => '>',
+                                _ => 'g',
+                            };
+                            f.stack.push(values::binary(op, a, b, &mut fuel, span)?);
+                        }
+                        And | Or => {
+                            let b = f.pop()?;
+                            let a = f.pop()?;
+                            match (a, b) {
+                                (Value::Bool(x), Value::Bool(y)) => f
+                                    .stack
+                                    .push(Value::Bool(if i.op == And { x && y } else { x || y })),
+                                _ => return Err(invalid("invalid boolean operands")),
+                            }
+                        }
+                        Not => {
+                            if let Value::Bool(x) = f.pop()? {
+                                f.stack.push(Value::Bool(!x));
+                            } else {
+                                return Err(invalid("invalid boolean operand"));
+                            }
+                        }
+                        Jump(b) => f.jump(b),
+                        Branch(y, n) => {
+                            if let Value::Bool(x) = f.pop()? {
+                                f.jump(if x { y } else { n });
+                            } else {
+                                return Err(invalid("invalid branch condition"));
+                            }
+                        }
+                        ForEnter(binder, body, exit) => {
+                            let seq = f.pop()?;
+                            let data = match seq {
+                                Value::Seq(data) => data,
+                                _ => return Err(invalid("ForEnter expects a sequence")),
+                            };
+                            if let Some(&x) = data.first() {
+                                let end = local_end(binder, limits)?;
+                                if f.locals.len() < end {
+                                    f.locals.resize(end, Value::Unit);
+                                    f.moved.resize(end, false);
+                                }
+                                f.locals[binder] = Value::Int(x);
+                                f.moved[binder] = false;
+                                f.for_iterations.push((data, 1));
+                                f.jump(body);
+                            } else {
+                                f.jump(exit);
+                            }
+                        }
+                        ForNext(binder, body, exit) => {
+                            let Some((data, index)) = f.for_iterations.last_mut() else {
+                                return Err(invalid("ForNext without active iteration"));
+                            };
+                            if let Some(&x) = data.get(*index) {
+                                let end = local_end(binder, limits)?;
+                                if f.locals.len() < end {
+                                    f.locals.resize(end, Value::Unit);
+                                    f.moved.resize(end, false);
+                                }
+                                f.locals[binder] = Value::Int(x);
+                                f.moved[binder] = false;
+                                *index = index
+                                    .checked_add(1)
+                                    .ok_or_else(|| invalid("iteration index overflow"))?;
+                                f.jump(body);
+                            } else {
+                                f.for_iterations.pop();
+                                f.jump(exit);
+                            }
+                        }
+                        ClearIter => {
+                            f.for_iterations
+                                .pop()
+                                .ok_or_else(|| invalid("break without active iteration"))?;
+                        }
+                        Unreachable => {
+                            return Err(invalid("reached unreachable instruction"));
+                        }
+                        Return | UnitReturn => {
+                            let v = if i.op == Return {
+                                f.pop()?
+                            } else {
+                                Value::Unit
+                            };
+                            frames.pop();
+                            if let Some(parent) = frames.last_mut() {
+                                parent.stack.push(v);
+                            }
                         }
                     }
                 }
-            }
-            Ok(())
+                Ok(())
             })();
             let mut join_err: Option<Error> = None;
             for h in spawned {
                 match h.join() {
                     Ok(Ok(child_out)) => {
                         if join_err.is_none() && !child_out.is_empty() {
-                            if child_out.len() > crate::engine::MAX_OUTPUT.saturating_sub(output.len()) {
+                            if child_out.len()
+                                > crate::engine::MAX_OUTPUT.saturating_sub(output.len())
+                            {
                                 join_err = Some(error(
                                     &Span::default(),
                                     "E_LIMIT",

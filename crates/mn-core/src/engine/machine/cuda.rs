@@ -86,7 +86,7 @@ impl Buffer {
         })
     }
     pub(super) fn len(&self) -> usize {
-        self.shape.0 * self.shape.1
+        self.shape.0.saturating_mul(self.shape.1)
     }
 }
 
